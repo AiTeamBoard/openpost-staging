@@ -20,7 +20,9 @@ import {
   type TaskType,
   type VariantStatus,
 } from "../../models/enums.js";
+import { normalizePublishMode } from "../../models/enums.js";
 import { createProjectAccess } from "./access.js";
+import { normalizeFeedbackReport } from "./feedback.js";
 import {
   ENV_DEFAULTS,
   WorkflowError,
@@ -73,6 +75,8 @@ type JournalAction = ReviewAction | "generation_returned";
 
 /** Tasks whose claim moves the variant into `generating`. */
 const GENERATION_TASKS: TaskType[] = ["revise", "generate", "update_listing"];
+/** Task types only a human does (closed in the UI). */
+const HUMAN_TASKS: TaskType[] = ["manual"];
 
 /**
  * TODO(contracts): VARIANT_TRANSITIONS has no system edge out of `generating` back to where the
@@ -289,8 +293,10 @@ export async function move(
 export async function publishModeOf(accountId: number | null | undefined, t?: Transaction): Promise<AccountPublishMode> {
   if (accountId == null) return "agent";
   const account = await AccountModel.findByPk(accountId, { attributes: ["id", "publishMode"], transaction: t });
-  return account?.publishMode === "openpost" ? "openpost" : "agent";
+  return normalizePublishMode(account?.publishMode);
 }
+
+export { normalizePublishMode };
 
 /**
  * The OpenPost sender's claim on a variant (`automationFlags.openpostSend`), set by
@@ -341,7 +347,7 @@ export async function variantDTOsFor(variants: PostVariantModel[], t?: Transacti
   const accounts = accountIds.length
     ? await AccountModel.findAll({ attributes: ["id", "publishMode"], where: { id: { [Op.in]: accountIds } }, transaction: t })
     : [];
-  const modes = new Map(accounts.map((a) => [num(a.id), a.publishMode === "openpost" ? "openpost" as const : "agent" as const]));
+  const modes = new Map(accounts.map((a) => [num(a.id), normalizePublishMode(a.publishMode)]));
   return variants.map((v) =>
     toVariantDTO(v, {
       currentRevisionNumber: v.currentRevisionId == null ? null : revNum.get(num(v.currentRevisionId)) ?? null,
@@ -414,6 +420,19 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     if (ids.length === 0) return;
     const count = await AccountModel.count({ where: { id: { [Op.in]: ids }, projectId }, transaction: t });
     if (count !== ids.length) throw validation("Unknown account for this project", { accountIds: ids });
+  }
+
+  /** An agent never writes posts for publishMode=human accounts (e.g. Hacker News: generated text is banned there). */
+  async function assertAgentMayWrite(actor: Actor, accountIds: Array<number | null>, t?: Transaction) {
+    if (actor.type !== "agent") return;
+    const ids = [...new Set(accountIds.filter((x): x is number => x != null).map(Number))];
+    if (ids.length === 0) return;
+    const human = await AccountModel.findAll({ attributes: ["id", "name"], where: { id: { [Op.in]: ids }, publishMode: "human" }, transaction: t });
+    if (human.length) {
+      throw validation(`Only a person writes and posts to: ${human.map((a) => a.name).join(", ")} (publishMode=human). Skip these accounts.`, {
+        accountIds: human.map((a) => num(a.id)),
+      });
+    }
   }
 
   /** Media must belong to the project and be uploaded (`ready`): a pending slot could get its bytes after approval. */
@@ -622,6 +641,19 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (task.type === "publish" && variant.status === "approved" &&
           variant.approvedRevisionId != null && numOrNull(variant.approvedRevisionId) === numOrNull(variant.currentRevisionId)) {
         await queueForSender(t, variant, await PublicationModel.findByPk(variant.publicationId, { transaction: t }), { type: "system" });
+      }
+      return false;
+    }
+
+    if ((task.type === "publish" || task.type === "verify") && (await publishModeOf(numOrNull(variant.accountId), t)) === "human") {
+      // Only a person posts to this account (it switched modes after the task was created).
+      await cancel("the account is published by a human (publishMode=human)");
+      if (variant.status === "publishing") {
+        await move(t, variant, "approved", { type: "system" }, "publish_returned", {
+          taskId: num(task.id),
+          data: { reason: "publishMode=human" },
+          asSystem: true,
+        });
       }
       return false;
     }
@@ -867,6 +899,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         category: a.category,
         url: a.url ?? null,
         postingDescription: a.postingDescription ?? null,
+        language: a.language ?? null,
+        timezone: a.timezone || project.timezone || "UTC",
+        postTime: a.postTime ?? null,
+        publishMode: normalizePublishMode(a.publishMode),
       })),
       variant: variant ? await variantDTO(variant) : null,
       currentRevision: currentRevision ? toRevisionDTO(currentRevision) : null,
@@ -1024,7 +1060,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         [Op.or]: [{ assignedWorkerId: null }, { assignedWorkerId: actor.workerId }],
       };
       if (scope) where.projectId = { [Op.in]: scope };
-      if (opts.types?.length) where.type = { [Op.in]: opts.types };
+      // `manual` tasks are a human's to-do: never handed to an agent.
+      const types = (opts.types?.length ? opts.types : TASK_TYPES).filter((type) => !HUMAN_TASKS.includes(type));
+      if (types.length === 0) return null;
+      where.type = { [Op.in]: types };
 
       for (let round = 0; round < 5; round++) {
         const candidates = await AgentTaskModel.findAll({ where, order: [["runAt", "ASC"], ["id", "ASC"]], limit: 10 });
@@ -1074,7 +1113,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           await completeVerify(t, actor, task, result ?? {});
           return task;
         }
-        await finishTask(t, actor, task, { status: "done", result: result ?? {}, finishedAt: clock(), lockedUntil: null });
+        const stored = task.type === "check_feedback" ? { ...normalizeFeedbackReport(result ?? {}) } : result ?? {};
+        await finishTask(t, actor, task, { status: "done", result: stored, finishedAt: clock(), lockedUntil: null });
         await returnGeneratingVariant(t, task, "task completed without submit", true);
         return task;
       });
@@ -1202,6 +1242,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const accountIds = input.variants.map((v) => Number(v.accountId));
       if (new Set(accountIds).size !== accountIds.length) throw validation("One variant per account");
       await assertAccounts(projectId, accountIds);
+      await assertAgentMayWrite(actor, accountIds);
       await assertTopic(projectId, input.topicId);
       for (const v of input.variants) await assertMedia(projectId, normalizeRevision(v.revision).mediaIds);
       if (input.taskId != null) {
@@ -1248,6 +1289,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     async addVariant(actor, publicationId, accountId, revision, opts = {}) {
       const pubDto = await service.getPublication(actor, publicationId);
       await assertAccounts(pubDto.projectId, [accountId]);
+      await assertAgentMayWrite(actor, [accountId]);
       await assertMedia(pubDto.projectId, normalizeRevision(revision).mediaIds);
       const variant = await runTx(async (t) => {
         const publication = (await PublicationModel.findByPk(publicationId, { transaction: t, lock: t.LOCK.UPDATE }))!;
@@ -1266,6 +1308,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const rev = normalizeRevision(input);
       const revision = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
+        await assertAgentMayWrite(actor, [numOrNull(variant.accountId)], t);
         await assertMedia(num(publication.projectId), rev.mediaIds, t);
         if (variant.status === "scheduled" && actor.type !== "user") {
           throw new WorkflowError("CONFLICT", "The post is scheduled on the platform; ask the human (only a human can take it back)", {
@@ -1471,6 +1514,11 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           // OpenPost posts it itself: no agent publish task; approved → scheduled in the sender's queue.
           await move(t, variant, "approved", actor, "approved", { comment: comment ?? null });
           await queueForSender(t, variant, publication, actor);
+          return variant;
+        }
+        if ((await publishModeOf(numOrNull(variant.accountId), t)) === "human") {
+          // Only a person posts here: no publish task; the human marks it published with the link.
+          await move(t, variant, "approved", actor, "approved", { comment: comment ?? null, data: { publishMode: "human" } });
           return variant;
         }
         const task = await createPublishTask(t, actor, variant, publication, {
@@ -1702,6 +1750,11 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const variant = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
         assertCan(variant, "publishing", "user");
+        if ((await publishModeOf(numOrNull(variant.accountId), t)) === "human") {
+          throw validation("Only a person posts to this account: publish it yourself and mark it published with the link", {
+            field: "publishMode",
+          });
+        }
         if (opts.workerId != null) await assertWorkerFor(actor, opts.workerId, t);
         await cancelOpenTasks(t, num(variant.id), "superseded by retry", ["publish"]);
         if ((await publishModeOf(numOrNull(variant.accountId), t)) === "openpost") {

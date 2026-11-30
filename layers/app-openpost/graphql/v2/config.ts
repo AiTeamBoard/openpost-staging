@@ -17,6 +17,7 @@ import {
   type AccountCategory,
   type SocialNetwork,
 } from "../../models/enums.js";
+import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { MEDIA_MIME_TYPES, maxBytesFor } from "../../services/media/MediaServiceImpl.js";
 import { hasSender, senderFor } from "../../services/publisher/Publisher.js";
 import { telegramCredentialsOf } from "../../services/publisher/telegram.js";
@@ -124,10 +125,15 @@ async function projectCounters(projectId: number) {
 // ---- accounts ------------------------------------------------------------------------------
 
 const LISTING_NETWORKS: SocialNetwork[] = ["yandex_maps", "twogis", "google_business", "zoon"];
-const BLOG_NETWORKS: SocialNetwork[] = ["dzen", "vc", "pikabu", "teletype", "website"];
+const BLOG_NETWORKS: SocialNetwork[] = ["dzen", "vc", "pikabu", "teletype", "website", "medium", "devto", "sostav", "tenchat", "workspace", "tbank"];
+/** Product directories, stores and catalogs: one card, updated on changes. */
+const CATALOG_NETWORKS: SocialNetwork[] = [
+  "producthunt", "sourceforge", "alternativeto", "selfhst", "dockerhub", "github", "a2is", "soware", "toolfox",
+  "crmindex", "crunchbase", "saashub", "google_play", "app_store",
+];
 
 export function defaultCategory(network: SocialNetwork): AccountCategory {
-  if (LISTING_NETWORKS.includes(network)) return "listing";
+  if (LISTING_NETWORKS.includes(network) || CATALOG_NETWORKS.includes(network)) return "listing";
   if (BLOG_NETWORKS.includes(network)) return "blog";
   return "social";
 }
@@ -146,6 +152,7 @@ function accountFields(input: Record<string, unknown> = {}) {
     cadence: str(input.cadence, "cadence", { max: 255, nullable: true }),
     isActive: isActive === null ? undefined : (isActive as boolean | undefined),
     publishMode: oneOf(input.publishMode, ACCOUNT_PUBLISH_MODES, "publishMode"),
+    ...accountSettingsInput(input),
   });
 }
 
@@ -386,6 +393,12 @@ export const configMutations: Record<string, Resolver> = {
       // Plan crons run in the project's timezone: their next run moves with it.
       const plans = await ContentPlanModel.findAll({ where: { projectId: project.id }, attributes: ["id"] });
       for (const plan of plans) await services().scheduler.reschedule(Number(plan.id));
+      // Feedback checks of accounts without their own timezone run in the project's.
+      const accounts = await AccountModel.findAll({
+        where: { projectId: project.id, timezone: null, feedbackCheck: { [Op.ne]: "off" } },
+        attributes: ["id"],
+      });
+      for (const account of accounts) await services().scheduler.rescheduleFeedback(Number(account.id));
     }
     return projectDTO(project);
   }),
@@ -410,6 +423,10 @@ export const configMutations: Record<string, Resolver> = {
       projectId,
       credentials: {},
     } as never);
+    if (row.feedbackCheck !== "off") {
+      await services().scheduler.rescheduleFeedback(Number(row.id));
+      await row.reload();
+    }
     return accountDTO(row);
   }),
 
@@ -428,7 +445,12 @@ export const configMutations: Record<string, Resolver> = {
         });
       }
     }
+    const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
     await row.update(fields);
+    if (feedbackChanged) {
+      await services().scheduler.rescheduleFeedback(Number(row.id));
+      await row.reload();
+    }
     return accountDTO(row);
   }),
 

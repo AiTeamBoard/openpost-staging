@@ -557,6 +557,31 @@ describe("v3: publish modes, OpenPost's Telegram sender, scheduled variants", ()
     ).toBe("VALIDATION");
   });
 
+  it("v4 account settings: language, timezone, postTime, feedbackCheck, human mode, new networks", async () => {
+    const w = await world();
+    const fields = "id socialNetwork category publishMode language timezone postTime feedbackCheck feedbackNextAt";
+    const created = await ok(
+      w.userId,
+      `mutation($p: Int!) { createAccount(projectId: $p, input: { name: "HN", socialNetwork: "hackernews", publishMode: "human", language: "EN", postTime: "9:30", feedbackCheck: "daily" }) { ${fields} } }`,
+      { p: w.projectId },
+    );
+    expect(created.createAccount).toMatchObject({
+      socialNetwork: "hackernews", category: "social", publishMode: "human", language: "en", timezone: null, postTime: "09:30", feedbackCheck: "daily",
+    });
+    expect(created.createAccount.feedbackNextAt).toEqual(expect.any(String));
+    const updated = await ok(
+      w.userId,
+      `mutation($id: Int!) { updateAccount(id: $id, input: { timezone: "America/New_York", feedbackCheck: "off", language: "" }) { ${fields} } }`,
+      { id: created.createAccount.id },
+    );
+    expect(updated.updateAccount).toMatchObject({ timezone: "America/New_York", feedbackCheck: "off", feedbackNextAt: null, language: null });
+    const ph = await ok(w.userId, `mutation($p: Int!) { createAccount(projectId: $p, input: { name: "PH", socialNetwork: "producthunt" }) { category } }`, { p: w.projectId });
+    expect(ph.createAccount.category).toBe("listing");
+    for (const input of [`timezone: "Mars/Base"`, `postTime: "25:00"`, `feedbackCheck: "hourly"`, `language: "русский"`]) {
+      expect(await errCode(w.userId, `mutation($id: Int!) { updateAccount(id: $id, input: { ${input} }) { id } }`, { id: w.vkId })).toBe("VALIDATION");
+    }
+  });
+
   it("setTelegramSender stores the bot only after a successful check; checkSender; clearSender", async () => {
     const w = await world();
     const SET = `mutation($a: Int!) { setTelegramSender(accountId: $a, botToken: "1:tok", chatId: "@coffee") { ok label error } }`;

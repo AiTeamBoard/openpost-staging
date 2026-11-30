@@ -19,6 +19,7 @@
  */
 
 import type {
+  AccountPublishMode,
   ActorType,
   ContentFormat,
   ReviewAction,
@@ -164,7 +165,7 @@ export interface VariantDTO {
   /** When the post is queued to go out on the platform (status `scheduled`). */
   platformScheduledAt: string | null;
   /** Who publishes this variant: the account's publish mode. */
-  publishMode: "agent" | "openpost";
+  publishMode: AccountPublishMode;
   errorReason: string | null;
   needsHuman: boolean;
   /** Open task on this variant (revise/publish), if any. */
@@ -248,6 +249,14 @@ export interface TaskContext {
     category: string;
     url: string | null;
     postingDescription: string | null;
+    /** Write the account's posts in this language (`ru`, `en`, `es`…); null = the project's usual one. */
+    language: string | null;
+    /** The audience's timezone: the account's own, else the project's. */
+    timezone: string;
+    /** Best posting time "HH:MM" in `timezone`; set each variant's scheduledAt to it (null = any time). */
+    postTime: string | null;
+    /** agent | openpost | human. `human` accounts are written and posted only by a person: skip them. */
+    publishMode: AccountPublishMode;
   }>;
   /** revise/publish: the variant, its current revision and the reviewer's last comment. */
   variant: VariantDTO | null;
@@ -315,6 +324,37 @@ export interface VariantFilter {
   needsHuman?: boolean;
   limit?: number;
   offset?: number;
+}
+
+/**
+ * What the agent reports when it completes a `check_feedback` task (task.result). The service
+ * normalizes it: unknown keys are dropped, `newCount`/`needsReplyCount` are derived from `items`
+ * when missing.
+ */
+export interface FeedbackReport {
+  /** One or two sentences for the human, e.g. «2 новых отзыва, один негативный». */
+  summary: string;
+  newCount: number;
+  needsReplyCount: number;
+  items: FeedbackItem[];
+}
+
+export interface FeedbackItem {
+  /** comment | review | message | mention */
+  kind: string;
+  url: string | null;
+  author: string | null;
+  /** The text, or a short excerpt of it. */
+  text: string;
+  /** 1..5 for reviews with a rating. */
+  rating: number | null;
+  /** ISO time it was posted, when known. */
+  postedAt: string | null;
+  /** positive | neutral | negative | question */
+  tone: string | null;
+  needsReply: boolean;
+  /** The agent's suggested reply (not posted: replies are a human's call for now). */
+  suggestedReply: string | null;
 }
 
 // ---- WorkflowService (agent A) -----------------------------------------------------------
@@ -456,13 +496,19 @@ export interface PlanRunResult {
 export interface PlanScheduler {
   start(): void;
   stop(): void;
-  /** One pass: due plans → generate tasks; also calls WorkflowService.expireLeases. Returns created task count. */
+  /**
+   * One pass: due plans → generate tasks (accounts with publishMode=human get a `manual` reminder
+   * instead), due accounts → `check_feedback` tasks; also calls WorkflowService.expireLeases.
+   * Returns created task count.
+   */
   tick(now?: Date): Promise<number>;
   runNow(actor: Actor, planId: number): Promise<PlanRunResult>;
   /** Next N fire times (ISO) for a cron in a timezone; throws VALIDATION on bad cron. */
   preview(cron: string, timezone: string, count?: number, from?: Date): string[];
   /** Recompute nextRunAt after create/update of a plan. */
   reschedule(planId: number): Promise<void>;
+  /** Recompute an account's feedbackNextAt after its feedbackCheck/timezone (or its project's timezone) changed. */
+  rescheduleFeedback(accountId: number): Promise<void>;
 }
 
 // ---- worker keys (agent D) ---------------------------------------------------------------
@@ -530,4 +576,6 @@ export const ENV_DEFAULTS = {
   MEDIA_MAX_IMAGE_MB: 20,
   MEDIA_MAX_VIDEO_MB: 500,
   PLAN_TICK_SECONDS: 60,
+  /** "HH:MM" in the account's timezone when `check_feedback` tasks are created. */
+  FEEDBACK_CHECK_TIME: "09:00",
 } as const;

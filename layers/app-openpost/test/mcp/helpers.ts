@@ -46,6 +46,7 @@ export function fakeScheduler() {
       return ["2030-01-07T07:00:00.000Z", "2030-01-14T07:00:00.000Z", "2030-01-21T07:00:00.000Z"];
     }),
     reschedule: vi.fn(async () => undefined),
+    rescheduleFeedback: vi.fn(async () => undefined),
   } satisfies PlanScheduler;
   return scheduler;
 }

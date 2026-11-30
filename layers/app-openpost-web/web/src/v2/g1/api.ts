@@ -155,14 +155,24 @@ export interface AccountRow {
   isActive: boolean;
   lastPublishedAt: string | null;
   failedCount: number;
-  /** v3: "agent" | "openpost" (OpenPost's own sender). */
+  /** v3: "agent" | "openpost" (OpenPost's own sender); v4: "human" (only a person writes and posts). */
   publishMode: string;
+  /** v4: language of the posts (ru, en, es…). */
+  language: string | null;
+  /** v4: the audience's timezone; null = the project's. */
+  timezone: string | null;
+  /** v4: best posting time HH:MM in the account's timezone. */
+  postTime: string | null;
+  /** v4: how often the agent checks comments/reviews (FEEDBACK_CHECKS). */
+  feedbackCheck: string;
+  feedbackNextAt: string | null;
+  feedbackLastAt: string | null;
   /** v3: a sender (Telegram bot) is stored for the account. The token itself is never returned. */
   senderConfigured: boolean;
 }
 
 export const ACCOUNT_FIELDS = `id projectId name socialNetwork category url postingDescription cadence isActive lastPublishedAt failedCount
-  publishMode senderConfigured`;
+  publishMode senderConfigured language timezone postTime feedbackCheck feedbackNextAt feedbackLastAt`;
 
 export interface AccountGroupRow {
   category: string;
@@ -253,6 +263,9 @@ export const FORMAT_LABELS: Record<string, string> = {
   carousel: "Карусель",
   article: "Статья",
   story: "Сторис",
+  poll: "Опрос",
+  thread: "Ветка",
+  video_note: "Кружок",
 };
 
 export function formatLabel(format: string): string {

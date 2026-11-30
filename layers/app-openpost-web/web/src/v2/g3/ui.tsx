@@ -25,6 +25,9 @@ export const FORMAT_LABELS: Record<ContentFormat, string> = {
   carousel: "Карусель",
   article: "Статья",
   story: "Сторис",
+  poll: "Опрос",
+  thread: "Ветка",
+  video_note: "Кружок",
 };
 
 export const NOTIFICATION_KIND_LABELS: Record<string, string> = {

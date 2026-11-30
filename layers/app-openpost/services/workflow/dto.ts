@@ -107,7 +107,7 @@ export function toEventDTO(e: ReviewEventModel): ReviewEventDTO {
 
 export function toVariantDTO(
   v: PostVariantModel,
-  extra: { currentRevisionNumber: number | null; openTaskId: number | null; publishMode?: "agent" | "openpost" },
+  extra: { currentRevisionNumber: number | null; openTaskId: number | null; publishMode?: VariantDTO["publishMode"] },
 ): VariantDTO {
   return {
     id: num(v.id),

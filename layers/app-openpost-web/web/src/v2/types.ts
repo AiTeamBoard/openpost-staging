@@ -30,14 +30,40 @@ export const SOCIAL_NETWORKS = [
   "zoon",
   "website",
   "other",
+  // v4
+  "threads",
+  "bluesky",
+  "linkedin",
+  "reddit",
+  "hackernews",
+  "medium",
+  "devto",
+  "sostav",
+  "tenchat",
+  "workspace",
+  "tbank",
+  "producthunt",
+  "sourceforge",
+  "alternativeto",
+  "selfhst",
+  "dockerhub",
+  "github",
+  "a2is",
+  "soware",
+  "toolfox",
+  "crmindex",
+  "crunchbase",
+  "saashub",
+  "google_play",
+  "app_store",
 ] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 
 export const ACCOUNT_CATEGORIES = ["listing", "social", "blog", "community"] as const;
 export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number];
 
-/** Who publishes to an account: the agent, or OpenPost's own sender (Telegram bot for now). */
-export const ACCOUNT_PUBLISH_MODES = ["agent", "openpost"] as const;
+/** Who publishes to an account: the agent, OpenPost's own sender (Telegram bot for now), or only a person. */
+export const ACCOUNT_PUBLISH_MODES = ["agent", "openpost", "human"] as const;
 export type AccountPublishMode = (typeof ACCOUNT_PUBLISH_MODES)[number];
 
 export const VARIANT_STATUSES = [
@@ -56,7 +82,16 @@ export const VARIANT_STATUSES = [
 export type VariantStatus = (typeof VARIANT_STATUSES)[number];
 
 /** verify: check a platform-scheduled post went out; unschedule: remove it from the platform queue. */
-export const TASK_TYPES = ["generate", "revise", "publish", "update_listing", "verify", "unschedule"] as const;
+export const TASK_TYPES = [
+  "generate",
+  "revise",
+  "publish",
+  "update_listing",
+  "verify",
+  "unschedule",
+  "check_feedback", // the agent reads new comments/reviews of one account; result = FeedbackReport
+  "manual", // a human's reminder (publishMode=human accounts); agents never get it
+] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 
 export const TASK_STATUSES = ["pending", "claimed", "done", "failed", "cancelled"] as const;
@@ -95,8 +130,30 @@ export type ReviewAction = (typeof REVIEW_ACTIONS)[number];
 export const MEDIA_KINDS = ["image", "video", "other"] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
-export const CONTENT_FORMATS = ["text", "image", "video", "carousel", "article", "story"] as const;
+export const CONTENT_FORMATS = ["text", "image", "video", "carousel", "article", "story", "poll", "thread", "video_note"] as const;
 export type ContentFormat = (typeof CONTENT_FORMATS)[number];
+
+/** How often the agent checks an account's comments and reviews. */
+export const FEEDBACK_CHECKS = ["off", "daily", "twice_weekly", "weekly", "biweekly"] as const;
+export type FeedbackCheck = (typeof FEEDBACK_CHECKS)[number];
+
+/** task.result of a done `check_feedback` task (normalized by the server). */
+export interface FeedbackReport {
+  summary: string;
+  newCount: number;
+  needsReplyCount: number;
+  items: Array<{
+    kind: string;
+    url: string | null;
+    author: string | null;
+    text: string;
+    rating: number | null;
+    postedAt: string | null;
+    tone: string | null;
+    needsReply: boolean;
+    suggestedReply: string | null;
+  }>;
+}
 
 export type PublicationRollup =
   | "draft"

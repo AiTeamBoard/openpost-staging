@@ -24,17 +24,50 @@ export const SOCIAL_NETWORKS = [
   "zoon",
   "website",
   "other",
+  // v4
+  "threads",
+  "bluesky",
+  "linkedin",
+  "reddit",
+  "hackernews",
+  "medium",
+  "devto",
+  "sostav",
+  "tenchat",
+  "workspace",
+  "tbank",
+  "producthunt",
+  "sourceforge",
+  "alternativeto",
+  "selfhst",
+  "dockerhub",
+  "github",
+  "a2is",
+  "soware",
+  "toolfox",
+  "crmindex",
+  "crunchbase",
+  "saashub",
+  "google_play",
+  "app_store",
 ] as const;
 
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 
 /**
  * Who publishes to an account: `agent` (the external agent logs in and posts / queues it on the
- * platform) or `openpost` (our server posts through the platform API with a token stored on the
- * account — Telegram bot added to the channel, for now).
+ * platform), `openpost` (our server posts through the platform API with a token stored on the
+ * account — Telegram bot added to the channel, for now) or `human` (only a person writes and posts
+ * there, e.g. Hacker News: the agent never writes nor publishes for it; plans remind the human with a
+ * `manual` task and the human marks the post published with its link).
  */
-export const ACCOUNT_PUBLISH_MODES = ["agent", "openpost"] as const;
+export const ACCOUNT_PUBLISH_MODES = ["agent", "openpost", "human"] as const;
 export type AccountPublishMode = (typeof ACCOUNT_PUBLISH_MODES)[number];
+
+/** Stored value → AccountPublishMode (anything unknown = agent). */
+export function normalizePublishMode(value: unknown): AccountPublishMode {
+  return value === "openpost" || value === "human" ? value : "agent";
+}
 
 /** What a resource is: a business listing card, a social network, a blog, a community or someone else's channel. */
 export const ACCOUNT_CATEGORIES = ["listing", "social", "blog", "community"] as const;
@@ -62,10 +95,22 @@ export const VARIANT_STATUSES = [
 export type VariantStatus = (typeof VARIANT_STATUSES)[number];
 
 /**
+ * check_feedback: scheduled by the account's `feedbackCheck`; result = FeedbackReport (contracts.ts).
+ * manual: a human's to-do, closed in the UI (complete/cancel).
  * verify: after a platform-scheduled post's time, the agent checks it went out (link → published).
  * unschedule: remove a post the agent queued on the platform (the human cancelled/revoked it).
  */
-export const TASK_TYPES = ["generate", "revise", "publish", "update_listing", "verify", "unschedule"] as const;
+export const TASK_TYPES = [
+  "generate",
+  "revise",
+  "publish",
+  "update_listing",
+  "verify",
+  "unschedule",
+  // v4
+  "check_feedback", // the agent reads new comments/reviews of one account and reports them (no replies)
+  "manual", // a reminder for a human (publishMode=human accounts); agents never claim it
+] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 
 export const TASK_STATUSES = ["pending", "claimed", "done", "failed", "cancelled"] as const;
@@ -112,5 +157,14 @@ export type MediaSource = (typeof MEDIA_SOURCES)[number];
 export const MEDIA_STATUSES = ["pending", "uploading", "ready"] as const;
 export type MediaStatus = (typeof MEDIA_STATUSES)[number];
 
-export const CONTENT_FORMATS = ["text", "image", "video", "carousel", "article", "story"] as const;
+/** video covers clips / Reels / Shorts; thread = a chain of posts (Threads, Bluesky, X); video_note = Telegram «кружок». */
+export const CONTENT_FORMATS = ["text", "image", "video", "carousel", "article", "story", "poll", "thread", "video_note"] as const;
 export type ContentFormat = (typeof CONTENT_FORMATS)[number];
+
+/**
+ * How often the agent checks an account's comments and reviews (a `check_feedback` task), at
+ * FEEDBACK_CHECK_TIME in the account's timezone: daily; twice_weekly = Mon and Thu; weekly = Mon;
+ * biweekly = every other Monday (14 days after the previous check).
+ */
+export const FEEDBACK_CHECKS = ["off", "daily", "twice_weekly", "weekly", "biweekly"] as const;
+export type FeedbackCheck = (typeof FEEDBACK_CHECKS)[number];

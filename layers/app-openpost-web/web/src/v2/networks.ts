@@ -191,6 +191,207 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     preview: "generic",
     limits: { text: null },
   },
+  // v4: limits are the platforms' public ones or a conservative guess (see the note above).
+  threads: {
+    label: "Threads",
+    mark: "Th",
+    color: "#101010",
+    category: "social",
+    preview: "generic",
+    limits: { text: 500, media: 10, foldAt: 500 },
+  },
+  bluesky: {
+    label: "Bluesky",
+    mark: "Bs",
+    color: "#1185FE",
+    category: "social",
+    preview: "generic",
+    limits: { text: 300, media: 4 },
+  },
+  linkedin: {
+    label: "LinkedIn",
+    mark: "in",
+    color: "#0A66C2",
+    category: "social",
+    preview: "generic",
+    limits: { text: 3000, media: 9, foldAt: 210 },
+  },
+  reddit: {
+    label: "Reddit",
+    mark: "Rd",
+    color: "#FF4500",
+    category: "social",
+    preview: "article",
+    limits: { text: 40000, title: 300, titleRequired: true, media: 20 },
+  },
+  hackernews: {
+    label: "Hacker News",
+    mark: "HN",
+    color: "#FF6600",
+    category: "social",
+    preview: "generic",
+    limits: { text: 4000 },
+  },
+  medium: {
+    label: "Medium",
+    mark: "Md",
+    color: "#121212",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+  },
+  devto: {
+    label: "dev.to",
+    mark: "dev",
+    color: "#0A0A0A",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 128, titleRequired: true, media: 50 },
+  },
+  sostav: {
+    label: "Sostav",
+    mark: "Sv",
+    color: "#E4322B",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+  },
+  tenchat: {
+    label: "TenChat",
+    mark: "TC",
+    color: "#1A73E8",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+  },
+  workspace: {
+    label: "Workspace",
+    mark: "WS",
+    color: "#5B2EFF",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+  },
+  tbank: {
+    label: "Т-Бизнес секреты",
+    mark: "ТБ",
+    color: "#FFDD2D",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+  },
+  producthunt: {
+    label: "Product Hunt",
+    mark: "PH",
+    color: "#DA552F",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 500, title: 60, media: 10 },
+  },
+  sourceforge: {
+    label: "SourceForge",
+    mark: "SF",
+    color: "#FF6600",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 1000, title: 40, media: 6 },
+  },
+  alternativeto: {
+    label: "AlternativeTo",
+    mark: "AT",
+    color: "#0A84FF",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 2000, media: 10 },
+  },
+  selfhst: {
+    label: "selfh.st",
+    mark: "sh",
+    color: "#2F855A",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 2000 },
+  },
+  dockerhub: {
+    label: "Docker Hub",
+    mark: "DH",
+    color: "#1D63ED",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 25000 },
+  },
+  github: {
+    label: "GitHub",
+    mark: "GH",
+    color: "#24292F",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 65536 },
+  },
+  a2is: {
+    label: "A2IS",
+    mark: "A2",
+    color: "#2563EB",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 5000, media: 10 },
+  },
+  soware: {
+    label: "Soware",
+    mark: "So",
+    color: "#0EA5E9",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 5000, media: 10 },
+  },
+  toolfox: {
+    label: "Toolfox",
+    mark: "TF",
+    color: "#F97316",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 5000, media: 10 },
+  },
+  crmindex: {
+    label: "CRMindex",
+    mark: "CI",
+    color: "#16A34A",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 5000, media: 10 },
+  },
+  crunchbase: {
+    label: "Crunchbase",
+    mark: "CB",
+    color: "#146AFF",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 4000 },
+  },
+  saashub: {
+    label: "SaaSHub",
+    mark: "SH",
+    color: "#4F46E5",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 4000, media: 10 },
+  },
+  google_play: {
+    label: "Google Play",
+    mark: "GP",
+    color: "#01875F",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 4000, title: 30, media: 8 },
+  },
+  app_store: {
+    label: "App Store / TestFlight",
+    mark: "AS",
+    color: "#0D96F6",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 4000, title: 30, media: 10 },
+  },
   other: {
     label: "Другое",
     mark: "•",
@@ -202,7 +403,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
 };
 
 export const CATEGORY_LABELS: Record<AccountCategory, string> = {
-  listing: "Карточки предприятия",
+  listing: "Карточки и каталоги",
   social: "Соцсети",
   blog: "Блоги",
   community: "Сообщества и чужие каналы",
@@ -344,4 +545,25 @@ export function plural(n: number, one: string, few: string, many: string): strin
   if (mod10 === 1 && mod100 !== 11) return one;
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
   return many;
+}
+
+// ---- languages ----------------------------------------------------------------------------
+
+/** Common post languages for the account form (any code like `pt-br` is accepted too). */
+export const LANGUAGE_OPTIONS: Array<{ code: string; label: string }> = [
+  { code: "ru", label: "Русский" },
+  { code: "en", label: "English" },
+  { code: "es", label: "Español" },
+  { code: "pt", label: "Português" },
+  { code: "de", label: "Deutsch" },
+  { code: "fr", label: "Français" },
+  { code: "it", label: "Italiano" },
+  { code: "tr", label: "Türkçe" },
+  { code: "kk", label: "Қазақша" },
+  { code: "uz", label: "Oʻzbekcha" },
+];
+
+export function languageLabel(code: string | null | undefined): string {
+  if (!code) return "—";
+  return LANGUAGE_OPTIONS.find((l) => l.code === code)?.label ?? code;
 }

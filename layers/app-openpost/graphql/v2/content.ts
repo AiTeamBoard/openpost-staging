@@ -422,7 +422,7 @@ async function mediaOf(mediaIds: number[], projectId?: number) {
 
 export const contentTypes: Record<string, Record<string, Resolver>> = {
   Task: {
-    source: (t: TaskDTO) => (t.planId != null ? "plan" : ["revise", "publish", "verify", "unschedule"].includes(t.type) ? "auto" : "human"),
+    source: (t: TaskDTO) => (t.planId != null ? "plan" : ["revise", "publish", "verify", "unschedule", "check_feedback"].includes(t.type) ? "auto" : "human"),
     workerName: authed(async (_actor, _args, t: TaskDTO, context) => {
       const workerId = t.workerId ?? t.assignedWorkerId;
       if (workerId == null) return null;

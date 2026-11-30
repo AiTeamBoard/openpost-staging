@@ -24,7 +24,18 @@ import {
   type GTask,
   type GWorker,
 } from "@/v2/g3/api";
-import { CANCEL_TASK, COMPLETE_TASK, isLeaseStale, REASSIGN_TASK, retryTask, canRetryTask, WORKFLOW_TASK_TEXT, SourceBadge } from "@/v2/g3/tasks";
+import {
+  CANCEL_TASK,
+  COMPLETE_TASK,
+  HUMAN_TASK_TYPES,
+  isLeaseStale,
+  REASSIGN_TASK,
+  retryTask,
+  canRetryTask,
+  WORKFLOW_TASK_TEXT,
+  SourceBadge,
+} from "@/v2/g3/tasks";
+import { FeedbackReportView } from "@/v2/g3/FeedbackReport";
 import { CONNECTION_LABELS, ConfirmDialog, EmptyBlock, ErrorBlock, FORMAT_LABELS, LoadingBlock, Section, Spinner } from "@/v2/g3/ui";
 
 const QUERY = `query G3Task($id: Int!) {
@@ -346,6 +357,7 @@ function ResultBlock({ ctx }: { ctx: Ctx }) {
           Текущая ревизия {ctx.currentRevision.number} · {formatShortDateTime(ctx.currentRevision.createdAt)}
         </p>
       )}
+      {result && task.type === "check_feedback" && task.status === "done" && <FeedbackReportView result={result} />}
       {result && (
         <details className="text-xs">
           <summary className="cursor-pointer font-medium text-muted-foreground">Ответ агента (result)</summary>
@@ -362,6 +374,7 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
   const [cancelOpen, setCancelOpen] = React.useState(false);
   const [completeOpen, setCompleteOpen] = React.useState(false);
   const open = task.status === "pending" || task.status === "claimed";
+  const humanTask = HUMAN_TASK_TYPES.has(task.type);
   const finished = task.status === "failed" || task.status === "cancelled";
   const usable = workers.filter((w) => w.status === "active" && (!w.allowedProjectIds.length || w.allowedProjectIds.includes(task.projectId)));
 
@@ -385,7 +398,7 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap justify-end gap-2">
-        {open && (
+        {open && !humanTask && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="outline" disabled={!!busy}>
@@ -410,7 +423,7 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
         )}
         {open && (
           <Button size="sm" variant="outline" disabled={!!busy} onClick={() => setCompleteOpen(true)}>
-            <CheckCheck aria-hidden /> Завершить
+            <CheckCheck aria-hidden /> {humanTask ? "Сделано" : "Завершить"}
           </Button>
         )}
         {finished && canRetryTask(task) && (
@@ -440,9 +453,13 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
       <ConfirmDialog
         open={completeOpen}
         onOpenChange={setCompleteOpen}
-        title="Отметить задание выполненным?"
-        description="Используйте, если работа сделана вручную или агент сделал всё, но не закрыл задание. Комментарий сохранится в result.note."
-        confirmLabel="Завершить"
+        title={humanTask ? "Отметить напоминание выполненным?" : "Отметить задание выполненным?"}
+        description={
+          humanTask
+            ? "Чтобы пост попал в учёт, он должен быть отмечен «Опубликовал вручную» со ссылкой. Комментарий сохранится в result.note."
+            : "Используйте, если работа сделана вручную или агент сделал всё, но не закрыл задание. Комментарий сохранится в result.note."
+        }
+        confirmLabel={humanTask ? "Сделано" : "Завершить"}
         comment="optional"
         onConfirm={async (comment) => {
           await gql(COMPLETE_TASK, { id: task.id, result: comment ? { note: comment, completedBy: "human" } : { completedBy: "human" } });

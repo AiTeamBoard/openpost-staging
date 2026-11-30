@@ -57,7 +57,7 @@ type Account {
   id: Int!
   projectId: Int!
   name: String!
-  "telegram | vk | ok | max | dzen | vc | pikabu | teletype | youtube | instagram | tiktok | yandex_maps | twogis | google_business | zoon | website | twitter | facebook | webhook | other"
+  "telegram | vk | ok | max | dzen | vc | pikabu | teletype | youtube | instagram | tiktok | yandex_maps | twogis | google_business | zoon | website | twitter | facebook | webhook | other | threads | bluesky | linkedin | reddit | hackernews | medium | devto | sostav | tenchat | workspace | tbank | producthunt | sourceforge | alternativeto | selfhst | dockerhub | github | a2is | soware | toolfox | crmindex | crunchbase | saashub | google_play | app_store"
   socialNetwork: String!
   "listing | social | blog | community"
   category: String!
@@ -65,10 +65,20 @@ type Account {
   postingDescription: String
   cadence: String
   isActive: Boolean!
-  "agent (the agent posts / queues it on the platform) | openpost (OpenPost posts itself via the platform API — Telegram bot)"
+  "agent (the agent posts / queues it on the platform) | openpost (OpenPost posts itself via the platform API — Telegram bot) | human (only a person writes and posts; plans create a manual reminder)"
   publishMode: String!
   "publishMode=openpost: the sender's credentials (bot token + chat id) are stored. They are never returned."
   senderConfigured: Boolean!
+  "Language of the posts: ru, en, es… (null = not set)."
+  language: String
+  "IANA timezone of the audience; null = the project's."
+  timezone: String
+  "Best posting time HH:MM in the account's timezone; null = any time."
+  postTime: String
+  "off | daily | twice_weekly (Mon, Thu) | weekly (Mon) | biweekly — how often the agent checks comments/reviews."
+  feedbackCheck: String!
+  feedbackNextAt: String
+  feedbackLastAt: String
   createdAt: String!
   updatedAt: String!
   lastPublishedAt: String
@@ -90,8 +100,16 @@ input AccountInput {
   postingDescription: String
   cadence: String
   isActive: Boolean
-  "agent | openpost. openpost only for networks OpenPost can post to itself (telegram); else VALIDATION."
+  "agent | openpost | human. openpost only for networks OpenPost can post to itself (telegram); else VALIDATION."
   publishMode: String
+  "ru, en, es, pt-br…; null or an empty string clears."
+  language: String
+  "IANA timezone; null or an empty string = the project timezone."
+  timezone: String
+  "HH:MM; null or an empty string clears."
+  postTime: String
+  "off | daily | twice_weekly | weekly | biweekly"
+  feedbackCheck: String
 }
 
 "Result of checking OpenPost's sender credentials against the platform (e.g. Telegram getMe + getChat)."
@@ -199,7 +217,7 @@ type PlanRunResult {
 type Task {
   id: Int!
   projectId: Int!
-  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform)"
+  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform) | check_feedback (read new comments/reviews; result = FeedbackReport) | manual (a human's reminder; agents never get it)"
   type: String!
   "pending | claimed | done | failed | cancelled"
   status: String!
@@ -223,7 +241,7 @@ type Task {
   lastError: String
   createdAt: String!
   finishedAt: String
-  "plan (from a content plan) | auto (revise/publish/verify/unschedule created by a decision) | human"
+  "plan (from a content plan) | auto (revise/publish/verify/unschedule created by a decision, check_feedback by the account's schedule) | human"
   source: String!
 }
 

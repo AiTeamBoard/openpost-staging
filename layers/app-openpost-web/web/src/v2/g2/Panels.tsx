@@ -46,6 +46,17 @@ export function PublishResult({ variant, projectId }: { variant: GVariantFull; p
       </div>
     );
   }
+  if (variant.status === "approved" && variant.publishMode === "human") {
+    return (
+      <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+        <p className="font-semibold">Публикует человек</p>
+        <p>Агент сюда не публикует. Опубликуйте пост сами и отметьте «Опубликовал вручную» со ссылкой — тогда он попадёт в учёт.</p>
+        <a href={routes.published(projectId)} className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline">
+          Отметить в реестре публикаций
+        </a>
+      </div>
+    );
+  }
   if (variant.status === "failed" || variant.needsHuman) {
     return (
       <div role="alert" className="space-y-1 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">

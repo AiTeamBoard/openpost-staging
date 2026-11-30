@@ -4,7 +4,8 @@ import { AccountModel } from "../../models/Account.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { forbidden, WorkflowError, type Actor, type CreateTaskInput, type ProjectAccess, type TaskDTO, type WorkflowService } from "../workflow/contracts.js";
-import { createPlanScheduler, cronFromSchedule, scheduleFromCron, type PlanSchedule } from "./PlanSchedulerImpl.js";
+import { createPlanScheduler, cronFromSchedule, nextFeedbackCheck, scheduleFromCron, type PlanSchedule } from "./PlanSchedulerImpl.js";
+import { AgentTaskModel } from "../../models/AgentTask.js";
 
 const silent = { info() {}, warn() {}, error() {} };
 
@@ -307,5 +308,84 @@ describe("cronFromSchedule / scheduleFromCron", () => {
     expect(() => cronFromSchedule({ frequency: "weekly", time: "10:00", weekdays: [] })).toThrow(WorkflowError);
     expect(() => cronFromSchedule({ frequency: "weekly", time: "10:00", weekdays: [0] })).toThrow(WorkflowError);
     expect(() => cronFromSchedule({ frequency: "monthly", time: "10:00", monthDay: 32 })).toThrow(WorkflowError);
+  });
+});
+
+describe("PlanScheduler v4: human accounts and feedback checks", () => {
+  let db: Awaited<ReturnType<typeof createTestDb>>;
+  let projectId: number;
+  let agentAcc: number;
+  let humanAcc: number;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    const owner = await db.fixtures.user();
+    projectId = (await db.fixtures.project(owner, { timezone: "Europe/Moscow" })).id;
+    agentAcc = (await AccountModel.create({ projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: {} } as never)).id;
+    humanAcc = (await AccountModel.create({
+      projectId, name: "Hacker News", socialNetwork: "hackernews", category: "social", credentials: {}, publishMode: "human",
+    } as never)).id;
+  });
+  afterAll(async () => {
+    await db.close();
+  });
+
+  const make = (wf: WorkflowService, now: Date) =>
+    createPlanScheduler({ workflow: () => wf, access: () => access([projectId]), now: () => now, log: silent });
+
+  it("a plan run splits: generate for agent accounts, a manual reminder for human ones", async () => {
+    const { wf, calls } = fakeWorkflow();
+    const now = new Date("2026-12-07T07:00:30Z");
+    await ContentPlanModel.create({
+      projectId, name: "Неделя", cron: "0 10 * * 1", brief: "Анонс", accountIds: [agentAcc, humanAcc], nextRunAt: new Date("2026-12-07T07:00:00Z"),
+    } as never);
+    expect(await make(wf, now).tick(now)).toBe(2);
+    expect(calls.map((c) => [c.input.type, c.input.accountIds])).toEqual([
+      ["generate", [agentAcc]],
+      ["manual", [humanAcc]],
+    ]);
+    expect(calls[1].input.instructions).toContain("Анонс");
+  });
+
+  it("feedback checks: scheduled in the account's timezone, one task per due account, skipped while one is open", async () => {
+    const acc = await AccountModel.create({
+      projectId, name: "FB es", socialNetwork: "facebook", category: "social", credentials: {},
+      timezone: "Europe/Madrid", feedbackCheck: "daily",
+    } as never);
+    const { wf, calls } = fakeWorkflow();
+    const now = new Date("2026-12-07T07:00:00Z"); // 08:00 in Madrid
+    const s = make(wf, now);
+    await s.rescheduleFeedback(acc.id);
+    await acc.reload();
+    expect(acc.feedbackNextAt!.toISOString()).toBe("2026-12-07T08:00:00.000Z"); // 09:00 Madrid
+
+    const at = new Date("2026-12-07T08:00:10Z");
+    expect(await s.tick(at)).toBe(1);
+    const check = calls.find((c) => c.input.type === "check_feedback")!;
+    expect(check.input.accountIds).toEqual([acc.id]);
+    await acc.reload();
+    expect(acc.feedbackNextAt!.toISOString()).toBe("2026-12-08T08:00:00.000Z");
+
+    // The previous check is still open (a real task row): the next run is skipped.
+    await AgentTaskModel.create({ projectId, type: "check_feedback", title: "x", runAt: at, accountIds: [acc.id] } as never);
+    const next = new Date("2026-12-08T08:00:10Z");
+    calls.length = 0;
+    expect(await s.tick(next)).toBe(0);
+    await acc.reload();
+    expect(acc.feedbackNextAt!.toISOString()).toBe("2026-12-09T08:00:00.000Z");
+  });
+
+  it("biweekly waits 13 days after the last check, then the next Monday; off clears", async () => {
+    expect(nextFeedbackCheck("biweekly", "UTC", new Date("2026-12-07T10:00:00Z"), new Date("2026-12-07T09:00:00Z"))!.toISOString())
+      .toBe("2026-12-21T09:00:00.000Z");
+    expect(nextFeedbackCheck("twice_weekly", "UTC", new Date("2026-12-07T10:00:00Z"))!.toISOString()).toBe("2026-12-10T09:00:00.000Z");
+    expect(nextFeedbackCheck("off", "UTC", new Date())).toBeNull();
+    const acc = await AccountModel.create({
+      projectId, name: "Off", socialNetwork: "vk", category: "social", credentials: {}, feedbackCheck: "off", feedbackNextAt: new Date(),
+    } as never);
+    const { wf } = fakeWorkflow();
+    await make(wf, new Date()).rescheduleFeedback(acc.id);
+    await acc.reload();
+    expect(acc.feedbackNextAt).toBeNull();
   });
 });

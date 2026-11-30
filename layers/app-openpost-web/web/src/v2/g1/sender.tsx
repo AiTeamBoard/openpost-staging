@@ -20,11 +20,18 @@ import { ConfirmDialog, Field } from "./ui";
 const MODE_HINTS: Record<AccountPublishMode, string> = {
   agent: "Агент сам публикует или ставит пост в отложенные на площадке.",
   openpost: "OpenPost сам отправляет пост через бота в назначенное время.",
+  human: "Пишет и публикует только человек: агент сюда не пишет. По плану приходит напоминание, после публикации отметьте «Опубликовал вручную» со ссылкой.",
+};
+
+const MODE_TOASTS: Record<AccountPublishMode, string> = {
+  agent: "Публикует агент",
+  openpost: "Публикует OpenPost",
+  human: "Публикует только человек",
 };
 
 export function PublishModeSection({ account, onChanged }: { account: AccountRow; onChanged: (patch: Partial<AccountRow>) => void }) {
   const supported = supportsOpenPostSender(account.socialNetwork);
-  const mode: AccountPublishMode = account.publishMode === "openpost" ? "openpost" : "agent";
+  const mode: AccountPublishMode = account.publishMode === "openpost" || account.publishMode === "human" ? account.publishMode : "agent";
   const [saving, setSaving] = React.useState(false);
   const [botOpen, setBotOpen] = React.useState(false);
   const [clearOpen, setClearOpen] = React.useState(false);
@@ -60,7 +67,7 @@ export function PublishModeSection({ account, onChanged }: { account: AccountRow
         input: { publishMode: next },
       });
       onChanged({ publishMode: next });
-      toast.success(next === "openpost" ? "Публикует OpenPost" : "Публикует агент");
+      toast.success(MODE_TOASTS[next]);
       if (next === "openpost" && !account.senderConfigured) setBotOpen(true);
     } catch (e) {
       toast.error(errorText(e));
@@ -104,7 +111,7 @@ export function PublishModeSection({ account, onChanged }: { account: AccountRow
         {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Сохраняем" />}
       </div>
       <p id={hintId} className="text-xs text-muted-foreground">
-        {supported
+        {supported || mode !== "agent"
           ? MODE_HINTS[mode]
           : `${MODE_HINTS.agent} OpenPost сам публикует только в Telegram — для ${networkMeta(account.socialNetwork).label} режим недоступен.`}
       </p>

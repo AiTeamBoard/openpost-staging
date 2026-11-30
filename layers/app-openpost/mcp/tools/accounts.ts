@@ -2,11 +2,12 @@ import type { IMcpTool } from "@nodeknit/app-mcp";
 import { AccountModel } from "../../models/Account.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { ProjectModel } from "../../models/Project.js";
-import { ACCOUNT_CATEGORIES, SOCIAL_NETWORKS } from "../../models/enums.js";
+import { ACCOUNT_CATEGORIES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, normalizePublishMode } from "../../models/enums.js";
+import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { toIdArray } from "../../services/workerKeys.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
-import { bool, defineTool, defined, idSchema, int, invalid, iso, oneOf, paging, pagingSchema, str, type Params } from "../util.js";
+import { bool, defineTool, defined, idSchema, int, invalid, iso, oneOf, paging, pagingSchema, service, str, type Params } from "../util.js";
 
 /**
  * Accounts = the project's platforms (a VK group, a Dzen blog, a 2GIS card…). We keep only the link
@@ -31,8 +32,16 @@ export function accountDTO(row: AccountModel) {
     postingDescription: row.postingDescription ?? null,
     cadence: row.cadence ?? null,
     isActive: Boolean(row.isActive),
-    /** `openpost`: OpenPost posts here itself (Telegram bot); you never get publish tasks for it. Set by a human. */
-    publishMode: row.publishMode === "openpost" ? "openpost" : "agent",
+    /**
+     * `openpost`: OpenPost posts here itself (Telegram bot); `human`: only a person writes and posts here.
+     * You never get publish tasks for either. Set by a human.
+     */
+    publishMode: normalizePublishMode(row.publishMode),
+    language: row.language ?? null,
+    timezone: row.timezone ?? null,
+    postTime: row.postTime ?? null,
+    feedbackCheck: row.feedbackCheck || "off",
+    feedbackNextAt: iso(row.feedbackNextAt),
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
@@ -62,6 +71,14 @@ const fieldsSchema = {
   postingDescription: { type: ["string", "null"], description: "What is posted on this platform and how (format, length, rules)." },
   cadence: { type: ["string", "null"], maxLength: 255, description: "Free text, e.g. `daily`, `once, update on changes`, `per content plan`." },
   isActive: { type: "boolean", description: "Inactive accounts get no new content." },
+  language: { type: ["string", "null"], description: "Language of the posts: `ru`, `en`, `es`, `pt-br`… null clears." },
+  timezone: { type: ["string", "null"], description: "IANA timezone of the audience, e.g. `Europe/Madrid`. null = the project's." },
+  postTime: { type: ["string", "null"], description: "Best posting time `HH:MM` in the account's timezone. null = any time." },
+  feedbackCheck: {
+    type: "string",
+    enum: [...FEEDBACK_CHECKS],
+    description: "How often you get a `check_feedback` task for this account: off, daily, twice_weekly (Mon, Thu), weekly (Mon), biweekly.",
+  },
 };
 
 function fieldsOf(p: Params) {
@@ -73,6 +90,7 @@ function fieldsOf(p: Params) {
     postingDescription: str(p, "postingDescription", { nullable: true }),
     cadence: str(p, "cadence", { nullable: true, max: 255 }),
     isActive: bool(p, "isActive"),
+    ...accountSettingsInput(p),
   });
 }
 
@@ -124,6 +142,10 @@ export const accountsTools: IMcpTool[] = [
       if (!fields.name) throw invalid("name is required");
       if (!fields.socialNetwork) throw invalid("socialNetwork is required");
       const row = await AccountModel.create({ category: "social", ...fields, projectId, credentials: {} } as never);
+      if (row.feedbackCheck !== "off") {
+        await service("scheduler").rescheduleFeedback(Number(row.id));
+        await row.reload({ attributes: SAFE_ATTRIBUTES });
+      }
       return accountDTO(row);
     },
   }),
@@ -142,7 +164,12 @@ export const accountsTools: IMcpTool[] = [
       const row = await loadAccount(actor, int(p, "id", { required: true }));
       const fields = fieldsOf(p);
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
+      const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
       await row.update(fields);
+      if (feedbackChanged) {
+        await service("scheduler").rescheduleFeedback(Number(row.id));
+        await row.reload({ attributes: SAFE_ATTRIBUTES });
+      }
       return accountDTO(row);
     },
   }),

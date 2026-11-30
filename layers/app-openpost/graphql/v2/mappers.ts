@@ -3,6 +3,7 @@ import type { AgentWorkerModel } from "../../models/AgentWorker.js";
 import type { ContentPlanModel } from "../../models/ContentPlan.js";
 import type { ProjectModel } from "../../models/Project.js";
 import type { RubricModel } from "../../models/Rubric.js";
+import { normalizePublishMode } from "../../models/enums.js";
 import { iso, jsonArray, numOrNull } from "../../services/workflow/dto.js";
 
 /**
@@ -54,7 +55,13 @@ export function accountDTO(row: AccountModel) {
     postingDescription: row.postingDescription ?? null,
     cadence: row.cadence ?? null,
     isActive: Boolean(row.isActive),
-    publishMode: row.publishMode === "openpost" ? "openpost" : "agent",
+    publishMode: normalizePublishMode(row.publishMode),
+    language: row.language ?? null,
+    timezone: row.timezone ?? null,
+    postTime: row.postTime ?? null,
+    feedbackCheck: row.feedbackCheck || "off",
+    feedbackNextAt: iso(row.feedbackNextAt),
+    feedbackLastAt: iso(row.feedbackLastAt),
     createdAt: iso(row.createdAt)!,
     updatedAt: iso(row.updatedAt)!,
   };

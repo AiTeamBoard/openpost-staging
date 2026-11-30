@@ -1,4 +1,4 @@
-import type { AccountPublishMode, ActorType, ReviewAction, TaskStatus, TaskType, VariantStatus, WorkerStatus } from "./types";
+import type { AccountPublishMode, ActorType, FeedbackCheck, ReviewAction, TaskStatus, TaskType, VariantStatus, WorkerStatus } from "./types";
 
 /** Colour tones shared by all status badges. Classes live in components/v2/status/tones.ts. */
 export type Tone = "neutral" | "info" | "progress" | "warning" | "revise" | "success" | "published" | "danger" | "muted" | "scheduled";
@@ -47,6 +47,8 @@ export const TASK_TYPE_META: Record<TaskType, TaskTypeMeta> = {
   update_listing: { label: "Карточка", hint: "update_listing: обновить карточку предприятия", tone: "neutral" },
   verify: { label: "Проверка выхода", hint: "verify: проверить, что запланированный пост вышел, и прислать ссылку", tone: "scheduled" },
   unschedule: { label: "Снять с площадки", hint: "unschedule: удалить пост из отложенных на площадке", tone: "warning" },
+  check_feedback: { label: "Отзывы", hint: "check_feedback: прочитать новые комментарии и отзывы и прислать сводку", tone: "info" },
+  manual: { label: "Вручную", hint: "manual: напоминание человеку — опубликовать на площадке, где пишет только человек", tone: "warning" },
 };
 
 export const WORKER_STATUS_META: Record<WorkerStatus, StatusMeta> = {
@@ -121,12 +123,22 @@ export const VARIANT_STATUS_ORDER: Record<VariantStatus, number> = {
 export const PUBLISH_MODE_LABELS: Record<AccountPublishMode, string> = {
   agent: "Агент",
   openpost: "OpenPost",
+  human: "Человек",
+};
+
+export const FEEDBACK_CHECK_LABELS: Record<FeedbackCheck, string> = {
+  off: "Не проверять",
+  daily: "Каждый день",
+  twice_weekly: "2 раза в неделю (пн, чт)",
+  weekly: "Раз в неделю (пн)",
+  biweekly: "Раз в 2 недели",
 };
 
 /** Where a scheduled post waits, by the variant's publishMode. */
 export const SCHEDULED_WHERE: Record<AccountPublishMode, string> = {
   agent: "на площадке (агент)",
   openpost: "в очереди OpenPost",
+  human: "(публикует человек)",
 };
 
 /** Status hint that knows where a scheduled post sits («на площадке» vs «в очереди OpenPost»). */

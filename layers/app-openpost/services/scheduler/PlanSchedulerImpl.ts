@@ -4,7 +4,8 @@ import { AccountModel } from "../../models/Account.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { ProjectModel } from "../../models/Project.js";
 import { RubricModel } from "../../models/Rubric.js";
-import type { ContentFormat } from "../../models/enums.js";
+import { AgentTaskModel } from "../../models/AgentTask.js";
+import type { ContentFormat, FeedbackCheck } from "../../models/enums.js";
 import {
   ENV_DEFAULTS,
   WorkflowError,
@@ -23,6 +24,11 @@ import {
  * come, claims each run with a conditional UPDATE (so several app instances never double-run a
  * plan), and creates one `generate` task with a snapshot of plan/project/topic.
  * Missed runs (server was down) collapse into one task; the next run is computed from `now`.
+ * Accounts with publishMode=human are left out of the generate task: they get a `manual` reminder.
+ *
+ * Comment/review checks: accounts with `feedbackCheck` ≠ off get a `check_feedback` task when their
+ * `feedbackNextAt` comes (same conditional-UPDATE claim), at FEEDBACK_CHECK_TIME in the account's
+ * timezone. One open check per account: a run is skipped while the previous one is still open.
  */
 
 const SYSTEM: SystemActor = { type: "system" };
@@ -148,6 +154,51 @@ export function scheduleFromCron(cron: string): PlanSchedule | null {
   return null;
 }
 
+// ---- comment/review checks -----------------------------------------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function feedbackTime(): { h: number; m: number } {
+  try {
+    return parseTime(process.env.FEEDBACK_CHECK_TIME || ENV_DEFAULTS.FEEDBACK_CHECK_TIME);
+  } catch {
+    return parseTime(ENV_DEFAULTS.FEEDBACK_CHECK_TIME);
+  }
+}
+
+/** Cron of a feedbackCheck preset, or null for `off`/unknown. */
+export function feedbackCron(check: FeedbackCheck | string | null | undefined): string | null {
+  const { h, m } = feedbackTime();
+  switch (check) {
+    case "daily":
+      return `${m} ${h} * * *`;
+    case "twice_weekly":
+      return `${m} ${h} * * 1,4`;
+    case "weekly":
+    case "biweekly":
+      return `${m} ${h} * * 1`;
+    default:
+      return null;
+  }
+}
+
+/** Next check after `from`; biweekly waits 13 days after the last check, then takes the next Monday. */
+export function nextFeedbackCheck(
+  check: FeedbackCheck | string | null | undefined,
+  timezone: string,
+  from: Date,
+  lastAt?: Date | null,
+): Date | null {
+  const cron = feedbackCron(check);
+  if (!cron) return null;
+  let start = from;
+  if (check === "biweekly" && lastAt) {
+    const earliest = new Date(new Date(lastAt).getTime() + 13 * DAY_MS);
+    if (earliest > start) start = earliest;
+  }
+  return nextFire(cron, timezone, start);
+}
+
 // ---- scheduler -----------------------------------------------------------------------------
 
 function formatInTz(date: Date, timezone: string): string {
@@ -183,15 +234,50 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     return project;
   }
 
-  /** Builds the generate task input, or null when the plan has no active accounts left. */
-  async function buildTask(plan: ContentPlanModel, project: ProjectModel, at: Date, trigger: "cron" | "manual"): Promise<CreateTaskInput | null> {
+  /**
+   * Builds the run's tasks: a `generate` task for the accounts the agent writes for, and a `manual`
+   * reminder for publishMode=human accounts. Empty when the plan has no active accounts left.
+   */
+  async function buildTasks(plan: ContentPlanModel, project: ProjectModel, at: Date, trigger: "cron" | "manual"): Promise<CreateTaskInput[]> {
     const ids = (plan.accountIds ?? []).map(Number);
     const accounts = ids.length
       ? await AccountModel.findAll({ where: { id: { [Op.in]: ids }, projectId: plan.projectId, isActive: true } })
       : [];
-    const active = new Set(accounts.map((a) => Number(a.id)));
-    const accountIds = ids.filter((id) => active.has(id));
-    if (!accountIds.length) return null;
+    const byId = new Map(accounts.map((a) => [Number(a.id), a]));
+    const activeIds = ids.filter((id) => byId.has(id));
+    const humanIds = activeIds.filter((id) => byId.get(id)!.publishMode === "human");
+    const accountIds = activeIds.filter((id) => !humanIds.includes(id));
+    const tasks: CreateTaskInput[] = [];
+    const generate = accountIds.length ? await buildGenerate(plan, project, at, trigger, accountIds) : null;
+    if (generate) tasks.push(generate);
+    if (humanIds.length) {
+      const timezone = project.timezone || "UTC";
+      const names = humanIds.map((id) => byId.get(id)!.name);
+      tasks.push({
+        projectId: plan.projectId,
+        type: "manual",
+        title: `${plan.name}: опубликовать вручную — ${names.join(", ")}`.slice(0, 255),
+        instructions:
+          `По плану «${plan.name}» пора опубликовать на площадках, где пишет только человек: ${names.join(", ")}.\n\n` +
+          `Задание плана:\n${plan.brief}\n\n` +
+          "Напишите и опубликуйте пост сами. Чтобы он попал в учёт, создайте публикацию на эту площадку, " +
+          "утвердите её и отметьте «Опубликовано вручную» со ссылкой. Затем закройте это напоминание.",
+        accountIds: humanIds,
+        topicId: plan.topicId ?? null,
+        planId: plan.id,
+        payload: { trigger, plan: { id: plan.id, name: plan.name, cron: plan.cron }, ranAt: at.toISOString(), timezone },
+      });
+    }
+    return tasks;
+  }
+
+  async function buildGenerate(
+    plan: ContentPlanModel,
+    project: ProjectModel,
+    at: Date,
+    trigger: "cron" | "manual",
+    accountIds: number[],
+  ): Promise<CreateTaskInput> {
 
     const topic = plan.topicId ? await RubricModel.findOne({ where: { id: plan.topicId, projectId: plan.projectId } }) : null;
     const timezone = project.timezone || "UTC";
@@ -251,12 +337,66 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     );
     if (affected !== 1) return 0;
 
-    const input = await buildTask(plan, project, at, "cron");
-    if (!input) {
+    const inputs = await buildTasks(plan, project, at, "cron");
+    if (!inputs.length) {
       log.warn(`[scheduler] plan ${plan.id} "${plan.name}": no active accounts, run skipped`);
       return 0;
     }
-    await deps.workflow().createTask(SYSTEM, input);
+    for (const input of inputs) await deps.workflow().createTask(SYSTEM, input);
+    return inputs.length;
+  }
+
+  function accountTimezone(account: AccountModel, project: ProjectModel | null): string {
+    return account.timezone || project?.timezone || "UTC";
+  }
+
+  /** Claims one due feedback check; returns 1 if a check_feedback task was created. */
+  async function runFeedback(account: AccountModel, at: Date): Promise<number> {
+    const project = await ProjectModel.findByPk(account.projectId);
+    let next: Date | null;
+    try {
+      next = nextFeedbackCheck(account.feedbackCheck, accountTimezone(account, project), at, at);
+    } catch (e) {
+      log.error(`[scheduler] account ${account.id}: ${(e as Error).message}; feedback checks parked`);
+      await AccountModel.update({ feedbackNextAt: null }, { where: { id: account.id, feedbackNextAt: account.feedbackNextAt } });
+      return 0;
+    }
+    const [affected] = await AccountModel.update(
+      { feedbackNextAt: next, feedbackLastAt: at },
+      { where: { id: account.id, feedbackNextAt: account.feedbackNextAt } },
+    );
+    if (affected !== 1 || !project) return 0;
+
+    const open = await AgentTaskModel.findAll({
+      attributes: ["id", "accountIds"],
+      where: { projectId: account.projectId, type: "check_feedback", status: { [Op.in]: ["pending", "claimed"] } },
+    });
+    if (open.some((task) => (Array.isArray(task.accountIds) ? task.accountIds : []).map(Number).includes(Number(account.id)))) {
+      log.info(`[scheduler] account ${account.id}: previous feedback check still open, run skipped`);
+      return 0;
+    }
+
+    const since = account.feedbackLastAt ? new Date(account.feedbackLastAt) : null;
+    const where = account.url ? ` (${account.url})` : "";
+    await deps.workflow().createTask(SYSTEM, {
+      projectId: Number(account.projectId),
+      type: "check_feedback",
+      title: `Отзывы и комментарии: ${account.name}`.slice(0, 255),
+      instructions:
+        `Проверьте новые комментарии, отзывы и сообщения на площадке «${account.name}»${where}` +
+        `${since ? ` с ${formatInTz(since, accountTimezone(account, project))}` : ""}. ` +
+        "Сами ничего не отвечайте и не публикуйте. Завершите задание (openpost.tasks.complete) с result: " +
+        "{ summary, newCount, needsReplyCount, items: [{ kind, url, author, text, rating, postedAt, tone, needsReply, suggestedReply }] }. " +
+        "Если нового нет — newCount: 0 и пустой items.",
+      accountIds: [Number(account.id)],
+      payload: {
+        trigger: "feedback",
+        accountId: Number(account.id),
+        feedbackCheck: account.feedbackCheck,
+        since: since ? since.toISOString() : null,
+        url: account.url ?? null,
+      },
+    });
     return 1;
   }
 
@@ -271,6 +411,18 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
         created += await runDue(plan, at);
       } catch (e) {
         log.error(`[scheduler] plan ${plan.id} failed:`, e);
+      }
+    }
+    const dueChecks = await AccountModel.findAll({
+      attributes: { exclude: ["credentials"] },
+      where: { isActive: true, feedbackCheck: { [Op.ne]: "off" }, feedbackNextAt: { [Op.ne]: null, [Op.lte]: at } },
+      order: [["feedbackNextAt", "ASC"], ["id", "ASC"]],
+    });
+    for (const account of dueChecks) {
+      try {
+        created += await runFeedback(account, at);
+      } catch (e) {
+        log.error(`[scheduler] feedback check of account ${account.id} failed:`, e);
       }
     }
     try {
@@ -292,6 +444,19 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
         await ContentPlanModel.update({ nextRunAt: next }, { where: { id: plan.id, nextRunAt: null } });
       } catch (e) {
         log.error(`[scheduler] plan ${plan.id}: cannot schedule:`, (e as Error).message);
+      }
+    }
+    const accounts = await AccountModel.findAll({
+      attributes: { exclude: ["credentials"] },
+      where: { isActive: true, feedbackCheck: { [Op.ne]: "off" }, feedbackNextAt: null },
+    });
+    for (const account of accounts) {
+      try {
+        const project = await ProjectModel.findByPk(account.projectId);
+        const next = nextFeedbackCheck(account.feedbackCheck, accountTimezone(account, project), at, account.feedbackLastAt);
+        await AccountModel.update({ feedbackNextAt: next }, { where: { id: account.id, feedbackNextAt: null } });
+      } catch (e) {
+        log.error(`[scheduler] account ${account.id}: cannot schedule feedback checks:`, (e as Error).message);
       }
     }
   }
@@ -329,11 +494,13 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       await deps.access().assertProject(actor, plan.projectId);
       const project = await projectOf(plan);
       const at = now();
-      const input = await buildTask(plan, project, at, "manual");
-      if (!input) throw validation("The plan has no active accounts", { field: "accountIds" });
-      const task = await deps.workflow().createTask(actor, input);
+      const inputs = await buildTasks(plan, project, at, "manual");
+      if (!inputs.length) throw validation("The plan has no active accounts", { field: "accountIds" });
+      const tasks = [];
+      for (const input of inputs) tasks.push(await deps.workflow().createTask(actor, input));
       await ContentPlanModel.update({ lastRunAt: at }, { where: { id: plan.id } });
-      return { planId: plan.id, taskId: task.id, ranAt: at.toISOString() };
+      // The generate task when there is one (it comes first), else the human reminder.
+      return { planId: plan.id, taskId: tasks[0].id, ranAt: at.toISOString() };
     },
 
     preview(cron: string, timezone: string, count = 3, from?: Date): string[] {
@@ -352,6 +519,18 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       const project = await projectOf(plan);
       const next = nextFire(plan.cron, project.timezone || "UTC", now());
       await ContentPlanModel.update({ nextRunAt: next }, { where: { id: plan.id } });
+    },
+
+    async rescheduleFeedback(accountId: number): Promise<void> {
+      const account = await AccountModel.findByPk(accountId, { attributes: { exclude: ["credentials"] } });
+      if (!account) throw notFound("Account");
+      if (!account.isActive || !feedbackCron(account.feedbackCheck)) {
+        await AccountModel.update({ feedbackNextAt: null }, { where: { id: account.id } });
+        return;
+      }
+      const project = await ProjectModel.findByPk(account.projectId);
+      const next = nextFeedbackCheck(account.feedbackCheck, accountTimezone(account, project), now(), account.feedbackLastAt);
+      await AccountModel.update({ feedbackNextAt: next }, { where: { id: account.id } });
     },
   };
 }

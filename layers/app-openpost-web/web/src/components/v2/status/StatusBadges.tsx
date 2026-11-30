@@ -19,6 +19,8 @@ import {
   Send,
   Sparkles,
   X,
+  MessagesSquare,
+  Hand,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -57,6 +59,8 @@ export const TASK_TYPE_ICONS: Record<TaskType, LucideIcon> = {
   update_listing: MapPin,
   verify: SearchCheck,
   unschedule: CalendarX2,
+  check_feedback: MessagesSquare,
+  manual: Hand,
 };
 
 interface ToneBadgeProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, "children"> {

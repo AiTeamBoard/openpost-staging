@@ -19,8 +19,9 @@ import { toast } from "@/components/ui/sonner";
 import { CategoryBadge, NetworkIcon } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
-import { ACCOUNT_CATEGORIES, SOCIAL_NETWORKS, type AccountCategory } from "@/v2/types";
-import { CATEGORY_LABELS, networkMeta } from "@/v2/networks";
+import { ACCOUNT_CATEGORIES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, type AccountCategory, type FeedbackCheck } from "@/v2/types";
+import { CATEGORY_LABELS, LANGUAGE_OPTIONS, languageLabel, networkMeta } from "@/v2/networks";
+import { FEEDBACK_CHECK_LABELS } from "@/v2/statuses";
 import { formatAgo, formatShortDateTime } from "@/v2/format";
 import { ACCOUNT_FIELDS, blankToNull, errorText, gql, readError, useGql, type AccountGroupRow, type AccountRow } from "@/v2/g1/api";
 import { ConfirmDialog, EmptyState, ErrorState, Field, FormError, LoadingState } from "@/v2/g1/ui";
@@ -29,7 +30,7 @@ import { PublishModeSection } from "@/v2/g1/sender";
 const QUERY = `query G1Accounts($projectId: Int!) { accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } } }`;
 
 const CATEGORY_HINTS: Record<AccountCategory, string> = {
-  listing: "2ГИС, Яндекс Карты, Google: агент обновляет карточку предприятия.",
+  listing: "2ГИС, Яндекс Карты, Google, каталоги (Product Hunt, SourceForge…): агент обновляет карточку.",
   social: "Telegram, VK, OK и другие ленты: короткие посты с медиа.",
   blog: "Дзен, VC, сайт: статьи с заголовком и обложкой.",
   community: "Hacker News, Reddit, чужие каналы: ответы в обсуждениях, письма авторам, платные посты.",
@@ -45,7 +46,19 @@ interface AccountDraft {
   postingDescription: string;
   cadence: string;
   isActive: boolean;
+  language: string;
+  timezone: string;
+  postTime: string;
+  feedbackCheck: FeedbackCheck;
 }
+
+/** Common audience timezones for the datalist (any IANA name is accepted). */
+const TIMEZONE_SUGGESTIONS = [
+  "Europe/Moscow", "Europe/London", "Europe/Madrid", "Europe/Berlin", "Asia/Almaty", "Asia/Tashkent", "Asia/Novosibirsk",
+  "Asia/Dubai", "America/New_York", "America/Los_Angeles", "America/Mexico_City", "America/Bogota", "America/Sao_Paulo", "UTC",
+];
+
+const NO_LANGUAGE = "__none";
 
 function draftFrom(account: AccountRow | null, category?: AccountCategory): AccountDraft {
   if (account) {
@@ -57,10 +70,26 @@ function draftFrom(account: AccountRow | null, category?: AccountCategory): Acco
       postingDescription: account.postingDescription ?? "",
       cadence: account.cadence ?? "",
       isActive: account.isActive,
+      language: account.language ?? "",
+      timezone: account.timezone ?? "",
+      postTime: account.postTime ?? "",
+      feedbackCheck: (FEEDBACK_CHECKS as readonly string[]).includes(account.feedbackCheck) ? (account.feedbackCheck as FeedbackCheck) : "off",
     };
   }
   const network = (SOCIAL_NETWORKS.find((n) => networkMeta(n).category === category) as string | undefined) ?? "telegram";
-  return { socialNetwork: network, name: "", url: "", category: category ?? networkMeta(network).category, postingDescription: "", cadence: "", isActive: true };
+  return {
+    socialNetwork: network,
+    name: "",
+    url: "",
+    category: category ?? networkMeta(network).category,
+    postingDescription: "",
+    cadence: "",
+    isActive: true,
+    language: "",
+    timezone: "",
+    postTime: "",
+    feedbackCheck: "off",
+  };
 }
 
 function AccountDialog({
@@ -110,6 +139,10 @@ function AccountDialog({
       postingDescription: blankToNull(draft.postingDescription),
       cadence: blankToNull(draft.cadence),
       isActive: draft.isActive,
+      language: blankToNull(draft.language),
+      timezone: blankToNull(draft.timezone),
+      postTime: blankToNull(draft.postTime),
+      feedbackCheck: draft.feedbackCheck,
     };
     try {
       if (account) {
@@ -208,6 +241,68 @@ function AccountDialog({
           <Field label="Регулярность" htmlFor="acc-cadence">
             <Input id="acc-cadence" value={draft.cadence} onChange={(e) => set("cadence", e.target.value)} placeholder="3 раза в неделю" />
           </Field>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Язык" htmlFor="acc-language" hint="На нём агент пишет посты сюда.">
+              <Select value={draft.language || NO_LANGUAGE} onValueChange={(v) => set("language", v === NO_LANGUAGE ? "" : v)}>
+                <SelectTrigger id="acc-language" aria-invalid={badField === "language" || undefined}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_LANGUAGE}>Не задан</SelectItem>
+                  {LANGUAGE_OPTIONS.map((l) => (
+                    <SelectItem key={l.code} value={l.code}>
+                      {l.label} ({l.code})
+                    </SelectItem>
+                  ))}
+                  {draft.language && !LANGUAGE_OPTIONS.some((l) => l.code === draft.language) && (
+                    <SelectItem value={draft.language}>{draft.language}</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Часовой пояс" htmlFor="acc-timezone" hint="Аудитории. Пусто — как у проекта.">
+              <Input
+                id="acc-timezone"
+                list="acc-timezones"
+                value={draft.timezone}
+                onChange={(e) => set("timezone", e.target.value)}
+                placeholder="Europe/Madrid"
+                aria-invalid={badField === "timezone" || undefined}
+              />
+              <datalist id="acc-timezones">
+                {TIMEZONE_SUGGESTIONS.map((tz) => (
+                  <option key={tz} value={tz} />
+                ))}
+              </datalist>
+            </Field>
+            <Field label="Лучшее время" htmlFor="acc-post-time" hint="Агент ставит время поста.">
+              <Input
+                id="acc-post-time"
+                type="time"
+                value={draft.postTime}
+                onChange={(e) => set("postTime", e.target.value)}
+                aria-invalid={badField === "postTime" || undefined}
+              />
+            </Field>
+          </div>
+          <Field
+            label="Комментарии и отзывы"
+            htmlFor="acc-feedback"
+            hint="Агент читает новое и присылает сводку в задании «Отзывы». Сам не отвечает."
+          >
+            <Select value={draft.feedbackCheck} onValueChange={(v) => set("feedbackCheck", v as FeedbackCheck)}>
+              <SelectTrigger id="acc-feedback" aria-invalid={badField === "feedbackCheck" || undefined}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {FEEDBACK_CHECKS.map((c) => (
+                  <SelectItem key={c} value={c}>
+                    {FEEDBACK_CHECK_LABELS[c]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
           <div className="flex items-center gap-3">
             <Switch id="acc-active" checked={draft.isActive} onCheckedChange={(v) => set("isActive", v)} />
             <Label htmlFor="acc-active">Активна (агент публикует сюда)</Label>
@@ -257,7 +352,14 @@ function AccountCard({
               {account.name}
             </button>
           </h3>
-          <p className="text-xs text-muted-foreground">{meta.label}</p>
+          <p className="text-xs text-muted-foreground">
+            {meta.label}
+            {account.language && (
+              <span className="ml-1.5 rounded border px-1 py-px font-medium uppercase text-foreground" title={languageLabel(account.language)}>
+                {account.language}
+              </span>
+            )}
+          </p>
           {account.url && (
             <a href={account.url} target="_blank" rel="noreferrer noopener" className="mt-0.5 inline-flex max-w-full items-center gap-1 text-xs text-sky-700 hover:underline">
               <span className="truncate">{account.url.replace(/^https?:\/\//, "")}</span>
@@ -291,6 +393,17 @@ function AccountCard({
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted-foreground">Регулярность</dt>
         <dd>{account.cadence || "—"}</dd>
+        <dt className="text-muted-foreground">Время публикации</dt>
+        <dd>
+          {account.postTime || "любое"}
+          {account.timezone && <span className="text-muted-foreground"> · {account.timezone}</span>}
+        </dd>
+        <dt className="text-muted-foreground">Отзывы</dt>
+        <dd title={account.feedbackNextAt ? `Следующая проверка: ${formatShortDateTime(account.feedbackNextAt)}` : undefined}>
+          {account.feedbackCheck && account.feedbackCheck !== "off"
+            ? FEEDBACK_CHECK_LABELS[account.feedbackCheck as FeedbackCheck] ?? account.feedbackCheck
+            : "не проверяем"}
+        </dd>
         <dt className="text-muted-foreground">Последняя публикация</dt>
         <dd title={account.lastPublishedAt ? formatShortDateTime(account.lastPublishedAt) : undefined}>
           {account.lastPublishedAt ? formatAgo(account.lastPublishedAt, now) : "не было"}

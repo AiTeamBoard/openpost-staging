@@ -63,8 +63,14 @@ export const tasksTools: IMcpTool[] = [
       "- unschedule: the human revoked/cancelled a post you queued on the platform: remove it from the platform's delayed " +
       "posts (task.payload.platformScheduledAt/externalUrl), then `openpost.tasks.complete`.\n" +
       "- update_listing: update the business listing card as instructed, then submit for review like a revise task.\n" +
+      "- check_feedback: read the account's new comments/reviews/messages since task.payload.since (do NOT reply), then " +
+      "`openpost.tasks.complete` with result { summary, newCount, needsReplyCount, items: [{ kind, url, author, text, rating, " +
+      "postedAt, tone, needsReply, suggestedReply }] }.\n" +
       "Accounts with publishMode `openpost` (OpenPost's own Telegram bot) are published by OpenPost: you never get " +
-      "publish or verify tasks for them.\n" +
+      "publish or verify tasks for them. Accounts with publishMode `human` are written and posted only by a person: " +
+      "skip them (writing a post for one is VALIDATION). `manual` tasks are a human's and are never handed out.\n" +
+      "Each account in the context has `language` (write in it), `timezone` and `postTime` (set the variant's scheduledAt " +
+      "to postTime in that timezone).\n" +
       "The lease lasts TASK_LEASE_SECONDS (15 min by default): call `openpost.tasks.heartbeat` before `task.lockedUntil`.",
     inputSchema: {
       type: "object",

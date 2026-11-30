@@ -77,7 +77,10 @@ export function taskHref(task: Pick<GTask, "projectId" | "id">): string {
  * v3 workflow tasks (verify: check a platform-scheduled post went out; unschedule: remove it from
  * the platform). The workflow creates them; a human does not re-create them via createTask.
  */
-export const WORKFLOW_TASK_TYPES: ReadonlySet<string> = new Set(["verify", "unschedule"]);
+export const WORKFLOW_TASK_TYPES: ReadonlySet<string> = new Set(["verify", "unschedule", "check_feedback", "manual"]);
+
+/** Tasks only a human does (agents never get them): «Сделано» instead of «Завершить», no «Передать». */
+export const HUMAN_TASK_TYPES: ReadonlySet<string> = new Set(["manual"]);
 
 export function canRetryTask(task: Pick<GTask, "type" | "status">): boolean {
   return (task.status === "failed" || task.status === "cancelled") && !WORKFLOW_TASK_TYPES.has(task.type);
@@ -87,6 +90,10 @@ export function canRetryTask(task: Pick<GTask, "type" | "status">): boolean {
 export const WORKFLOW_TASK_TEXT: Record<string, string> = {
   verify: "Проверить, что запланированный пост вышел на площадке, и прислать ссылку (или сообщить об ошибке).",
   unschedule: "Удалить пост из отложенных на площадке: публикацию отменили или отозвали утверждение.",
+  check_feedback:
+    "Прочитать новые комментарии, отзывы и сообщения на площадке и прислать сводку: что нового и на что стоит ответить. Агент сам ничего не отвечает.",
+  manual:
+    "Напоминание для человека: на этой площадке пишет и публикует только человек. Опубликуйте сами, отметьте пост «Опубликовал вручную» со ссылкой и нажмите «Сделано».",
 };
 
 /**

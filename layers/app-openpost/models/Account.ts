@@ -11,7 +11,7 @@ import {
   PrimaryKey,
   Table,
 } from "sequelize-typescript";
-import { SOCIAL_NETWORKS, type SocialNetwork, type AccountCategory, type AccountPublishMode } from "./enums.js";
+import { SOCIAL_NETWORKS, type SocialNetwork, type AccountCategory, type AccountPublishMode, type FeedbackCheck } from "./enums.js";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
 
@@ -77,7 +77,7 @@ export class AccountModel extends Model {
   @Column({ type: DataType.TEXT, allowNull: true, field: "posting_description" })
   declare postingDescription: string | null;
 
-  /** `agent` — the agent posts; `openpost` — our server posts via API with `credentials`. */
+  /** `agent` — the agent posts; `openpost` — our server posts via API with `credentials`; `human` — only a person. */
   @AdminizerField({ title: "Publish mode", type: "string", required: true })
   @Default("agent")
   @Column({ type: DataType.STRING(16), allowNull: false, field: "publish_mode" })
@@ -87,6 +87,35 @@ export class AccountModel extends Model {
   @AdminizerField({ title: "Cadence", type: "string" })
   @Column({ type: DataType.STRING(255), allowNull: true })
   declare cadence: string | null;
+
+  /** Language of the account's posts: lowercase code (`ru`, `en`, `es`, `pt-br`). Null = not set. */
+  @AdminizerField({ title: "Language", type: "string" })
+  @Column({ type: DataType.STRING(16), allowNull: true })
+  declare language: string | null;
+
+  /** IANA timezone of the account's audience. Null = the project's timezone. */
+  @AdminizerField({ title: "Timezone", type: "string" })
+  @Column({ type: DataType.STRING(64), allowNull: true })
+  declare timezone: string | null;
+
+  /** Best posting time "HH:MM" in the account's timezone. Null = any time. */
+  @AdminizerField({ title: "Post time", type: "string" })
+  @Column({ type: DataType.STRING(5), allowNull: true, field: "post_time" })
+  declare postTime: string | null;
+
+  /** How often the agent checks comments/reviews here (FEEDBACK_CHECKS). */
+  @AdminizerField({ title: "Feedback check", type: "string", required: true })
+  @Default("off")
+  @Column({ type: DataType.STRING(16), allowNull: false, field: "feedback_check" })
+  declare feedbackCheck: FeedbackCheck;
+
+  /** Next `check_feedback` task (scheduler). Null = off / not computed yet. */
+  @Column({ type: DataType.DATE, allowNull: true, field: "feedback_next_at" })
+  declare feedbackNextAt: Date | null;
+
+  /** When the last `check_feedback` task was created. */
+  @Column({ type: DataType.DATE, allowNull: true, field: "feedback_last_at" })
+  declare feedbackLastAt: Date | null;
 
   @BelongsTo(() => ProjectModel, { foreignKey: "projectId", as: "project" })
   declare project?: ProjectModel;
