@@ -1,4 +1,5 @@
 /* Screen 9 «История версий» on its own route (the editor has the same panel as a tab). */
+import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,8 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
       setError(errorMessage(e));
     }
   }, [publicationId]);
+
+  useLiveRefresh(() => void load());
 
   React.useEffect(() => {
     void load();

@@ -1,4 +1,5 @@
 /* 4. Задания: список и доска (UI-v2 §4). Route /p/:projectId/tasks */
+import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
 import { AlertTriangle, Ban, LayoutGrid, List, Plus, RotateCcw, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -159,9 +160,12 @@ function useTaskPage(filter: Record<string, unknown>, limit: number, offset: num
   const [error, setError] = React.useState<string | null>(null);
   const [tick, setTick] = React.useState(0);
   const key = JSON.stringify([filter, limit, offset, newest]);
+  const silentRef = React.useRef(false);
   React.useEffect(() => {
     let alive = true;
-    setData(null);
+    const silent = silentRef.current;
+    silentRef.current = false;
+    if (!silent) setData(null);
     (newest
       ? fetchNewest(filter, limit, offset)
       : gql<{ tasks: TaskPage }>(TASKS, { filter: { ...filter, limit, offset } }).then((r) => r.tasks)
@@ -172,13 +176,17 @@ function useTaskPage(filter: Record<string, unknown>, limit: number, offset: num
           setError(null);
         }
       })
-      .catch((e) => alive && setError(errorText(e)));
+      .catch((e) => alive && !silent && setError(errorText(e)));
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key covers filter/limit/offset/newest
   }, [key, tick]);
   const reload = React.useCallback(() => setTick((t) => t + 1), []);
+  useLiveRefresh(() => {
+    silentRef.current = true;
+    setTick((t) => t + 1);
+  });
   return { data, error, reload };
 }
 

@@ -3,6 +3,7 @@
  * waiting first. Select a row → quick preview + ApprovalBar (A / R hotkeys, → next). No bulk approve:
  * every decision is about the one selected variant.
  */
+import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
 import { Bot, ExternalLink, User } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -92,6 +93,9 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
     setUrlFilters(accountId, topicId);
     void load();
   }, [load, accountId, topicId]);
+
+  // New submissions / decisions from elsewhere: refresh the queue (selection is kept if it's still there).
+  useLiveRefresh(() => void load());
 
   React.useEffect(() => {
     fetchProjectRefs(projectId)

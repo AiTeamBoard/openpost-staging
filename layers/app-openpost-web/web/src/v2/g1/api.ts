@@ -4,6 +4,7 @@
  */
 import * as React from "react";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
+import { useLiveRefresh } from "@/lib/live";
 
 export const gql = graphqlRequest;
 
@@ -69,7 +70,7 @@ export interface QueryState<T> {
   setData: React.Dispatch<React.SetStateAction<T | null>>;
 }
 
-/** Runs `query` on mount and when `deps` change; keeps the previous data while reloading. */
+/** Runs `query` on mount, when `deps` change and on live backend changes; keeps the previous data while reloading. */
 export function useGql<T>(query: string, variables: Record<string, unknown> | undefined, deps: React.DependencyList): QueryState<T> {
   const [data, setData] = React.useState<T | null>(null);
   const [error, setError] = React.useState<unknown>(null);
@@ -78,9 +79,9 @@ export function useGql<T>(query: string, variables: Record<string, unknown> | un
   const varsRef = React.useRef(variables);
   varsRef.current = variables;
 
-  const reload = React.useCallback(async () => {
+  const run = React.useCallback(async (silent: boolean) => {
     const n = ++seq.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const result = await gql<T>(query, varsRef.current);
       if (n === seq.current) {
@@ -88,16 +89,22 @@ export function useGql<T>(query: string, variables: Record<string, unknown> | un
         setError(null);
       }
     } catch (e) {
-      if (n === seq.current) setError(e);
+      // A failed quiet refetch keeps what is on screen.
+      if (n === seq.current && !silent) setError(e);
     } finally {
       if (n === seq.current) setLoading(false);
     }
     // `deps` are the caller's: they say when `variables` changed.
   }, [query, ...deps]);
 
+  const reload = React.useCallback(() => run(false), [run]);
+
   React.useEffect(() => {
     void reload();
   }, [reload]);
+
+  // Backend changes (agents, scheduler, other tabs) → quiet refetch, no loading flicker.
+  useLiveRefresh(() => void run(true));
 
   return { data, error, loading, reload, setData };
 }

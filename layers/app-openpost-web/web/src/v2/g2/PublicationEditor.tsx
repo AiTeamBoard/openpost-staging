@@ -2,6 +2,7 @@
  * Screen 8 «Редактор публикации» (UI-v2 §8): variant tabs, editor on the left, mandatory preview on
  * the right (with «Обсуждение» and «История» tabs), ApprovalBar for the active variant at the bottom.
  */
+import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
 import { ArrowLeft, CalendarClock, History as HistoryIcon, Loader2, MessageSquare, Plus, Eye } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -134,8 +135,8 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   }, [server.user]);
 
   const load = React.useCallback(
-    async (opts?: { forceVariant?: number; select?: number }) => {
-      setReloading(true);
+    async (opts?: { forceVariant?: number; select?: number; silent?: boolean }) => {
+      if (!opts?.silent) setReloading(true);
       try {
         const p = await fetchPublication(publicationId);
         setPub(p);
@@ -148,13 +149,17 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           return found ? found.id : null;
         });
       } catch (e) {
-        setLoadError(errorMessage(e));
+        if (!opts?.silent) setLoadError(errorMessage(e));
       } finally {
-        setReloading(false);
+        if (!opts?.silent) setReloading(false);
       }
     },
     [publicationId],
   );
+
+  // Agent revisions, publish results, other reviewers: pull them in. Unsaved edits survive
+  // (syncDrafts keeps dirty drafts and shows the «новая ревизия» warning).
+  useLiveRefresh(() => void load({ silent: true }));
 
   React.useEffect(() => {
     void load();

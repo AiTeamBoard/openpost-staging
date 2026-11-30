@@ -217,7 +217,15 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const { preview, error: previewError, loading: previewLoading } = useCronPreview(projectId, draft);
 
-  React.useEffect(() => setDraft(draftFrom(plan)), [plan]);
+  // A live refetch hands in a new `plan` object: take the server values only when this is another
+  // plan or the form has no unsaved edits.
+  const lastPlan = React.useRef(plan);
+  React.useEffect(() => {
+    const prev = lastPlan.current;
+    lastPlan.current = plan;
+    if (prev === plan) return;
+    setDraft((d) => (prev?.id !== plan?.id || JSON.stringify(d) === JSON.stringify(draftFrom(prev)) ? draftFrom(plan) : d));
+  }, [plan]);
 
   const set = <K extends keyof PlanDraft>(k: K, v: PlanDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const badField = error ? readError(error).field : null;

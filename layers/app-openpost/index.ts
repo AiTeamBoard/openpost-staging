@@ -15,6 +15,10 @@ import { createNotifier, type Notifier } from "./services/notify/index.js";
 import { createPublisher } from "./services/publisher/index.js";
 import type { Publisher } from "./services/workflow/contracts.js";
 import { createMediaRouter } from "./routes/media.js";
+import { createLiveRouter } from "./routes/live.js";
+import { liveBus } from "./services/live/bus.js";
+import { installLiveHooks } from "./services/live/modelHooks.js";
+import { SERVER_VERSION } from "./services/live/version.js";
 import { resolveActorFromRequest } from "./services/actorFromRequest.js";
 import { createLocalDiskStorage, createMediaService } from "./services/media/index.js";
 import { getServices, setServices } from "./services/registry.js";
@@ -104,6 +108,7 @@ export default class AppOpenPost extends AbstractApp {
 
   private notifier: Notifier | null = null;
   private publisher: Publisher | null = null;
+  private uninstallLiveHooks: (() => void) | null = null;
 
   constructor(appManager: AppManager) {
     super(appManager);
@@ -153,6 +158,16 @@ export default class AppOpenPost extends AbstractApp {
       storage: () => getServices().storage,
     }));
 
+    // Live updates: model hooks → bus → GET /graphql/live (SSE); the UI refetches its GraphQL
+    // queries on each «changes» event, so agent/scheduler writes show up without a page reload.
+    this.uninstallLiveHooks = installLiveHooks();
+    this.appManager.app.use(createLiveRouter({
+      resolveActor: resolveActorFromRequest,
+      access: () => getServices().access,
+      bus: liveBus,
+      version: SERVER_VERSION,
+    }));
+
     // Agent API at /mcp: header-only keys, worker caller resolver. app-mcp is mounted before this layer.
     installMcp(this.appManager);
 
@@ -175,5 +190,6 @@ export default class AppOpenPost extends AbstractApp {
     getServices().scheduler?.stop();
     this.notifier?.stop();
     this.publisher?.stop();
+    this.uninstallLiveHooks?.();
   }
 }

@@ -2,6 +2,7 @@
 export * from "./shell/AppShellV2";
 export * from "./status/StatusBadges";
 export * from "./status/NetworkBadge";
+export * from "./status/ConnectionOverlay";
 export * from "./status/tones";
 export * from "./preview/PostPreview";
 export { CharCounter, LimitWarnings, ExpandableText, MediaGrid, MediaThumb, AccountAvatar, PreviewFrame } from "./preview/parts";

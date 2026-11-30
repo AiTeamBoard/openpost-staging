@@ -54,7 +54,9 @@ function TopicDialog({
     if (!open) return;
     setDraft(draftFrom(topic, nextIndex));
     setError(null);
-  }, [open, topic, nextIndex]);
+    // By id: a live refetch hands in a new `topic` (and maybe nextIndex) and must not wipe the open form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, topic?.id]);
   const set = <K extends keyof TopicDraft>(k: K, v: TopicDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const badField = error ? readError(error).field : null;
 

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useLiveRefresh } from "@/lib/live";
 import { Check, ImagePlus, Loader2, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -65,16 +66,20 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
   const [uploadErrors, setUploadErrors] = React.useState<string[]>([]);
   const fileRef = React.useRef<HTMLInputElement>(null);
 
-  const load = React.useCallback(() => {
-    setError(null);
-    setItems(null);
+  const load = React.useCallback((silent = false) => {
+    if (!silent) {
+      setError(null);
+      setItems(null);
+    }
     fetchMediaLibrary(projectId, kind || null)
       .then((d) => {
         setItems(d.media.items);
         setInfo(d.mediaUploadInfo);
       })
-      .catch((e) => setError(errorMessage(e)));
+      .catch((e) => !silent && setError(errorMessage(e)));
   }, [projectId, kind]);
+
+  useLiveRefresh(() => load(true), open);
 
   React.useEffect(() => {
     if (open) {

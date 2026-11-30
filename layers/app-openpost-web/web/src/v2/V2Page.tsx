@@ -1,5 +1,6 @@
 import * as React from "react";
-import { AppShellV2, type ShellBuild, type ShellCount, type ShellNotification, type ShellProject } from "@/components/v2";
+import { useLiveRefresh } from "@/lib/live";
+import { AppShellV2, ConnectionOverlay, type ShellBuild, type ShellCount, type ShellNotification, type ShellProject } from "@/components/v2";
 import { graphqlRequest } from "@/lib/graphql";
 import type { ShellSection } from "@/v2/routes";
 import { routes } from "@/v2/routes";
@@ -37,6 +38,8 @@ export function useShellData() {
     graphqlRequest<ShellData>(SHELL_QUERY).then(setData).catch(() => undefined);
   }, []);
   React.useEffect(reload, [reload]);
+  // Counters/bell follow backend changes (agents, scheduler, other tabs).
+  useLiveRefresh(reload);
   return { data, reload };
 }
 
@@ -103,6 +106,8 @@ export function V2Page({ server, section, title, headerActions, padded, onCreate
       onCreateProject={onCreateProject}
     >
       <V2ShellContext.Provider value={ctx}>{children}</V2ShellContext.Provider>
+      {/* Server down/updating → «Идёт загрузка»; back on a new version → page reload (lib/live.ts). */}
+      <ConnectionOverlay />
     </AppShellV2>
   );
 }

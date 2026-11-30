@@ -88,7 +88,9 @@ function AccountDialog({
     setDraft(draftFrom(account, initialCategory));
     setCategoryTouched(!!account || !!initialCategory);
     setError(null);
-  }, [open, account, initialCategory]);
+    // By id: a live refetch hands in a new `account` object and must not wipe the open form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, account?.id, initialCategory]);
 
   const set = <K extends keyof AccountDraft>(key: K, value: AccountDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const badField = error ? readError(error).field : null;

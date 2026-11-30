@@ -1,4 +1,5 @@
 /* 10. Контент: доска, день, неделя, месяц (UI-v2 §10). Route /p/:projectId/content/:view */
+import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
 import {
   addDays,
@@ -204,18 +205,28 @@ function Board({ projectId, filters, topics }: { projectId: number; filters: Fil
   const [error, setError] = React.useState<string | null>(null);
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [tick, setTick] = React.useState(0);
+  const silentRef = React.useRef(false);
+  const loadedRef = React.useRef(0);
+  loadedRef.current = items?.length ?? 0;
+  useLiveRefresh(() => {
+    silentRef.current = true;
+    setTick((t) => t + 1);
+  });
 
   React.useEffect(() => {
     let alive = true;
-    setItems(null);
-    gql<{ publications: { items: BoardPublication[]; total: number } }>(PUBLICATIONS, { projectId, limit: BOARD_PAGE, offset: 0 })
+    const silent = silentRef.current;
+    silentRef.current = false;
+    if (!silent) setItems(null);
+    const limit = silent ? Math.max(BOARD_PAGE, loadedRef.current) : BOARD_PAGE;
+    gql<{ publications: { items: BoardPublication[]; total: number } }>(PUBLICATIONS, { projectId, limit, offset: 0 })
       .then((r) => {
         if (!alive) return;
         setItems(r.publications.items);
         setTotal(r.publications.total);
         setError(null);
       })
-      .catch((e) => alive && setError(errorText(e)));
+      .catch((e) => alive && !silent && setError(errorText(e)));
     return () => {
       alive = false;
     };

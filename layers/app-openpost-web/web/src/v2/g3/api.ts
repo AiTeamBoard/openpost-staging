@@ -4,6 +4,7 @@
  */
 import * as React from "react";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
+import { useLiveRefresh } from "@/lib/live";
 import type { ActorType, ReviewEventDTO, TaskStatus, TaskType, VariantStatus } from "@/v2/types";
 
 // ---- types --------------------------------------------------------------------------------
@@ -218,6 +219,8 @@ export function useGql<T>(query: string, variables: Record<string, unknown> | nu
   const [tick, setTick] = React.useState(0);
   const varsRef = React.useRef(variables);
   varsRef.current = variables;
+  /** The next run comes from a live signal: refetch quietly, without the loading flag. */
+  const silentRef = React.useRef(false);
 
   React.useEffect(() => {
     if (varsRef.current === null) {
@@ -225,14 +228,17 @@ export function useGql<T>(query: string, variables: Record<string, unknown> | nu
       return;
     }
     let alive = true;
-    setLoading(true);
+    const silent = silentRef.current;
+    silentRef.current = false;
+    if (!silent) setLoading(true);
     graphqlRequest<T>(query, varsRef.current)
       .then((d) => {
         if (!alive) return;
         setData(d);
         setError(null);
       })
-      .catch((e) => alive && setError(errorText(e)))
+      // A failed quiet refetch keeps what is on screen.
+      .catch((e) => alive && !silent && setError(errorText(e)))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
@@ -240,6 +246,11 @@ export function useGql<T>(query: string, variables: Record<string, unknown> | nu
   }, [query, key, tick]);
 
   const reload = React.useCallback(() => setTick((t) => t + 1), []);
+  // Backend changes (agents, scheduler, other tabs) → quiet refetch.
+  useLiveRefresh(() => {
+    silentRef.current = true;
+    setTick((t) => t + 1);
+  }, variables !== null);
   return { data, error, loading, reload, setData };
 }
 
