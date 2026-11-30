@@ -33,7 +33,7 @@ export const SOCIAL_NETWORKS = [
 ] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 
-export const ACCOUNT_CATEGORIES = ["listing", "social", "blog"] as const;
+export const ACCOUNT_CATEGORIES = ["listing", "social", "blog", "community"] as const;
 export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number];
 
 /** Who publishes to an account: the agent, or OpenPost's own sender (Telegram bot for now). */

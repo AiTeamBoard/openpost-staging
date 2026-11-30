@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Building2, Newspaper, Users } from "lucide-react";
+import { Building2, MessagesSquare, Newspaper, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AccountCategory, SocialNetwork, VariantStatus } from "@/v2/types";
 import { CATEGORY_SHORT_LABELS, CATEGORY_LABELS, networkMeta } from "@/v2/networks";
@@ -84,11 +84,12 @@ export function NetworkBadge({ network, label, status, size = "md", selected, cl
   );
 }
 
-const CATEGORY_ICONS = { listing: Building2, social: Users, blog: Newspaper } as const;
+const CATEGORY_ICONS = { listing: Building2, social: Users, blog: Newspaper, community: MessagesSquare } as const;
 const CATEGORY_CLASSES: Record<AccountCategory, string> = {
   listing: "bg-teal-50 text-teal-800 border-teal-200",
   social: "bg-violet-50 text-violet-800 border-violet-200",
   blog: "bg-stone-100 text-stone-800 border-stone-300",
+  community: "bg-orange-50 text-orange-800 border-orange-200",
 };
 
 export interface CategoryBadgeProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, "children"> {

@@ -36,8 +36,8 @@ export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 export const ACCOUNT_PUBLISH_MODES = ["agent", "openpost"] as const;
 export type AccountPublishMode = (typeof ACCOUNT_PUBLISH_MODES)[number];
 
-/** What a resource is: a business listing card, a social network, a blog. */
-export const ACCOUNT_CATEGORIES = ["listing", "social", "blog"] as const;
+/** What a resource is: a business listing card, a social network, a blog, a community or someone else's channel. */
+export const ACCOUNT_CATEGORIES = ["listing", "social", "blog", "community"] as const;
 export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number];
 
 // ---- v2: agent worker + per-platform human approval -------------------------------------

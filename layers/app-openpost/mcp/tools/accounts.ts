@@ -16,7 +16,7 @@ import { bool, defineTool, defined, idSchema, int, invalid, iso, oneOf, paging, 
 
 const GROUP = "openpost.accounts";
 const GROUP_DESCRIPTION =
-  "Accounts: the project's platforms (listing card, social network, blog) — link, what is posted, cadence. " +
+  "Accounts: the project's platforms (listing card, social network, blog, community) — link, what is posted, cadence. " +
   "OpenPost stores no logins: you sign in to the platform yourself.";
 
 /** Explicit whitelist: `credentials` is never part of it. */
@@ -55,7 +55,8 @@ const fieldsSchema = {
     enum: [...ACCOUNT_CATEGORIES],
     description:
       "`listing` — business card (Yandex Maps, 2GIS, Google Business): address, hours, photos; posted once, updated on changes. " +
-      "`social` — social network: posts, stories, short videos; regularly. `blog` — long reads; driven by content plans.",
+      "`social` — social network: posts, stories, short videos; regularly. `blog` — long reads; driven by content plans. " +
+      "`community` — forums and other people's channels (Hacker News, Reddit, someone's Telegram): replies, pitches to authors, paid posts; case by case.",
   },
   url: { type: ["string", "null"], description: "Link to the page/channel/card. You open it to publish." },
   postingDescription: { type: ["string", "null"], description: "What is posted on this platform and how (format, length, rules)." },

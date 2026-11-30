@@ -205,6 +205,7 @@ export const CATEGORY_LABELS: Record<AccountCategory, string> = {
   listing: "Карточки предприятия",
   social: "Соцсети",
   blog: "Блоги",
+  community: "Сообщества и чужие каналы",
 };
 
 /** Short singular labels for badges. */
@@ -212,6 +213,7 @@ export const CATEGORY_SHORT_LABELS: Record<AccountCategory, string> = {
   listing: "Карточка",
   social: "Соцсеть",
   blog: "Блог",
+  community: "Сообщество",
 };
 
 export function networkMeta(network: string): NetworkMeta {

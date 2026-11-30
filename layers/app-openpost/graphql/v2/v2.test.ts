@@ -236,7 +236,7 @@ describe("projects, accounts, topics", () => {
     );
     expect(created.createAccount).toMatchObject({ category: "listing", isActive: true, failedCount: 0, lastPublishedAt: null });
     const grouped = await ok(w.userId, `query($p: Int!) { accountGroups(projectId: $p) { category accounts { name } } }`, { p: w.projectId });
-    expect(grouped.accountGroups.map((g: { category: string }) => g.category)).toEqual(["listing", "social", "blog"]);
+    expect(grouped.accountGroups.map((g: { category: string }) => g.category)).toEqual(["listing", "social", "blog", "community"]);
     expect(grouped.accountGroups[0].accounts).toEqual([{ name: "2GIS" }]);
     const row = await AccountModel.findByPk(created.createAccount.id);
     expect(row!.credentials).toEqual({});

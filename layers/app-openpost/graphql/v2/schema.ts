@@ -59,7 +59,7 @@ type Account {
   name: String!
   "telegram | vk | ok | max | dzen | vc | pikabu | teletype | youtube | instagram | tiktok | yandex_maps | twogis | google_business | zoon | website | twitter | facebook | webhook | other"
   socialNetwork: String!
-  "listing | social | blog"
+  "listing | social | blog | community"
   category: String!
   url: String
   postingDescription: String
@@ -540,7 +540,7 @@ extend type Query {
   project(id: Int!): Project
 
   accounts(projectId: Int!, category: String): [Account!]!
-  "Accounts grouped by category: listing, social, blog (always three groups)."
+  "Accounts grouped by category: listing, social, blog, community (always four groups)."
   accountGroups(projectId: Int!): [AccountGroup!]!
   account(id: Int!): Account
 

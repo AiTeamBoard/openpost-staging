@@ -32,6 +32,7 @@ const CATEGORY_HINTS: Record<AccountCategory, string> = {
   listing: "2ГИС, Яндекс Карты, Google: агент обновляет карточку предприятия.",
   social: "Telegram, VK, OK и другие ленты: короткие посты с медиа.",
   blog: "Дзен, VC, сайт: статьи с заголовком и обложкой.",
+  community: "Hacker News, Reddit, чужие каналы: ответы в обсуждениях, письма авторам, платные посты.",
 };
 
 // ---- form --------------------------------------------------------------------------------
@@ -127,7 +128,9 @@ function AccountDialog({
     }
   };
 
-  const byCategory = ACCOUNT_CATEGORIES.map((c) => ({ category: c, networks: SOCIAL_NETWORKS.filter((n) => networkMeta(n).category === c) }));
+  const byCategory = ACCOUNT_CATEGORIES.map((c) => ({ category: c, networks: SOCIAL_NETWORKS.filter((n) => networkMeta(n).category === c) })).filter(
+    (g) => g.networks.length,
+  );
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
