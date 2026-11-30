@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AppShellV2, type ShellCount, type ShellNotification, type ShellProject } from "@/components/v2";
+import { AppShellV2, type ShellBuild, type ShellCount, type ShellNotification, type ShellProject } from "@/components/v2";
 import { graphqlRequest } from "@/lib/graphql";
 import type { ShellSection } from "@/v2/routes";
 import { routes } from "@/v2/routes";
@@ -11,6 +11,7 @@ export interface V2ServerProps {
   params: Record<string, string>;
   query: Record<string, unknown>;
   now: string;
+  build?: ShellBuild;
 }
 
 interface ShellData {
@@ -97,6 +98,7 @@ export function V2Page({ server, section, title, headerActions, padded, onCreate
       notifications={notifications}
       user={{ name: server.user.name ?? server.user.email ?? "", email: server.user.email }}
       now={server.now}
+      build={server.build}
       padded={padded}
       onCreateProject={onCreateProject}
     >

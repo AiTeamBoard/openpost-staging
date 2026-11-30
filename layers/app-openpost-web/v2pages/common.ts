@@ -1,5 +1,6 @@
 import type { Request } from "express";
 import { requireUserFromRequest } from "../../app-openpost/services/AuthService.js";
+import { buildInfo } from "../buildInfo.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- app-inertiajs props are JSON-serializable values
 type InertiaPageProps = Record<string, any>;
@@ -30,6 +31,7 @@ export function v2Page(route: string, component: string, title: string): V2PageD
         params: { ...req.params },
         query: { ...(req.query as Record<string, unknown>) },
         now: new Date().toISOString(),
+        build: buildInfo(),
       };
     },
   };

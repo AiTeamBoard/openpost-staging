@@ -55,6 +55,7 @@ export function G2Page({ server, section, title, headerActions, padded, children
         notifications={notifications}
         user={{ name: server.user.name ?? server.user.email ?? "", email: server.user.email }}
         now={server.now}
+        build={server.build}
         padded={padded}
       >
         {children}

@@ -27,6 +27,12 @@ export function formatFeedDate(value: DateLike): string {
   return d ? format(d, "d MMM в HH:mm", { locale: ru }) : "сейчас";
 }
 
+/** «30.11.2026, 19:35» */
+export function formatBuildDate(value: DateLike): string {
+  const d = toDate(value);
+  return d ? format(d, "dd.MM.yyyy, HH:mm", { locale: ru }) : "—";
+}
+
 /** «10:09» */
 export function formatTime(value: DateLike): string {
   const d = toDate(value);

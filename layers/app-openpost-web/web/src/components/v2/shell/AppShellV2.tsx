@@ -37,7 +37,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { routes, sectionHref, type ShellSection } from "@/v2/routes";
-import { colorFromString, formatAgo, initials } from "@/v2/format";
+import { colorFromString, formatAgo, formatBuildDate, initials } from "@/v2/format";
 
 // ---- types -------------------------------------------------------------------------------
 
@@ -72,6 +72,12 @@ export interface ShellUser {
   email?: string;
 }
 
+export interface ShellBuild {
+  version: string;
+  commit: string | null;
+  builtAt: string | null;
+}
+
 export interface AppShellV2Props {
   projects: ShellProject[];
   currentProjectId: number | string | null;
@@ -86,6 +92,8 @@ export interface AppShellV2Props {
   user?: ShellUser;
   /** Reference time for «2 ч назад» (pass server time to keep SSR and hydration equal). */
   now?: string | Date;
+  /** Running version, shown at the bottom of the project menu. */
+  build?: ShellBuild;
   /** Intercept navigation (default: full page load via lib/navigation). */
   onNavigate?: (href: string) => void;
   /** «+ проект». */
@@ -229,11 +237,12 @@ export interface ProjectMenuProps {
   projectId: number | string | null;
   activeSection?: ShellSection;
   counts?: Partial<Record<ShellSection, ShellCount>>;
+  build?: ShellBuild;
   onNavigate?: (href: string) => void;
   className?: string;
 }
 
-export function ProjectMenu({ projectName, projectId, activeSection, counts, onNavigate, className }: ProjectMenuProps) {
+export function ProjectMenu({ projectName, projectId, activeSection, counts, build, onNavigate, className }: ProjectMenuProps) {
   const go = useNav(onNavigate);
   return (
     <nav aria-label="Разделы проекта" className={cn("flex w-56 shrink-0 flex-col border-r bg-card", className)}>
@@ -279,7 +288,23 @@ export function ProjectMenu({ projectName, projectId, activeSection, counts, onN
           );
         })}
       </ul>
+      {build && <BuildStamp build={build} />}
     </nav>
+  );
+}
+
+function BuildStamp({ build }: { build: ShellBuild }) {
+  // Formatted after mount: the date is in the browser's time zone, which SSR does not know.
+  const [builtAt, setBuiltAt] = React.useState<string | null>(null);
+  React.useEffect(() => setBuiltAt(build.builtAt ? formatBuildDate(build.builtAt) : null), [build.builtAt]);
+  return (
+    <div className="shrink-0 border-t px-4 py-2 text-[11px] leading-4 text-muted-foreground">
+      <div className="truncate">
+        Версия {build.version}
+        {build.commit && ` · ${build.commit}`}
+      </div>
+      {builtAt && <div className="truncate">Собрано {builtAt}</div>}
+    </div>
   );
 }
 
@@ -433,6 +458,7 @@ export function AppShellV2({
   notifications = [],
   user,
   now,
+  build,
   onNavigate,
   onCreateProject,
   onNotificationClick,
@@ -450,6 +476,7 @@ export function AppShellV2({
         projectId={currentProjectId}
         activeSection={activeSection}
         counts={counts}
+        build={build}
         onNavigate={onNavigate}
       />
     </>
