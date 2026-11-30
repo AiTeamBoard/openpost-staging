@@ -1,0 +1,816 @@
+/*
+ * Screen 8 «Редактор публикации» (UI-v2 §8): variant tabs, editor on the left, mandatory preview on
+ * the right (with «Обсуждение» and «История» tabs), ApprovalBar for the active variant at the bottom.
+ */
+import * as React from "react";
+import { ArrowLeft, CalendarClock, History as HistoryIcon, Loader2, MessageSquare, Plus, Eye } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { toast } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ApprovalBar, NetworkIcon, PostPreviewPanel, VariantStatusBadge } from "@/components/v2";
+import { navigate } from "@/lib/navigation";
+import { formatAgo, formatLongDateTime } from "@/v2/format";
+import { networkMeta } from "@/v2/networks";
+import { routes } from "@/v2/routes";
+import { ACTOR_LABELS } from "@/v2/statuses";
+import type { PreviewMode } from "@/v2/types";
+import type { V2ServerProps } from "@/v2/V2Page";
+import {
+  CONFLICT_MESSAGE,
+  errorCode,
+  errorMessage,
+  fetchProjectRefs,
+  fetchPublication,
+  fetchReviewQueue,
+  fetchWorkers,
+  fromLocalInput,
+  mutations,
+  numParam,
+  toLocalInput,
+  type GAccount,
+  type GMedia,
+  type GPublication,
+  type GRevision,
+  type GVariantFull,
+} from "./api";
+import { ContentEditor, type DraftContent } from "./ContentEditor";
+import { G2Page, useReloadShell } from "./G2Page";
+import { HistoryPanel } from "./HistoryPanel";
+import { DiscussionPanel, PublishResult, ScheduledBanner, SchedulePassedNote } from "./Panels";
+import { ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
+
+// ---- drafts ------------------------------------------------------------------------------
+
+interface Draft {
+  baseRevisionId: number | null;
+  base: DraftContent;
+  value: DraftContent;
+}
+
+const EDITABLE = new Set(["draft", "generating", "pending_review", "changes_requested", "approved"]);
+
+function baseOf(v: GVariantFull): DraftContent {
+  const r = v.currentRevision;
+  return r ? { title: r.title ?? "", content: r.content, mediaIds: [...r.mediaIds] } : { title: "", content: v.content, mediaIds: [...v.mediaIds] };
+}
+
+function sameContent(a: DraftContent, b: DraftContent): boolean {
+  return a.title === b.title && a.content === b.content && a.mediaIds.join(",") === b.mediaIds.join(",");
+}
+
+function isDirty(d: Draft | undefined): boolean {
+  return !!d && !sameContent(d.base, d.value);
+}
+
+function syncDrafts(prev: Record<number, Draft>, pub: GPublication, force?: number): Record<number, Draft> {
+  const next: Record<number, Draft> = {};
+  for (const v of pub.variants) {
+    const base = baseOf(v);
+    const old = prev[v.id];
+    if (!old || v.id === force || !isDirty(old)) next[v.id] = { baseRevisionId: v.currentRevisionId, base, value: base };
+    // Keep the human's unsaved edit; the base stays old so the «новая ревизия» warning can show.
+    else next[v.id] = old;
+  }
+  return next;
+}
+
+function collectMedia(pub: GPublication): Record<number, GMedia> {
+  const map: Record<number, GMedia> = {};
+  for (const v of pub.variants) {
+    for (const m of v.media) map[m.id] = m;
+    for (const r of v.revisions) for (const m of r.media) map[m.id] = m;
+    if (v.currentRevision) for (const m of v.currentRevision.media) map[m.id] = m;
+  }
+  return map;
+}
+
+function setUrlVariant(variantId: number) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  url.searchParams.set("variant", String(variantId));
+  window.history.replaceState(window.history.state, "", url.toString());
+}
+
+// ---- page --------------------------------------------------------------------------------
+
+export function PublicationEditorPage({ server }: { server: V2ServerProps }) {
+  const publicationId = numParam(server.params.publicationId);
+  const projectId = server.projectId ?? 0;
+  return (
+    <G2Page server={server} section="review" padded={false} title="Редактор публикации">
+      {publicationId ? (
+        <PublicationEditor server={server} projectId={projectId} publicationId={publicationId} />
+      ) : (
+        <ErrorState message="Публикация не найдена" />
+      )}
+    </G2Page>
+  );
+}
+
+type RightTab = "preview" | "discussion" | "history";
+
+function PublicationEditor({ server, projectId, publicationId }: { server: V2ServerProps; projectId: number; publicationId: number }) {
+  const reloadShell = useReloadShell();
+  const fromReview = server.query.from === "review";
+  const [pub, setPub] = React.useState<GPublication | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [reloading, setReloading] = React.useState(false);
+  const [accounts, setAccounts] = React.useState<GAccount[]>([]);
+  const [workerNames, setWorkerNames] = React.useState<Record<number, string>>({});
+  const [activeId, setActiveId] = React.useState<number | null>(numParam(server.query.variant));
+  const [drafts, setDrafts] = React.useState<Record<number, Draft>>({});
+  const [knownMedia, setKnownMedia] = React.useState<Record<number, GMedia>>({});
+  const [rightTab, setRightTab] = React.useState<RightTab>(server.query.tab === "history" ? "history" : "preview");
+  const [mode, setMode] = React.useState<PreviewMode>("mobile");
+  const [addOpen, setAddOpen] = React.useState(false);
+
+  const userNames = React.useMemo<Record<number, string>>(() => {
+    const id = Number(server.user.id);
+    return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
+  }, [server.user]);
+
+  const load = React.useCallback(
+    async (opts?: { forceVariant?: number; select?: number }) => {
+      setReloading(true);
+      try {
+        const p = await fetchPublication(publicationId);
+        setPub(p);
+        setLoadError(null);
+        setDrafts((prev) => syncDrafts(prev, p, opts?.forceVariant));
+        setKnownMedia((prev) => ({ ...prev, ...collectMedia(p) }));
+        setActiveId((cur) => {
+          const want = opts?.select ?? cur;
+          const found = p.variants.find((v) => v.id === want) ?? p.variants[0];
+          return found ? found.id : null;
+        });
+      } catch (e) {
+        setLoadError(errorMessage(e));
+      } finally {
+        setReloading(false);
+      }
+    },
+    [publicationId],
+  );
+
+  React.useEffect(() => {
+    void load();
+    fetchProjectRefs(projectId)
+      .then((r) => {
+        setAccounts(r.accounts);
+      })
+      .catch(() => undefined);
+    fetchWorkers()
+      .then((ws) => setWorkerNames(Object.fromEntries(ws.map((w) => [w.id, w.name]))))
+      .catch(() => undefined);
+  }, [load, projectId]);
+
+  React.useEffect(() => {
+    if (activeId !== null) setUrlVariant(activeId);
+  }, [activeId]);
+
+  // Warn before leaving with unsaved edits.
+  const anyDirty = Object.values(drafts).some(isDirty);
+  React.useEffect(() => {
+    if (!anyDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [anyDirty]);
+
+  if (loadError && !pub) return <ErrorState message={loadError} onRetry={() => void load()} />;
+  if (!pub) return <LoadingState label="Загружаем публикацию…" />;
+
+  const variant = pub.variants.find((v) => v.id === activeId) ?? pub.variants[0] ?? null;
+  const usedAccountIds = new Set(pub.variants.map((v) => v.accountId));
+  const freeAccounts = accounts.filter((a) => !usedAccountIds.has(a.id));
+
+  /** After a decision from the queue, open the next waiting variant (UI-v2 §7). */
+  const goNextInQueue = async (decidedId: number) => {
+    try {
+      const q = await fetchReviewQueue(projectId, {});
+      const next = q.groups.flatMap((g) => g.variants).find((v) => v.id !== decidedId);
+      if (!next) {
+        toast.success("Очередь согласования пуста");
+        return;
+      }
+      if (next.publicationId === publicationId) {
+        setActiveId(next.id);
+        setRightTab("preview");
+      } else if (!anyDirtyExcept(decidedId)) {
+        navigate(`${routes.publication(projectId, next.publicationId, next.id)}&from=review`);
+      }
+    } catch {
+      // the queue is a convenience; the decision itself succeeded
+    }
+  };
+  const anyDirtyExcept = (id: number) => Object.entries(drafts).some(([k, d]) => Number(k) !== id && isDirty(d));
+
+  /** Run a mutation, then refetch the publication and the shell counters. */
+  const act = async (fn: () => Promise<unknown>, opts?: { forceVariant?: number; select?: number; success?: string; decided?: number }) => {
+    try {
+      await fn();
+    } catch (e) {
+      if (errorCode(e) === "CONFLICT") {
+        toast.error(CONFLICT_MESSAGE);
+        await load();
+        reloadShell();
+        throw new Error(CONFLICT_MESSAGE);
+      }
+      throw new Error(errorMessage(e));
+    }
+    await load({ forceVariant: opts?.forceVariant, select: opts?.select });
+    reloadShell();
+    if (opts?.success) toast.success(opts.success);
+    if (fromReview && opts?.decided) await goNextInQueue(opts.decided);
+  };
+
+  const label = (v: GVariantFull) => v.account?.name ?? networkMeta(networkOf(v)).label;
+  const mediaById = knownMedia;
+
+  return (
+    <div className="flex min-h-full flex-col">
+      {/* header */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-card px-4 py-2">
+        <a
+          href={fromReview ? routes.review(projectId) : routes.content(projectId)}
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+          {fromReview ? "Очередь согласования" : "Контент"}
+        </a>
+        <h1 className="text-base font-semibold">
+          Публикация #{pub.id} · {pub.name}
+        </h1>
+        {pub.topic && (
+          <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">
+            <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: pub.topic.color ?? "#94a3b8" }} />
+            {pub.topic.name}
+          </span>
+        )}
+        {reloading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Обновляем" />}
+        {variant && (
+          <a
+            href={`/p/${projectId}/publications/${pub.id}/history?variant=${variant.id}`}
+            className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <HistoryIcon className="h-3.5 w-3.5" aria-hidden />
+            История на весь экран
+          </a>
+        )}
+      </div>
+
+      {/* variant tabs */}
+      <div role="tablist" aria-label="Площадки" className="flex flex-wrap items-center gap-1.5 border-b bg-card px-4 py-2">
+        {pub.variants.map((v) => {
+          const active = v.id === variant?.id;
+          return (
+            <button
+              key={v.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveId(v.id)}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",
+              )}
+            >
+              <NetworkIcon network={networkOf(v)} size="xs" decorative className="rounded-full" />
+              <span className="max-w-[160px] truncate">{label(v)}</span>
+              <VariantStatusBadge status={v.status} publishMode={v.publishMode} size="sm" iconOnly />
+              {isDirty(drafts[v.id]) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Есть несохранённая правка" />}
+            </button>
+          );
+        })}
+        <Button variant="ghost" size="sm" className="h-8 rounded-full" onClick={() => setAddOpen(true)} disabled={freeAccounts.length === 0} title={freeAccounts.length === 0 ? "Все площадки проекта уже добавлены" : undefined}>
+          <Plus aria-hidden />
+          Площадка
+        </Button>
+      </div>
+
+      {!variant ? (
+        <div className="p-6 text-sm text-muted-foreground">В публикации нет вариантов. Добавьте площадку.</div>
+      ) : (
+        <VariantWorkspace
+          key={variant.id}
+          pub={pub}
+          variant={variant}
+          projectId={projectId}
+          draft={drafts[variant.id]}
+          setDraft={(value) => setDrafts((d) => ({ ...d, [variant.id]: { ...d[variant.id], value } }))}
+          discardDraft={() => setDrafts((d) => ({ ...d, [variant.id]: { baseRevisionId: variant.currentRevisionId, base: baseOf(variant), value: baseOf(variant) } }))}
+          otherVariants={pub.variants.filter((v) => v.id !== variant.id)}
+          drafts={drafts}
+          labelOf={label}
+          mediaById={mediaById}
+          onKnownMedia={(list) => setKnownMedia((m) => ({ ...m, ...Object.fromEntries(list.map((x) => [x.id, x])) }))}
+          rightTab={rightTab}
+          setRightTab={setRightTab}
+          mode={mode}
+          setMode={setMode}
+          userNames={userNames}
+          workerNames={workerNames}
+          fromReview={fromReview}
+          act={act}
+        />
+      )}
+
+      <AddVariantDialog
+        open={addOpen}
+        onOpenChange={setAddOpen}
+        accounts={freeAccounts}
+        initial={variant ? drafts[variant.id]?.value ?? baseOf(variant) : { title: "", content: "", mediaIds: [] }}
+        onAdd={async (input) => {
+          let newId = 0;
+          await act(
+            async () => {
+              const r = await mutations.addVariant({ publicationId: pub.id, ...input });
+              newId = r.id;
+            },
+            { success: "Площадка добавлена" },
+          );
+          if (newId) setActiveId(newId);
+        }}
+      />
+    </div>
+  );
+}
+
+// ---- active variant ----------------------------------------------------------------------
+
+interface WorkspaceProps {
+  pub: GPublication;
+  variant: GVariantFull;
+  projectId: number;
+  draft: Draft | undefined;
+  setDraft: (value: DraftContent) => void;
+  discardDraft: () => void;
+  otherVariants: GVariantFull[];
+  drafts: Record<number, Draft>;
+  labelOf: (v: GVariantFull) => string;
+  mediaById: Record<number, GMedia>;
+  onKnownMedia: (m: GMedia[]) => void;
+  rightTab: RightTab;
+  setRightTab: (t: RightTab) => void;
+  mode: PreviewMode;
+  setMode: (m: PreviewMode) => void;
+  userNames: Record<number, string>;
+  workerNames: Record<number, string>;
+  fromReview: boolean;
+  act: (fn: () => Promise<unknown>, opts?: { forceVariant?: number; select?: number; success?: string; decided?: number }) => Promise<void>;
+}
+
+function VariantWorkspace({
+  pub,
+  variant,
+  projectId,
+  draft,
+  setDraft,
+  discardDraft,
+  otherVariants,
+  drafts,
+  labelOf,
+  mediaById,
+  onKnownMedia,
+  rightTab,
+  setRightTab,
+  mode,
+  setMode,
+  userNames,
+  workerNames,
+  fromReview,
+  act,
+}: WorkspaceProps) {
+  const value = draft?.value ?? baseOf(variant);
+  const dirty = isDirty(draft);
+  const stale = dirty && draft!.baseRevisionId !== variant.currentRevisionId;
+  const editable = EDITABLE.has(variant.status);
+  const network = networkOf(variant);
+  const name = labelOf(variant);
+  const now = new Date();
+  const rev = variant.currentRevision;
+  const revAuthor = rev
+    ? rev.authorType === "agent"
+      ? (rev.authorWorkerId !== null && workerNames[rev.authorWorkerId]) || "агент"
+      : rev.authorType === "user"
+        ? (rev.authorUserId !== null && userNames[rev.authorUserId]) || "человек"
+        : ACTOR_LABELS[rev.authorType]
+    : null;
+  const lastFeedback = [...variant.events].reverse().find((e) => e.action === "changes_requested" && e.comment);
+
+  const save = (approve: boolean) =>
+    act(
+      () =>
+        mutations.saveRevision({
+          variantId: variant.id,
+          content: value.content,
+          title: value.title.trim() ? value.title : null,
+          mediaIds: value.mediaIds,
+          approve,
+        }),
+      { forceVariant: variant.id, success: approve ? "Сохранено и утверждено" : "Правка сохранена", decided: approve ? variant.id : undefined },
+    );
+
+  const restore = (r: GRevision) =>
+    act(
+      () =>
+        mutations.saveRevision({
+          variantId: variant.id,
+          content: r.content,
+          title: r.title,
+          mediaIds: r.mediaIds,
+          note: `Возврат к ревизии ${r.number}`,
+          approve: false,
+        }),
+      { forceVariant: variant.id, success: `Ревизия ${r.number} возвращена как новая` },
+    );
+
+  return (
+    <>
+      <div className="grid flex-1 gap-0 lg:grid-cols-2">
+        {/* left: editor */}
+        <div className="space-y-4 border-b p-4 lg:border-b-0 lg:border-r">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <VariantStatusBadge status={variant.status} publishMode={variant.publishMode} showHint />
+            {rev ? (
+              <span className="text-muted-foreground">
+                Ревизия {rev.number} · {revAuthor} · {formatAgo(rev.createdAt, now)}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">Ревизий пока нет</span>
+            )}
+            {variant.status === "pending_review" && variant.waitingSince && (
+              <span className="text-xs text-muted-foreground">ждёт решения {formatAgo(variant.waitingSince, now).replace(" назад", "")}</span>
+            )}
+          </div>
+
+          <PublishResult variant={variant} projectId={projectId} />
+          <ScheduledBanner
+            variant={variant}
+            onCancel={(comment) =>
+              act(() => mutations.cancel(variant.id, comment), {
+                success: variant.publishMode === "openpost" ? `${name}: убрано из очереди` : `${name}: отменено, агент снимет пост с площадки`,
+              })
+            }
+          />
+
+          {lastFeedback && (variant.status === "changes_requested" || variant.status === "generating" || variant.status === "pending_review") && (
+            <div className="rounded-md border-l-2 border-violet-400 bg-violet-50 px-3 py-2 text-sm">
+              <div className="text-xs font-medium text-violet-900">Комментарий доработки · {formatLongDateTime(lastFeedback.createdAt)}</div>
+              <p className="whitespace-pre-wrap">{lastFeedback.comment}</p>
+            </div>
+          )}
+
+          {stale && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              Пока вы правили, появилась ревизия {variant.currentRevisionNumber}. Ваша правка основана на старой версии.
+              <Button size="sm" variant="outline" onClick={discardDraft}>
+                Отбросить мою правку
+              </Button>
+            </div>
+          )}
+          {dirty && !stale && variant.status === "approved" && (
+            <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Вариант уже утверждён. Сохранение правки сбросит утверждение — понадобится утвердить снова.
+            </p>
+          )}
+          {!editable && (
+            <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+              Вариант в статусе «
+              {variant.status === "failed"
+                ? "ошибка публикации"
+                : variant.status === "publishing"
+                  ? "публикуется"
+                  : variant.status === "scheduled"
+                    ? "запланировано"
+                    : "закрыт"}
+              », правка недоступна.
+            </p>
+          )}
+
+          <ContentEditor
+            idPrefix={`v${variant.id}`}
+            projectId={projectId}
+            network={network}
+            value={value}
+            onChange={(patch) => setDraft({ ...value, ...patch })}
+            mediaById={mediaById}
+            onKnownMedia={onKnownMedia}
+            readOnly={!editable}
+            textTools={
+              editable && otherVariants.length > 0 ? (
+                <CopyFrom
+                  others={otherVariants}
+                  labelOf={labelOf}
+                  onPick={(v) => {
+                    const src = drafts[v.id]?.value ?? baseOf(v);
+                    setDraft({ ...value, content: src.content, title: src.title || value.title });
+                  }}
+                />
+              ) : null
+            }
+          />
+          {dirty && (
+            <div className="flex justify-end">
+              <Button variant="ghost" size="sm" onClick={discardDraft}>
+                Отменить правку
+              </Button>
+            </div>
+          )}
+
+          <ScheduleControl variant={variant} pub={pub} now={now} act={act} />
+        </div>
+
+        {/* right: preview / discussion / history */}
+        <div className="space-y-4 bg-muted/30 p-4">
+          <div className="flex justify-center">
+            <Segmented<RightTab>
+              label="Правая панель"
+              value={rightTab}
+              onChange={setRightTab}
+              items={[
+                { value: "preview", label: <><Eye className="h-3.5 w-3.5" aria-hidden />Предпросмотр</> },
+                {
+                  value: "discussion",
+                  label: <><MessageSquare className="h-3.5 w-3.5" aria-hidden />Обсуждение</>,
+                },
+                { value: "history", label: <><HistoryIcon className="h-3.5 w-3.5" aria-hidden />История</> },
+              ]}
+            />
+          </div>
+          {rightTab === "preview" && (
+            <PostPreviewPanel
+              network={network}
+              content={value.content}
+              title={value.title}
+              media={previewMediaList(value.mediaIds, mediaById)}
+              account={previewAccount(variant.account, name)}
+              date={variant.publishedAt ?? variant.platformScheduledAt ?? variant.effectiveScheduledAt}
+              mode={mode}
+              onModeChange={setMode}
+            />
+          )}
+          {rightTab === "discussion" && (
+            <DiscussionPanel
+              variant={variant}
+              userNames={userNames}
+              workerNames={workerNames}
+              onComment={(text) => act(() => mutations.comment(variant.id, text))}
+            />
+          )}
+          {rightTab === "history" && (
+            <HistoryPanel
+              variant={variant}
+              account={variant.account}
+              mediaById={mediaById}
+              userNames={userNames}
+              workerNames={workerNames}
+              onRestore={editable ? restore : undefined}
+            />
+          )}
+        </div>
+      </div>
+
+      <ApprovalBar
+        // Remount on a new revision: a stale confirm dialog must not approve what the human has not seen.
+        key={`${variant.id}-${variant.currentRevisionId}`}
+        className="sticky bottom-0 z-10 shadow-[0_-4px_12px_-8px_rgba(0,0,0,0.25)]"
+        variant={{
+          id: variant.id,
+          status: variant.status,
+          currentRevisionId: variant.currentRevisionId,
+          currentRevisionNumber: variant.currentRevisionNumber,
+          scheduledAt: variant.effectiveScheduledAt,
+          publishMode: variant.publishMode,
+        }}
+        networkLabel={name}
+        dirty={dirty && editable}
+        now={now}
+        hotkeys={fromReview}
+        onApprove={({ variantId, expectedRevisionId }) =>
+          act(() => mutations.approve(variantId, expectedRevisionId), { success: `${name}: утверждено`, decided: variantId })
+        }
+        onRequestChanges={({ variantId, comment }) =>
+          act(() => mutations.requestChanges(variantId, comment), { success: `${name}: отправлено на доработку`, decided: variantId })
+        }
+        onReject={({ variantId, comment, redo }) =>
+          act(() => mutations.reject(variantId, comment, redo), {
+            success: redo ? `${name}: отклонено, агент сделает заново` : `${name}: отклонено`,
+            decided: variantId,
+          })
+        }
+        onRevokeApproval={({ variantId, comment }) => act(() => mutations.revoke(variantId, comment), { success: `${name}: утверждение отозвано` })}
+        onSave={() => save(false)}
+        onSaveAndApprove={() => save(true)}
+        onSubmitForReview={({ variantId }) => act(() => mutations.submit(variantId), { success: `${name}: отправлено на согласование` })}
+      />
+    </>
+  );
+}
+
+function CopyFrom({ others, labelOf, onPick }: { others: GVariantFull[]; labelOf: (v: GVariantFull) => string; onPick: (v: GVariantFull) => void }) {
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <label htmlFor="copy-from" className="text-muted-foreground">
+        Взять текст из другой площадки:
+      </label>
+      <NativeSelect
+        id="copy-from"
+        className="h-7 text-xs"
+        value=""
+        onChange={(e) => {
+          const v = others.find((o) => o.id === Number(e.target.value));
+          if (v) onPick(v);
+        }}
+      >
+        <option value="">— выберите —</option>
+        {others.map((o) => (
+          <option key={o.id} value={o.id}>
+            {labelOf(o)}
+          </option>
+        ))}
+      </NativeSelect>
+    </div>
+  );
+}
+
+function ScheduleControl({
+  variant,
+  pub,
+  now,
+  act,
+}: {
+  variant: GVariantFull;
+  pub: GPublication;
+  now: Date;
+  act: WorkspaceProps["act"];
+}) {
+  const [value, setValue] = React.useState(toLocalInput(variant.scheduledAt));
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  React.useEffect(() => setValue(toLocalInput(variant.scheduledAt)), [variant.scheduledAt]);
+  const locked = ["publishing", "scheduled", "published", "rejected", "cancelled"].includes(variant.status);
+  const changed = value !== toLocalInput(variant.scheduledAt);
+
+  const run = async (scheduledAt: string | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await act(() => mutations.schedule(variant.id, scheduledAt), { success: "Время публикации сохранено" });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось сохранить время");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <Label htmlFor={`schedule-${variant.id}`} className="flex items-center gap-1.5">
+        <CalendarClock className="h-4 w-4" aria-hidden />
+        Время публикации
+      </Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id={`schedule-${variant.id}`}
+          type="datetime-local"
+          value={value}
+          disabled={locked || busy}
+          onChange={(e) => setValue(e.target.value)}
+          className="w-auto"
+        />
+        <Button size="sm" variant="outline" disabled={locked || busy || !changed} onClick={() => void run(fromLocalInput(value))}>
+          {busy && <Loader2 className="animate-spin" aria-hidden />}
+          Сохранить время
+        </Button>
+        {variant.scheduledAt && !locked && (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(null)}>
+            Как у публикации
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {variant.effectiveScheduledAt
+          ? `Опубликуем ${formatLongDateTime(variant.effectiveScheduledAt)}${variant.scheduledAt ? "" : " (время публикации в целом)"}, но не раньше утверждения.`
+          : "Время не задано: опубликуем сразу после утверждения."}
+        {pub.scheduledAt && variant.scheduledAt ? ` Общее время публикации: ${formatLongDateTime(pub.scheduledAt)}.` : ""}
+      </p>
+      <SchedulePassedNote variant={variant} now={now} />
+      {error && (
+        <p role="alert" className="text-xs text-red-700">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// ---- add variant -------------------------------------------------------------------------
+
+function AddVariantDialog({
+  open,
+  onOpenChange,
+  accounts,
+  initial,
+  onAdd,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  accounts: GAccount[];
+  initial: DraftContent;
+  onAdd: (input: { accountId: number; content: string; title: string | null; mediaIds: number[]; submit: boolean }) => Promise<void>;
+}) {
+  const [accountId, setAccountId] = React.useState<number | null>(null);
+  const [copy, setCopy] = React.useState(true);
+  const [submit, setSubmit] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (open) {
+      setAccountId(accounts[0]?.id ?? null);
+      setCopy(true);
+      setSubmit(false);
+      setError(null);
+    }
+  }, [open, accounts]);
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+      <DialogContent>
+        <form
+          className="grid gap-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!accountId) return;
+            setBusy(true);
+            setError(null);
+            try {
+              await onAdd({
+                accountId,
+                content: copy ? initial.content : "",
+                title: copy && initial.title.trim() ? initial.title : null,
+                mediaIds: copy ? initial.mediaIds : [],
+                submit,
+              });
+              onOpenChange(false);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Не удалось добавить площадку");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Добавить площадку</DialogTitle>
+            <DialogDescription>Новый вариант публикации для другой площадки. Его согласуют отдельно.</DialogDescription>
+          </DialogHeader>
+          {accounts.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Все площадки проекта уже есть в публикации.</p>
+          ) : (
+            <div className="grid gap-1.5">
+              <Label htmlFor="add-variant-account">Площадка</Label>
+              <NativeSelect id="add-variant-account" value={accountId ?? ""} onChange={(e) => setAccountId(Number(e.target.value))}>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {networkMeta(a.socialNetwork).label}
+                    {a.isActive ? "" : " (неактивна)"}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <Checkbox id="add-variant-copy" checked={copy} onCheckedChange={(v) => setCopy(v === true)} />
+            <Label htmlFor="add-variant-copy">Скопировать текст и медиа из текущей вкладки</Label>
+          </div>
+          <div className="flex items-center gap-2">
+            <Checkbox id="add-variant-submit" checked={submit} onCheckedChange={(v) => setSubmit(v === true)} />
+            <Label htmlFor="add-variant-submit">Сразу отправить на согласование</Label>
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-red-700">
+              {error}
+            </p>
+          )}
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+              Отмена
+            </Button>
+            <Button type="submit" disabled={busy || !accountId}>
+              {busy && <Loader2 className="animate-spin" aria-hidden />}
+              Добавить
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

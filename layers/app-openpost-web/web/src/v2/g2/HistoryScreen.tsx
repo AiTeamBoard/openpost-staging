@@ -1,0 +1,134 @@
+/* Screen 9 «История версий» on its own route (the editor has the same panel as a tab). */
+import * as React from "react";
+import { ArrowLeft } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { toast } from "@/components/ui/sonner";
+import { NetworkIcon, VariantStatusBadge } from "@/components/v2";
+import { networkMeta } from "@/v2/networks";
+import { routes } from "@/v2/routes";
+import type { V2ServerProps } from "@/v2/V2Page";
+import { errorMessage, fetchPublication, fetchWorkers, mutations, numParam, type GMedia, type GPublication, type GRevision } from "./api";
+import { G2Page, useReloadShell } from "./G2Page";
+import { HistoryPanel } from "./HistoryPanel";
+import { ErrorState, LoadingState, networkOf } from "./ui";
+
+export function HistoryScreenPage({ server }: { server: V2ServerProps }) {
+  const publicationId = numParam(server.params.publicationId);
+  return (
+    <G2Page server={server} section="review" title="История версий">
+      {publicationId && server.projectId ? (
+        <HistoryScreen server={server} projectId={server.projectId} publicationId={publicationId} />
+      ) : (
+        <ErrorState message="Публикация не найдена" />
+      )}
+    </G2Page>
+  );
+}
+
+const EDITABLE = new Set(["draft", "generating", "pending_review", "changes_requested", "approved"]);
+
+function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerProps; projectId: number; publicationId: number }) {
+  const reloadShell = useReloadShell();
+  const [pub, setPub] = React.useState<GPublication | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [activeId, setActiveId] = React.useState<number | null>(numParam(server.query.variant));
+  const [workerNames, setWorkerNames] = React.useState<Record<number, string>>({});
+
+  const load = React.useCallback(async () => {
+    try {
+      setPub(await fetchPublication(publicationId));
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [publicationId]);
+
+  React.useEffect(() => {
+    void load();
+    fetchWorkers()
+      .then((ws) => setWorkerNames(Object.fromEntries(ws.map((w) => [w.id, w.name]))))
+      .catch(() => undefined);
+  }, [load]);
+
+  React.useEffect(() => {
+    if (activeId === null || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("variant", String(activeId));
+    window.history.replaceState(window.history.state, "", url.toString());
+  }, [activeId]);
+
+  const userNames = React.useMemo<Record<number, string>>(() => {
+    const id = Number(server.user.id);
+    return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
+  }, [server.user]);
+
+  if (error && !pub) return <ErrorState message={error} onRetry={() => void load()} />;
+  if (!pub) return <LoadingState />;
+
+  const variant = pub.variants.find((v) => v.id === activeId) ?? pub.variants[0];
+  if (!variant) return <ErrorState message="В публикации нет вариантов" />;
+
+  const mediaById: Record<number, GMedia> = {};
+  for (const v of pub.variants) for (const r of v.revisions) for (const m of r.media) mediaById[m.id] = m;
+
+  const restore = async (r: GRevision) => {
+    try {
+      await mutations.saveRevision({
+        variantId: variant.id,
+        content: r.content,
+        title: r.title,
+        mediaIds: r.mediaIds,
+        note: `Возврат к ревизии ${r.number}`,
+        approve: false,
+      });
+    } catch (e) {
+      throw new Error(errorMessage(e));
+    }
+    toast.success(`Ревизия ${r.number} возвращена как новая`);
+    await load();
+    reloadShell();
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <a href={routes.publication(projectId, pub.id, variant.id)} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-4 w-4" aria-hidden />
+          К редактору
+        </a>
+        <h1 className="text-lg font-semibold">
+          Публикация #{pub.id} · {pub.name}
+        </h1>
+      </div>
+      <div role="tablist" aria-label="Площадки" className="flex flex-wrap gap-1.5">
+        {pub.variants.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            role="tab"
+            aria-selected={v.id === variant.id}
+            onClick={() => setActiveId(v.id)}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full border px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              v.id === variant.id ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",
+            )}
+          >
+            <NetworkIcon network={networkOf(v)} size="xs" decorative className="rounded-full" />
+            {v.account?.name ?? networkMeta(networkOf(v)).label}
+            <VariantStatusBadge status={v.status} size="sm" iconOnly />
+          </button>
+        ))}
+      </div>
+      <HistoryPanel
+        key={variant.id}
+        variant={variant}
+        account={variant.account}
+        mediaById={mediaById}
+        userNames={userNames}
+        workerNames={workerNames}
+        onRestore={EDITABLE.has(variant.status) ? restore : undefined}
+        wide
+      />
+    </div>
+  );
+}

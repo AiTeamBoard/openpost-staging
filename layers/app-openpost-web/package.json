@@ -1,0 +1,12 @@
+{
+  "name": "app-openpost-web",
+  "version": "0.1.0",
+  "description": "The OpenPost web app at / (React + Inertia SSR on @nodeknit/app-inertiajs): sign-in, projects, calendar, settings",
+  "type": "module",
+  "main": "index.ts",
+  "appId": "app-openpost-web",
+  "appName": "OpenPost Web",
+  "appDependencies": {
+    "app-openpost": "*"
+  }
+}

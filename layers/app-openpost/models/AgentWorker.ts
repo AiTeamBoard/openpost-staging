@@ -1,0 +1,43 @@
+import { Column, DataType, Default, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
+import type { WorkerStatus } from "./enums.js";
+
+/**
+ * An external agent's identity. The key (`opw_…`) is shown once; only its sha256 and a short
+ * prefix are stored. Never expose `keyHash` through GraphQL or MCP.
+ */
+@Table({ tableName: "agent_workers", timestamps: true, underscored: true })
+export class AgentWorkerModel extends Model {
+  @PrimaryKey
+  @AutoIncrement
+  @Column(DataType.BIGINT)
+  declare id: number;
+
+  /** UserAP.id that issued the key. */
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "owner_id" })
+  declare ownerId: number | null;
+
+  @Column({ type: DataType.STRING(255), allowNull: false })
+  declare name: string;
+
+  /** First chars of the key, for display (`opw_abcd…`). */
+  @Column({ type: DataType.STRING(32), allowNull: false, field: "key_prefix" })
+  declare keyPrefix: string;
+
+  @Column({ type: DataType.STRING(128), allowNull: false, unique: true, field: "key_hash" })
+  declare keyHash: string;
+
+  @Default("active")
+  @Column({ type: DataType.STRING(16), allowNull: false })
+  declare status: WorkerStatus;
+
+  /** Empty = all projects of the owner. */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "allowed_project_ids" })
+  declare allowedProjectIds: number[];
+
+  @Column({ type: DataType.DATE, allowNull: true, field: "last_seen_at" })
+  declare lastSeenAt: Date | null;
+
+  declare createdAt: Date;
+  declare updatedAt: Date;
+}

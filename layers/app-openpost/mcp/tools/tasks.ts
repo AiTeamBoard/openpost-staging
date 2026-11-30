@@ -1,0 +1,272 @@
+import type { IMcpTool } from "@nodeknit/app-mcp";
+import { CONTENT_FORMATS, TASK_STATUSES, TASK_TYPES } from "../../models/enums.js";
+import type { AgentActor } from "../../services/workflow/contracts.js";
+import {
+  bool,
+  defineTool,
+  enumList,
+  idSchema,
+  int,
+  intList,
+  invalid,
+  oneOf,
+  paging,
+  pagingSchema,
+  service,
+  str,
+  type Params,
+} from "../util.js";
+import { dateParam } from "./content.js";
+
+/**
+ * The agent's work queue (AgentTask): claim → (heartbeat) → do the work → complete / fail / release.
+ * Thin calls into WorkflowService; leases, holders and project access are enforced there.
+ */
+
+const GROUP = "openpost.tasks";
+const GROUP_DESCRIPTION =
+  "Your work queue. Loop: `openpost.tasks.claim` → read the returned context → do the work with openpost.content / " +
+  "openpost.review / openpost.publish → `openpost.tasks.complete` (or `fail` / `release`). A claim is a lease: " +
+  "call `heartbeat` while you work or the task returns to the queue. See `openpost.help.workflow`.";
+
+const taskIdSchema = { ...idSchema("Task"), description: "Task id (`task.id` from claim/get/list)." };
+
+function objectParam(p: Params, key: string): Record<string, unknown> | undefined {
+  const value = p[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) throw invalid(`${key} must be an object`);
+  return value as Record<string, unknown>;
+}
+
+export const tasksTools: IMcpTool[] = [
+  defineTool({
+    name: "openpost.tasks.claim",
+    group: GROUP,
+    groupDescription: GROUP_DESCRIPTION,
+    description:
+      "Take the next due task from the queue (a lease; returns null when there is nothing to do — wait and retry later). " +
+      "Returns the TaskContext: `task` (type, instructions, accountIds, payload, lockedUntil), `project` (agentPrompt — " +
+      "follow it), `topic` (prompt, expectedOutput, formats), `accounts` (platform, url, postingDescription), and for " +
+      "revise/publish tasks the `variant`, its `currentRevision` and the reviewer's `lastFeedback`. What to do per type:\n" +
+      "- generate: write one post per account → `openpost.content.publications.create` (taskId, submit defaults to true) " +
+      "→ `openpost.tasks.complete`. If task.publicationId is set, add the posts to that publication with " +
+      "`openpost.content.variants.add`; if task.variantId is set (redo), write a new revision with " +
+      "`openpost.content.variants.upsert` (submit:true).\n" +
+      "- revise: read `lastFeedback`, write a new revision with `openpost.content.variants.upsert` (taskId, submit:true) — " +
+      "submitting closes the task.\n" +
+      "- publish: the human approved `currentRevision`; post exactly that on the platform yourself (account `url`), then " +
+      "`openpost.publish.done` (link + screenshot) or `openpost.publish.failed`. If the post should go out later " +
+      "(task.runAt / variant.scheduledAt) and the platform has its own delayed posting, queue it there and report " +
+      "`openpost.publish.scheduled` (scheduledFor) instead.\n" +
+      "- verify: a post you queued on the platform should be out by now (task.payload.scheduledFor/externalUrl): check " +
+      "it, then `openpost.publish.done` (link) or `openpost.publish.failed`. The variant stays `scheduled` while you check.\n" +
+      "- unschedule: the human revoked/cancelled a post you queued on the platform: remove it from the platform's delayed " +
+      "posts (task.payload.platformScheduledAt/externalUrl), then `openpost.tasks.complete`.\n" +
+      "- update_listing: update the business listing card as instructed, then submit for review like a revise task.\n" +
+      "Accounts with publishMode `openpost` (OpenPost's own Telegram bot) are published by OpenPost: you never get " +
+      "publish or verify tasks for them.\n" +
+      "The lease lasts TASK_LEASE_SECONDS (15 min by default): call `openpost.tasks.heartbeat` before `task.lockedUntil`.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        types: {
+          type: "array",
+          items: { type: "string", enum: [...TASK_TYPES] },
+          description: "Only these task types (e.g. [\"publish\"] for a publishing-only worker). Omit for any.",
+        },
+        projectId: { ...idSchema("Project"), description: "Only tasks of this project. Omit for all projects you can access." },
+      },
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").claimTask(actor as AgentActor, {
+        types: enumList(p, "types", TASK_TYPES),
+        projectId: int(p, "projectId") ?? undefined,
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.heartbeat",
+    group: GROUP,
+    description:
+      "Extend the lease of a task you hold; returns the new `lockedUntil`. Call it periodically during long work " +
+      "(image/video generation, slow uploads). Error `LEASE_LOST` means the task was returned to the queue or taken " +
+      "by another worker — stop working on it and do not submit results for it.",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: taskIdSchema },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").heartbeat(actor as AgentActor, int(p, "taskId", { required: true }));
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.get",
+    group: GROUP,
+    description:
+      "Full context of one task (same shape as claim returns): task, project, topic, accounts, variant, current revision " +
+      "and the reviewer's last feedback. Does not claim it.",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: taskIdSchema },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").getTask(actor, int(p, "taskId", { required: true }));
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.list",
+    group: GROUP,
+    description:
+      "List tasks (oldest runAt first) for overview. To take work use `openpost.tasks.claim`, not this list. " +
+      "`mine: true` lists the tasks you hold or held.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { ...idSchema("Project"), description: "Only this project. Omit for all accessible projects." },
+        status: {
+          type: "array",
+          items: { type: "string", enum: [...TASK_STATUSES] },
+          description: "Task statuses: pending (queued), claimed (someone works on it), done, failed, cancelled.",
+        },
+        type: { type: "array", items: { type: "string", enum: [...TASK_TYPES] }, description: "Task types." },
+        workerId: { ...idSchema("Worker"), description: "Only tasks claimed by this worker." },
+        mine: { type: "boolean", description: "Only tasks claimed by you (overrides workerId)." },
+        ...pagingSchema,
+      },
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const { limit, offset } = paging(p);
+      const mine = bool(p, "mine");
+      if (mine && actor.type !== "agent") throw invalid("mine works only with a worker key");
+      return service("workflow").listTasks(actor, {
+        projectId: int(p, "projectId") ?? undefined,
+        status: enumList(p, "status", TASK_STATUSES),
+        type: enumList(p, "type", TASK_TYPES),
+        workerId: mine && actor.type === "agent" ? actor.workerId : (int(p, "workerId") ?? undefined),
+        limit,
+        offset,
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.create",
+    group: GROUP,
+    description:
+      "Queue a new task (for yourself or another worker), e.g. a `generate` task for an idea. It runs at `runAt` " +
+      "(now by default) and is claimed through `openpost.tasks.claim`. Creating a task never approves anything.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: idSchema("Project"),
+        type: {
+          type: "string",
+          enum: [...TASK_TYPES],
+          description: "generate | revise | update_listing | unschedule. publish/verify tasks come from approval / publish.scheduled only.",
+        },
+        title: { type: "string", maxLength: 255, description: "Short title shown in the queue." },
+        instructions: { type: ["string", "null"], description: "The brief: what to produce and how." },
+        accountIds: { type: "array", items: { type: "integer", minimum: 1 }, description: "Target accounts (platforms) of the project." },
+        topicId: { ...idSchema("Topic"), description: "Topic whose prompt applies." },
+        formats: { type: "array", items: { type: "string", enum: [...CONTENT_FORMATS] }, description: "Content formats wanted." },
+        publicationId: { ...idSchema("Publication"), description: "Existing publication the task is about." },
+        variantId: { ...idSchema("Variant"), description: "Existing variant the task is about (revise/publish)." },
+        runAt: { type: "string", format: "date-time", description: "ISO 8601; not claimable before this time. Default now." },
+        assignedWorkerId: { ...idSchema("Worker"), description: "Only this worker may claim it. Omit for any worker." },
+        payload: { type: "object", description: "Free-form extra data for the worker." },
+      },
+      required: ["projectId", "type", "title"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").createTask(actor, {
+        projectId: int(p, "projectId", { required: true }),
+        type: oneOf(p, "type", TASK_TYPES, { required: true })!,
+        title: str(p, "title", { required: true, max: 255 }),
+        instructions: str(p, "instructions", { nullable: true }),
+        accountIds: intList(p, "accountIds"),
+        topicId: int(p, "topicId", { nullable: true }),
+        formats: enumList(p, "formats", CONTENT_FORMATS),
+        publicationId: int(p, "publicationId", { nullable: true }),
+        variantId: int(p, "variantId", { nullable: true }),
+        runAt: dateParam(p, "runAt") ?? undefined,
+        assignedWorkerId: int(p, "assignedWorkerId", { nullable: true }),
+        payload: objectParam(p, "payload"),
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.complete",
+    group: GROUP,
+    description:
+      "Mark a task you hold as done, with an optional result object. Call it after a generate task once " +
+      "`openpost.content.publications.create` (or variants.add/upsert) has succeeded, and after an `unschedule` task " +
+      "(the post is removed from the platform's queue). Revise tasks are closed automatically by submitting with their " +
+      "taskId, and publish tasks by `openpost.publish.done`/`scheduled`/`failed`. A `verify` task is best finished with " +
+      "`openpost.publish.done`/`failed`; completing it with `result.externalUrl` marks the post published too. " +
+      "Calling complete on an already closed task returns INVALID_TRANSITION.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: taskIdSchema,
+        result: { type: "object", description: "What you produced, e.g. `{ \"publicationId\": 12, \"summary\": \"…\" }`." },
+      },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").completeTask(actor, int(p, "taskId", { required: true }), objectParam(p, "result"));
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.fail",
+    group: GROUP,
+    description:
+      "Give up on a task you hold, with the reason. `retry: true` puts it back in the queue (until maxAttempts, then it " +
+      "fails); `retry: false` fails it for good and a human sees the error. For a publish task prefer " +
+      "`openpost.publish.failed`, which also records the reason on the post.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: taskIdSchema,
+        error: { type: "string", description: "What went wrong, for the human." },
+        retry: { type: "boolean", default: false, description: "true → back to the queue for another attempt." },
+      },
+      required: ["taskId", "error"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").failTask(actor, int(p, "taskId", { required: true }), str(p, "error", { required: true }), {
+        retry: bool(p, "retry") ?? false,
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.release",
+    group: GROUP,
+    description:
+      "Return a task you hold to the queue untouched (you cannot do it now, e.g. wrong tooling). Does not count as a " +
+      "failure. A released publish task puts its post back to `approved`; a released verify task leaves it `scheduled`.",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: taskIdSchema },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").releaseTask(actor as AgentActor, int(p, "taskId", { required: true }));
+    },
+  }),
+];

@@ -1,0 +1,19 @@
+node_modules/
+.env
+.tmp/
+dist/
+logs/
+*.log
+coverage/
+layers/app-openpost-web/web/dist/
+.playwright-mcp
+data/
+
+# local tooling and symlinks to directories outside the repository
+.claude/
+/adminizer
+/docs
+
+# local working notes
+ai-notes/screens-v2/
+ai-notes/deep-research-report*.md

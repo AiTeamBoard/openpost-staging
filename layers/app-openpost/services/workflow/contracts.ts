@@ -1,0 +1,533 @@
+/**
+ * OpenPost v2 contracts — the seam between the service layer and its adapters.
+ *
+ *   GraphQL (UI, user session)  ─┐
+ *                                ├─► WorkflowService ─► models (sequelize)
+ *   MCP (agent, opw_ key)       ─┘        │
+ *                                         ├─► MediaStorage (local disk now, S3 later)
+ *                                         └─► PlanScheduler (cron → generate tasks)
+ *
+ * Owned by the integrator. Agents implement these interfaces; they don't change them —
+ * a needed change goes into the agent's report.
+ *
+ * Rules that every implementation keeps:
+ *  - Approval is human-only: `approve`/`reject`/`revokeApproval`/`markPublishedManually`
+ *    require `actor.type === "user"`; an agent actor gets ForbiddenError, whatever its key.
+ *  - Each variant (= post for one platform) is approved separately. No bulk approve.
+ *  - Any new revision of a variant resets its approval (approved → pending_review).
+ *  - Every status change writes a ReviewEvent (journal) in the same DB transaction.
+ */
+
+import type {
+  ActorType,
+  ContentFormat,
+  ReviewAction,
+  TaskStatus,
+  TaskType,
+  VariantStatus,
+} from "../../models/enums.js";
+import type { Readable } from "node:stream";
+
+// ---- actors ------------------------------------------------------------------------------
+
+export interface UserActor {
+  type: "user";
+  userId: number;
+  /** adminizer admin: sees all projects. */
+  isAdmin: boolean;
+}
+
+export interface AgentActor {
+  type: "agent";
+  workerId: number;
+  /** Owner of the key (UserAP id). Agent sees the owner's projects. */
+  ownerId: number | null;
+  /** Empty = all of the owner's projects. */
+  allowedProjectIds: number[];
+}
+
+export interface SystemActor {
+  type: "system";
+}
+
+export type Actor = UserActor | AgentActor | SystemActor;
+export type { ActorType };
+
+// ---- errors (adapters map them: GraphQL error codes, MCP error results) -------------------
+
+export class WorkflowError extends Error {
+  constructor(
+    public code: "NOT_FOUND" | "FORBIDDEN" | "INVALID_TRANSITION" | "VALIDATION" | "CONFLICT" | "LEASE_LOST",
+    message: string,
+    public details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "WorkflowError";
+  }
+}
+export const notFound = (what: string) => new WorkflowError("NOT_FOUND", `${what} not found`);
+export const forbidden = (msg = "Forbidden") => new WorkflowError("FORBIDDEN", msg);
+
+// ---- variant state machine ---------------------------------------------------------------
+
+/**
+ * Allowed transitions and who may trigger them. `system` covers scheduler/lease expiry.
+ * The service enforces this table; tests assert it.
+ */
+export const VARIANT_TRANSITIONS: Record<VariantStatus, Partial<Record<VariantStatus, ActorType[]>>> = {
+  draft: { pending_review: ["user", "agent"], generating: ["user", "agent", "system"], cancelled: ["user", "agent"] },
+  generating: {
+    pending_review: ["agent", "user"],
+    draft: ["user", "system"],
+    changes_requested: ["system"], // task ended without a submit (generation_returned)
+    rejected: ["system"], // redo task ended without a submit
+    cancelled: ["user", "agent"],
+  },
+  pending_review: {
+    approved: ["user"],
+    changes_requested: ["user"],
+    rejected: ["user"],
+    pending_review: ["user", "agent"], // new revision while pending
+    cancelled: ["user"],
+  },
+  changes_requested: { generating: ["system", "user"], pending_review: ["agent", "user"], rejected: ["user"], cancelled: ["user"] },
+  approved: {
+    publishing: ["system", "agent"],
+    scheduled: ["system"], // OpenPost's own sender queued it (publishMode=openpost)
+    pending_review: ["user", "agent"], // approval revoked / new revision
+    published: ["user"], // marked published manually
+    cancelled: ["user"],
+  },
+  rejected: { generating: ["user"] /* «Сделать заново» */ },
+  publishing: {
+    published: ["agent", "user", "system"],
+    failed: ["agent", "system"],
+    approved: ["system"] /* lease returned */,
+    scheduled: ["agent"] /* agent queued it on the platform's delayed posting */,
+  },
+  /**
+   * Queued on the platform (agent) or in OpenPost's sender (system) for `platformScheduledAt`.
+   * After that time a `verify` task (agent) or the sender (system) confirms it went out.
+   * Content is frozen: a human revoke/cancel creates an `unschedule` task for agent-queued posts.
+   */
+  scheduled: {
+    published: ["agent", "user", "system"],
+    failed: ["agent", "system"],
+    pending_review: ["user"], // approval revoked → unschedule
+    cancelled: ["user"], // → unschedule
+  },
+  published: {},
+  failed: { publishing: ["user", "system"] /* retry */, published: ["user"] /* manual */, cancelled: ["user"] },
+  cancelled: {},
+};
+
+export function canTransition(from: VariantStatus, to: VariantStatus, actor: ActorType): boolean {
+  return VARIANT_TRANSITIONS[from]?.[to]?.includes(actor) ?? false;
+}
+
+/** Publication-level status is derived from its variants (not stored as truth). */
+export type PublicationRollup =
+  | "draft"
+  | "in_progress" // something generating/pending/changes
+  | "approved" // all live variants approved, nothing published yet
+  | "partially_published"
+  | "published"
+  | "needs_help" // any failed
+  | "rejected";
+
+// ---- DTOs --------------------------------------------------------------------------------
+
+export interface RevisionInput {
+  content: string;
+  title?: string | null;
+  mediaIds?: number[];
+  /** Agent's note: what changed and why. */
+  note?: string | null;
+}
+
+export interface VariantDTO {
+  id: number;
+  publicationId: number;
+  accountId: number | null;
+  status: VariantStatus;
+  content: string;
+  mediaIds: number[];
+  scheduledAt: string | null;
+  currentRevisionId: number | null;
+  currentRevisionNumber: number | null;
+  approvedRevisionId: number | null;
+  approvedAt: string | null;
+  approvedByUserId: number | null;
+  externalUrl: string | null;
+  screenshotMediaId: number | null;
+  publishedAt: string | null;
+  /** When the post is queued to go out on the platform (status `scheduled`). */
+  platformScheduledAt: string | null;
+  /** Who publishes this variant: the account's publish mode. */
+  publishMode: "agent" | "openpost";
+  errorReason: string | null;
+  needsHuman: boolean;
+  /** Open task on this variant (revise/publish), if any. */
+  openTaskId: number | null;
+}
+
+export interface RevisionDTO {
+  id: number;
+  variantId: number;
+  number: number;
+  content: string;
+  title: string | null;
+  mediaIds: number[];
+  authorType: ActorType;
+  authorUserId: number | null;
+  authorWorkerId: number | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface ReviewEventDTO {
+  id: number;
+  variantId: number;
+  revisionId: number | null;
+  action: ReviewAction;
+  fromStatus: VariantStatus | null;
+  toStatus: VariantStatus | null;
+  comment: string | null;
+  actorType: ActorType;
+  userId: number | null;
+  workerId: number | null;
+  taskId: number | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface PublicationDTO {
+  id: number;
+  projectId: number;
+  name: string;
+  topicId: number | null;
+  scheduledAt: string | null;
+  rollup: PublicationRollup;
+  variants: VariantDTO[];
+}
+
+export interface TaskDTO {
+  id: number;
+  projectId: number;
+  type: TaskType;
+  status: TaskStatus;
+  title: string;
+  instructions: string | null;
+  planId: number | null;
+  publicationId: number | null;
+  variantId: number | null;
+  accountIds: number[];
+  payload: Record<string, unknown>;
+  runAt: string;
+  workerId: number | null;
+  assignedWorkerId: number | null;
+  claimedAt: string | null;
+  lockedUntil: string | null;
+  attempt: number;
+  maxAttempts: number;
+  result: Record<string, unknown> | null;
+  lastError: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+/** What `claimTask` hands the agent: the task plus everything needed to do it. */
+export interface TaskContext {
+  task: TaskDTO;
+  project: { id: number; name: string; description: string | null; agentPrompt: string | null; timezone: string };
+  topic: { id: number; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
+  accounts: Array<{
+    id: number;
+    name: string;
+    socialNetwork: string;
+    category: string;
+    url: string | null;
+    postingDescription: string | null;
+  }>;
+  /** revise/publish: the variant, its current revision and the reviewer's last comment. */
+  variant: VariantDTO | null;
+  currentRevision: RevisionDTO | null;
+  lastFeedback: string | null;
+}
+
+export interface CreateTaskInput {
+  projectId: number;
+  type: TaskType;
+  title: string;
+  instructions?: string | null;
+  accountIds?: number[];
+  topicId?: number | null;
+  formats?: ContentFormat[];
+  publicationId?: number | null;
+  variantId?: number | null;
+  runAt?: Date;
+  assignedWorkerId?: number | null;
+  planId?: number | null;
+  payload?: Record<string, unknown>;
+}
+
+export interface CreatePublicationInput {
+  projectId: number;
+  name: string;
+  topicId?: number | null;
+  scheduledAt?: Date | null;
+  /** The generate task this answers (closed by completeTask, not here). */
+  taskId?: number | null;
+  /** One variant per platform, each starting with revision #1. */
+  variants: Array<{ accountId: number; scheduledAt?: Date | null; revision: RevisionInput }>;
+  /** true → variants go straight to pending_review (agent default); false → draft. */
+  submit?: boolean;
+}
+
+export interface PublishResultInput {
+  externalUrl: string;
+  screenshotMediaId?: number | null;
+  publishedAt?: Date;
+}
+
+export interface ScheduledInput {
+  /** When the platform will publish it. */
+  scheduledFor: Date;
+  /** Link to the scheduled post / platform's queue entry, if there is one. */
+  externalUrl?: string | null;
+  screenshotMediaId?: number | null;
+  note?: string | null;
+}
+
+export interface TaskFilter {
+  projectId?: number;
+  status?: TaskStatus[];
+  type?: TaskType[];
+  workerId?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export interface VariantFilter {
+  projectId?: number;
+  status?: VariantStatus[];
+  accountId?: number;
+  needsHuman?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+// ---- WorkflowService (agent A) -----------------------------------------------------------
+
+/**
+ * Single entry point for state changes. Every method checks the actor's project access
+ * (user: owner or admin; agent: owner's projects ∩ allowedProjectIds) and the transition table.
+ */
+export interface WorkflowService {
+  // tasks
+  createTask(actor: Actor, input: CreateTaskInput): Promise<TaskDTO>;
+  listTasks(actor: Actor, filter: TaskFilter): Promise<{ items: TaskDTO[]; total: number }>;
+  getTask(actor: Actor, taskId: number): Promise<TaskContext>;
+  /** Agent takes the next due pending task it may see (optionally of given types/project). Lease = TASK_LEASE_SECONDS. */
+  claimTask(actor: AgentActor, opts?: { types?: TaskType[]; projectId?: number }): Promise<TaskContext | null>;
+  heartbeat(actor: AgentActor, taskId: number): Promise<{ lockedUntil: string }>;
+  completeTask(actor: Actor, taskId: number, result?: Record<string, unknown>): Promise<TaskDTO>;
+  /** retry=true → back to pending (attempt++ until maxAttempts, then failed). */
+  failTask(actor: Actor, taskId: number, error: string, opts?: { retry?: boolean }): Promise<TaskDTO>;
+  releaseTask(actor: AgentActor, taskId: number): Promise<TaskDTO>;
+  cancelTask(actor: UserActor, taskId: number): Promise<TaskDTO>;
+  reassignTask(actor: UserActor, taskId: number, workerId: number | null): Promise<TaskDTO>;
+  /** Returns expired leases to pending; publishing variants go back to approved. Called by the scheduler tick. */
+  expireLeases(now?: Date): Promise<number>;
+
+  // content
+  createPublication(actor: Actor, input: CreatePublicationInput): Promise<PublicationDTO>;
+  getPublication(actor: Actor, publicationId: number): Promise<PublicationDTO>;
+  /** Adds variant for another platform to an existing publication. */
+  addVariant(actor: Actor, publicationId: number, accountId: number, revision: RevisionInput, opts?: { submit?: boolean }): Promise<VariantDTO>;
+  /** New immutable revision. Resets approval. Agent: variant must be generating/changes_requested/pending_review/draft. */
+  addRevision(actor: Actor, variantId: number, input: RevisionInput, opts?: { taskId?: number }): Promise<RevisionDTO>;
+  listRevisions(actor: Actor, variantId: number): Promise<RevisionDTO[]>;
+  listEvents(actor: Actor, variantId: number): Promise<ReviewEventDTO[]>;
+  listVariants(actor: Actor, filter: VariantFilter): Promise<{ items: VariantDTO[]; total: number }>;
+  setVariantSchedule(actor: Actor, variantId: number, scheduledAt: Date | null): Promise<VariantDTO>;
+
+  // review
+  /** draft/generating/changes_requested → pending_review. Closes the revise task if taskId given. */
+  submitForReview(actor: Actor, variantId: number, opts?: { taskId?: number; comment?: string }): Promise<VariantDTO>;
+  /** Human only. Approves the CURRENT revision (expectedRevisionId guards against approving something unseen). Creates the publish task at max(now, scheduledAt). */
+  approve(actor: UserActor, variantId: number, expectedRevisionId: number, comment?: string): Promise<VariantDTO>;
+  /** Human only; comment required. Creates a revise task for this variant only. */
+  requestChanges(actor: UserActor, variantId: number, comment: string): Promise<VariantDTO>;
+  /** Human only. redo=true → new generate task for this platform. */
+  reject(actor: UserActor, variantId: number, opts?: { comment?: string; redo?: boolean }): Promise<VariantDTO>;
+  /** Human only, before publish: approved → pending_review, cancels the open publish task. */
+  revokeApproval(actor: UserActor, variantId: number, comment?: string): Promise<VariantDTO>;
+  /** Agent feedback/questions to the reviewer without changing status (journal only). */
+  addComment(actor: Actor, variantId: number, comment: string): Promise<ReviewEventDTO>;
+
+  // publish
+  /** Agent (holding the publish task) or human. publishing → published. */
+  markPublished(actor: Actor, variantId: number, result: PublishResultInput, opts?: { taskId?: number }): Promise<VariantDTO>;
+  /**
+   * Agent holding the publish task: publishing → scheduled (queued with the platform's own delayed
+   * posting). Closes the publish task and creates a `verify` task at scheduledFor + VERIFY_GRACE_MINUTES.
+   * The verify task is finished with markPublished / markFailed (scheduled → published / failed).
+   */
+  markScheduled(actor: AgentActor, variantId: number, input: ScheduledInput, opts: { taskId: number }): Promise<VariantDTO>;
+  /** publishing/scheduled → failed; needsHuman flags "Требует помощи". */
+  markFailed(actor: Actor, variantId: number, reason: string, opts?: { needsHuman?: boolean; taskId?: number }): Promise<VariantDTO>;
+  /** Human: failed → publishing with a new publish task. */
+  retryPublish(actor: UserActor, variantId: number, opts?: { workerId?: number | null }): Promise<VariantDTO>;
+  /** Human: approved/failed → published with link (+ optional screenshot). */
+  markPublishedManually(actor: UserActor, variantId: number, result: PublishResultInput): Promise<VariantDTO>;
+  cancelVariant(actor: UserActor, variantId: number, comment?: string): Promise<VariantDTO>;
+}
+
+// ---- access helper (agent A provides; D/E/F reuse) ---------------------------------------
+
+export interface ProjectAccess {
+  /** Project ids the actor may touch; `null` = all (admin/system). */
+  projectIdsFor(actor: Actor): Promise<number[] | null>;
+  /** Throws WorkflowError FORBIDDEN/NOT_FOUND. */
+  assertProject(actor: Actor, projectId: number): Promise<void>;
+}
+
+// ---- MediaStorage (agent B) --------------------------------------------------------------
+
+export interface StoredFile {
+  storagePath: string; // relative to MEDIA_ROOT
+  size: number;
+}
+
+/** Byte storage only; MediaFile rows are managed by MediaService. Local disk now, S3 later. */
+export interface MediaStorage {
+  /** Streams to disk, enforcing maxBytes (throws VALIDATION when exceeded, removing the partial file). */
+  put(storagePath: string, body: Readable, opts: { maxBytes: number }): Promise<StoredFile>;
+  get(storagePath: string, range?: { start: number; end?: number }): Promise<{ stream: Readable; size: number }>;
+  stat(storagePath: string): Promise<{ size: number } | null>;
+  remove(storagePath: string): Promise<void>;
+}
+
+export interface UploadSlot {
+  mediaId: number;
+  /** `PUT` here with the bytes, same Authorization header. */
+  uploadUrl: string; // /api/agent/v1/uploads/<mediaId>
+  method: "PUT";
+  maxBytes: number;
+  expiresAt: string;
+}
+
+export interface MediaDTO {
+  id: number;
+  projectId: number;
+  variantId: number | null;
+  name: string;
+  kind: string;
+  source: string;
+  mimeType: string;
+  size: number;
+  status: string;
+  url: string; // /media/<id>
+  previewUrl: string | null;
+  generationPrompt: string | null;
+  createdAt: string;
+}
+
+export interface MediaService {
+  createUploadSlot(actor: Actor, input: { projectId: number; name: string; mimeType: string; size?: number; generationPrompt?: string | null }): Promise<UploadSlot>;
+  /** Called by the PUT route. pending → ready. */
+  receiveUpload(actor: Actor, mediaId: number, body: Readable, contentType?: string): Promise<MediaDTO>;
+  /** UI upload in one step (multipart/stream). */
+  upload(actor: Actor, input: { projectId: number; name: string; mimeType: string; body: Readable; generationPrompt?: string | null }): Promise<MediaDTO>;
+  get(actor: Actor, mediaId: number): Promise<MediaDTO>;
+  list(actor: Actor, filter: { projectId: number; kind?: string; limit?: number; offset?: number }): Promise<{ items: MediaDTO[]; total: number }>;
+  remove(actor: Actor, mediaId: number): Promise<void>;
+}
+
+// ---- PlanScheduler (agent C) -------------------------------------------------------------
+
+export interface PlanRunResult {
+  planId: number;
+  taskId: number;
+  ranAt: string;
+}
+
+export interface PlanScheduler {
+  start(): void;
+  stop(): void;
+  /** One pass: due plans → generate tasks; also calls WorkflowService.expireLeases. Returns created task count. */
+  tick(now?: Date): Promise<number>;
+  runNow(actor: Actor, planId: number): Promise<PlanRunResult>;
+  /** Next N fire times (ISO) for a cron in a timezone; throws VALIDATION on bad cron. */
+  preview(cron: string, timezone: string, count?: number, from?: Date): string[];
+  /** Recompute nextRunAt after create/update of a plan. */
+  reschedule(planId: number): Promise<void>;
+}
+
+// ---- worker keys (agent D) ---------------------------------------------------------------
+
+export interface WorkerKeys {
+  /** Returns the plaintext key ONCE. */
+  issue(actor: UserActor | AgentActor, input: { name: string; allowedProjectIds?: number[] }): Promise<{ workerId: number; key: string }>;
+  rotate(actor: UserActor, workerId: number): Promise<{ key: string }>;
+  setStatus(actor: UserActor, workerId: number, status: "active" | "paused" | "revoked"): Promise<void>;
+  /** For the MCP caller resolver: active worker by key, touches lastSeenAt. */
+  resolve(key: string): Promise<AgentActor | null>;
+}
+
+// ---- OpenPost's own sender (publishMode=openpost) ----------------------------------------
+
+/** Account secrets for API publishing, stored in `accounts.credentials` (never exposed). */
+export interface TelegramCredentials {
+  botToken: string;
+  /** Numeric chat id (-100…) or @channelusername. */
+  chatId: string;
+}
+
+export interface PlatformPostInput {
+  text: string;
+  title: string | null;
+  /** Local files, in order. */
+  media: Array<{ path: string; mimeType: string; kind: string; name: string }>;
+}
+
+export interface PlatformPostResult {
+  externalUrl: string | null;
+  publishedAt: Date;
+  /** Platform message id(s), kept in the journal. */
+  platformIds?: string[];
+}
+
+/** One platform API (Telegram for now). */
+export interface PlatformSender {
+  network: string;
+  /** Validates credentials against the platform (e.g. getMe + getChat); returns a human label. */
+  check(credentials: Record<string, unknown>): Promise<{ ok: true; label: string } | { ok: false; error: string }>;
+  send(credentials: Record<string, unknown>, post: PlatformPostInput): Promise<PlatformPostResult>;
+}
+
+/**
+ * Sends approved variants of `publishMode=openpost` accounts when due: approved → scheduled
+ * (queued, visible in the calendar) → published/failed at max(approval, scheduledAt).
+ */
+export interface Publisher {
+  start(): void;
+  stop(): void;
+  tick(now?: Date): Promise<number>;
+}
+
+// ---- env ---------------------------------------------------------------------------------
+
+export const ENV_DEFAULTS = {
+  TASK_LEASE_SECONDS: 15 * 60,
+  /** verify task runs this long after the platform-scheduled time. */
+  VERIFY_GRACE_MINUTES: 10,
+  /** OpenPost's own sender (publishMode=openpost): tick, seconds. */
+  PUBLISHER_TICK_SECONDS: 30,
+  REVIEW_REMIND_HOURS: 24,
+  MEDIA_ROOT: "data/media",
+  MEDIA_MAX_IMAGE_MB: 20,
+  MEDIA_MAX_VIDEO_MB: 500,
+  PLAN_TICK_SECONDS: 60,
+} as const;

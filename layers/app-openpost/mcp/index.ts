@@ -1,0 +1,31 @@
+import type { IMcpTool } from "@nodeknit/app-mcp";
+import { accountsTools } from "./tools/accounts.js";
+import { plansTools } from "./tools/plans.js";
+import { projectsTools } from "./tools/projects.js";
+import { topicsTools } from "./tools/topics.js";
+import { workersTools } from "./tools/workers.js";
+import { tasksTools } from "./tools/tasks.js";
+import { contentTools } from "./tools/content.js";
+import { reviewTools } from "./tools/review.js";
+import { publishTools } from "./tools/publish.js";
+import { overviewTools } from "./tools/overview.js";
+
+/**
+ * All OpenPost MCP tools (collected by app-mcp via `@Collection mcpTools` in ../index.ts).
+ * Wave 1 (D): projects/accounts/topics/plans/workers CRUD. Wave 2 (E): tasks/content/review/publish/overview.
+ * Each group lives in ./tools/<group>.ts and exports `<group>Tools: IMcpTool[]`.
+ * Callers: a worker key (`Authorization: Bearer opw_…`) or MCP_ADMIN_KEY — see ./install.ts.
+ * There is NO approve/reject tool, for any key — approval is human-only (GraphQL).
+ */
+export const OPENPOST_MCP_TOOLS: IMcpTool[] = [
+  ...projectsTools,
+  ...accountsTools,
+  ...topicsTools,
+  ...plansTools,
+  ...workersTools,
+  ...tasksTools,
+  ...contentTools,
+  ...reviewTools,
+  ...publishTools,
+  ...overviewTools,
+];

@@ -1,0 +1,192 @@
+import express, { type NextFunction, type Request, type Response } from "express";
+import { PassThrough } from "node:stream";
+import { WorkflowError, type Actor, type MediaService, type MediaStorage } from "../services/workflow/contracts.js";
+import { TOO_LARGE } from "../services/media/LocalDiskStorage.js";
+import { storagePathOf } from "../services/media/MediaServiceImpl.js";
+
+export interface MediaRouterDeps {
+  /** User cookie session or `Authorization: Bearer opw_…` worker key; wired by the integrator. */
+  resolveActor: (req: Request) => Promise<Actor | null>;
+  media: () => MediaService;
+  storage: () => MediaStorage;
+}
+
+/** Maps WorkflowError codes to HTTP status (VALIDATION with reason too_large → 413). */
+export function httpStatusFor(err: unknown): number {
+  if (!(err instanceof WorkflowError)) return 500;
+  switch (err.code) {
+    case "NOT_FOUND":
+      return 404;
+    case "FORBIDDEN":
+      return 403;
+    case "VALIDATION":
+      return err.details?.reason === TOO_LARGE ? 413 : 400;
+    case "CONFLICT":
+    case "INVALID_TRANSITION":
+    case "LEASE_LOST":
+      return 409;
+    default:
+      return 500;
+  }
+}
+
+function sendError(req: Request, res: Response, err: unknown): void {
+  const status = httpStatusFor(err);
+  if (status === 500) console.error("[openpost/media]", err);
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  // The request body may be only partly read (aborted upload): close the connection instead of draining it.
+  if (!req.complete) res.setHeader("Connection", "close");
+  const body =
+    err instanceof WorkflowError
+      ? { error: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) }
+      : { error: "INTERNAL", message: "Internal error" };
+  res.status(status).json(body);
+}
+
+type Handler = (req: Request, res: Response, actor: Actor) => Promise<void>;
+
+function parseId(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new WorkflowError("NOT_FOUND", "Media not found");
+  return id;
+}
+
+/** Feed the request to the service via a PassThrough so a failed write doesn't destroy the socket before we answer. */
+function bodyOf(req: Request): PassThrough {
+  const pass = new PassThrough();
+  req.on("error", (e) => pass.destroy(e));
+  req.pipe(pass);
+  return pass;
+}
+
+/** Single `bytes=` range → {start,end} (inclusive); "none" when absent/multi/malformed; "unsatisfiable". */
+export function parseRange(header: string | undefined, size: number): { start: number; end: number } | "none" | "unsatisfiable" {
+  if (!header) return "none";
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === "" && m[2] === "")) return "none";
+  let start: number;
+  let end: number;
+  if (m[1] === "") {
+    const suffix = Number(m[2]);
+    if (suffix === 0) return "unsatisfiable";
+    start = Math.max(size - suffix, 0);
+    end = size - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
+  }
+  if (start >= size || end < start) return "unsatisfiable";
+  return { start, end };
+}
+
+export function createMediaRouter(deps: MediaRouterDeps): express.Router {
+  const router = express.Router();
+
+  const withActor =
+    (handler: Handler) =>
+    async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+      try {
+        const actor = await deps.resolveActor(req);
+        if (!actor) {
+          if (!req.complete) res.setHeader("Connection", "close");
+          res.status(401).json({ error: "UNAUTHORIZED", message: "Authentication required" });
+          return;
+        }
+        await handler(req, res, actor);
+      } catch (err) {
+        sendError(req, res, err);
+      }
+    };
+
+  router.get(
+    "/media/:id",
+    withActor(async (req, res, actor) => {
+      const dto = await deps.media().get(actor, parseId(String(req.params.id)));
+      const storagePath = dto.status === "ready" ? await storagePathOf(dto.id) : null;
+      if (!storagePath) throw new WorkflowError("NOT_FOUND", "Media not found");
+
+      const storage = deps.storage();
+      const st = await storage.stat(storagePath);
+      if (!st) throw new WorkflowError("NOT_FOUND", "Media file missing");
+      const size = st.size;
+      // Stored files are immutable (uuid path), so id+size identify the content.
+      const etag = `"m${dto.id}-${size}"`;
+
+      res.setHeader("Cache-Control", "private, max-age=3600");
+      res.setHeader("ETag", etag);
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", dto.mimeType);
+      res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(dto.name)}`);
+
+      const inm = req.headers["if-none-match"];
+      if (inm && inm.split(",").some((t) => t.trim() === etag || t.trim() === "*")) {
+        res.status(304).end();
+        return;
+      }
+
+      let range = parseRange(req.headers.range, size);
+      const ifRange = req.headers["if-range"];
+      if (range !== "none" && ifRange && String(ifRange).trim() !== etag) range = "none";
+      if (range === "unsatisfiable") {
+        res.setHeader("Content-Range", `bytes */${size}`);
+        res.status(416).end();
+        return;
+      }
+
+      const partial = range !== "none" && size > 0;
+      const r = partial ? (range as { start: number; end: number }) : null;
+      res.status(r ? 206 : 200);
+      res.setHeader("Content-Length", String(r ? r.end - r.start + 1 : size));
+      if (r) res.setHeader("Content-Range", `bytes ${r.start}-${r.end}/${size}`);
+      if (req.method === "HEAD" || size === 0) {
+        res.end();
+        return;
+      }
+      const { stream } = await storage.get(storagePath, r ?? undefined);
+      await new Promise<void>((resolve) => {
+        stream.on("error", (e) => {
+          console.error("[openpost/media] read failed", e);
+          res.destroy(e);
+          resolve();
+        });
+        res.on("close", () => {
+          stream.destroy();
+          resolve();
+        });
+        stream.pipe(res);
+      });
+    }),
+  );
+
+  router.put(
+    "/api/agent/v1/uploads/:id",
+    withActor(async (req, res, actor) => {
+      const dto = await deps.media().receiveUpload(actor, parseId(String(req.params.id)), bodyOf(req), req.headers["content-type"]);
+      res.status(200).json(dto);
+    }),
+  );
+
+  router.post(
+    "/api/media/upload",
+    withActor(async (req, res, actor) => {
+      const projectId = Number(req.query.projectId);
+      if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new WorkflowError("VALIDATION", "projectId is required");
+      const name = typeof req.query.name === "string" ? req.query.name : "";
+      const generationPrompt = typeof req.query.generationPrompt === "string" ? req.query.generationPrompt : null;
+      const dto = await deps.media().upload(actor, {
+        projectId,
+        name,
+        mimeType: req.headers["content-type"] ?? "",
+        body: bodyOf(req),
+        generationPrompt,
+      });
+      res.status(201).json(dto);
+    }),
+  );
+
+  return router;
+}

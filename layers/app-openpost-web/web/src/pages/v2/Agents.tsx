@@ -1,0 +1,385 @@
+// Screen 17 «Агенты» (UI-v2 §17): workers and their MCP keys. Agent G1.
+import * as React from "react";
+import { Bot, KeyRound, Loader2, MoreHorizontal, Pause, Play, Plus, RotateCw, ShieldOff } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { toast } from "@/components/ui/sonner";
+import { ToneBadge } from "@/components/v2";
+import { cn } from "@/lib/utils";
+import { V2Page, type V2ServerProps } from "@/v2/V2Page";
+import { WORKER_STATUS_META } from "@/v2/statuses";
+import { formatAgo, formatShortDateTime } from "@/v2/format";
+import { errorText, gql, readError, useGql, WORKER_FIELDS, type IssuedKey, type WorkerRow } from "@/v2/g1/api";
+import { ConfirmDialog, CopyField, EmptyState, ErrorState, Field, FormError, LoadingState } from "@/v2/g1/ui";
+
+const QUERY = `query G1Workers { workers { ${WORKER_FIELDS} } projects { id name } }`;
+
+interface AgentsData {
+  workers: WorkerRow[];
+  projects: Array<{ id: number; name: string }>;
+}
+
+const CONNECTION_META: Record<WorkerRow["connection"], { label: string; dot: string; text: string }> = {
+  online: { label: "на связи", dot: "bg-emerald-500", text: "text-emerald-800" },
+  offline: { label: "не в сети", dot: "bg-slate-400", text: "text-slate-700" },
+  never: { label: "не подключался", dot: "bg-slate-200 ring-1 ring-slate-400", text: "text-muted-foreground" },
+};
+
+const STATUS_ICONS = { active: Play, paused: Pause, revoked: ShieldOff } as const;
+
+function mcpAbsolute(url: string): string {
+  if (typeof window === "undefined" || /^https?:\/\//.test(url)) return url;
+  return `${window.location.origin}${url.startsWith("/") ? "" : "/"}${url}`;
+}
+
+// ---- issue / key dialogs -----------------------------------------------------------------
+
+function IssueDialog({
+  open,
+  onOpenChange,
+  projects,
+  onIssued,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  projects: AgentsData["projects"];
+  onIssued: (k: IssuedKey) => void;
+}) {
+  const [name, setName] = React.useState("");
+  const [scope, setScope] = React.useState<"all" | "some">("all");
+  const [projectIds, setProjectIds] = React.useState<number[]>([]);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<unknown>(null);
+  React.useEffect(() => {
+    if (!open) return;
+    setName("");
+    setScope("all");
+    setProjectIds([]);
+    setError(null);
+  }, [open]);
+  const badField = error ? readError(error).field : null;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await gql<{ issueWorkerKey: IssuedKey }>(
+        `mutation G1IssueKey($name: String!, $allowedProjectIds: [Int!]) {
+          issueWorkerKey(name: $name, allowedProjectIds: $allowedProjectIds) { key header mcpUrl worker { ${WORKER_FIELDS} } }
+        }`,
+        { name: name.trim(), allowedProjectIds: scope === "all" ? [] : projectIds },
+      );
+      onIssued(r.issueWorkerKey);
+      onOpenChange(false);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+        <form onSubmit={submit} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>Новый агент</DialogTitle>
+            <DialogDescription>Агент подключается к OpenPost по MCP с этим ключом: берёт задания, готовит и публикует посты.</DialogDescription>
+          </DialogHeader>
+          <Field label="Имя" htmlFor="agent-name" hint="Например, по машине или назначению: agent-01, «Ноутбук SMM».">
+            <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} required autoFocus aria-invalid={badField === "name" || undefined} />
+          </Field>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Доступные проекты</legend>
+            <RadioGroup value={scope} onValueChange={(v) => setScope(v as "all" | "some")}>
+              <label htmlFor="scope-all" className="flex items-center gap-2 text-sm">
+                <RadioGroupItem id="scope-all" value="all" /> Все мои проекты (и будущие)
+              </label>
+              <label htmlFor="scope-some" className="flex items-center gap-2 text-sm">
+                <RadioGroupItem id="scope-some" value="some" /> Только выбранные
+              </label>
+            </RadioGroup>
+            {scope === "some" && (
+              <div className={cn("ml-6 space-y-1.5 rounded-md border p-3", badField === "allowedProjectIds" && "border-red-500")}>
+                {projects.length === 0 && <p className="text-sm text-muted-foreground">Проектов нет</p>}
+                {projects.map((p) => (
+                  <label key={p.id} htmlFor={`agent-p-${p.id}`} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      id={`agent-p-${p.id}`}
+                      checked={projectIds.includes(p.id)}
+                      onCheckedChange={(c) => setProjectIds((ids) => (c === true ? [...ids, p.id] : ids.filter((x) => x !== p.id)))}
+                    />
+                    {p.name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
+          <FormError error={error} />
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+              Отмена
+            </Button>
+            <Button type="submit" disabled={busy || !name.trim() || (scope === "some" && projectIds.length === 0)}>
+              {busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <KeyRound className="mr-1.5 h-4 w-4" aria-hidden />}
+              Выдать ключ
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The plaintext key, shown exactly once. */
+function KeyDialog({ issued, onClose }: { issued: IssuedKey | null; onClose: () => void }) {
+  const [acknowledged, setAcknowledged] = React.useState(false);
+  React.useEffect(() => setAcknowledged(false), [issued]);
+  const mcpUrl = issued ? mcpAbsolute(issued.mcpUrl) : "";
+  return (
+    <Dialog open={!!issued} onOpenChange={(o) => !o && acknowledged && onClose()}>
+      <DialogContent className="sm:max-w-xl" onInteractOutside={(e) => e.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>Ключ агента «{issued?.worker.name}»</DialogTitle>
+          <DialogDescription>
+            Ключ показывается <strong>один раз</strong>. Скопируйте его в настройки агента сейчас: потом его можно будет только перевыпустить.
+          </DialogDescription>
+        </DialogHeader>
+        {issued && (
+          <div className="space-y-3">
+            <CopyField id="issued-key" label="Ключ" value={issued.key} />
+            <CopyField id="issued-header" label="Заголовок запроса" value={issued.header} />
+            <CopyField id="issued-mcp" label="Адрес MCP" value={mcpUrl} />
+            <p className="text-xs text-muted-foreground">Ключ передаётся только в заголовке Authorization, не в адресе.</p>
+          </div>
+        )}
+        <DialogFooter className="items-center gap-3 sm:justify-between">
+          <label htmlFor="key-ack" className="flex items-center gap-2 text-sm">
+            <Checkbox id="key-ack" checked={acknowledged} onCheckedChange={(c) => setAcknowledged(c === true)} />
+            Я сохранил ключ
+          </label>
+          <Button onClick={onClose} disabled={!acknowledged}>
+            Готово
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ---- page --------------------------------------------------------------------------------
+
+type PendingAction = { worker: WorkerRow; kind: "revoke" | "rotate" | "pause" };
+
+export default function AgentsPage(props: V2ServerProps) {
+  const { data, error, loading, reload, setData } = useGql<AgentsData>(QUERY, undefined, []);
+  const [issueOpen, setIssueOpen] = React.useState(false);
+  const [issued, setIssued] = React.useState<IssuedKey | null>(null);
+  const [pending, setPending] = React.useState<PendingAction | null>(null);
+  const [busyId, setBusyId] = React.useState<number | null>(null);
+
+  const workers = data?.workers ?? [];
+  const projectName = (id: number) => data?.projects.find((p) => p.id === id)?.name ?? `#${id}`;
+
+  const replaceWorker = (w: WorkerRow) => setData((d) => (d ? { ...d, workers: d.workers.map((x) => (x.id === w.id ? w : x)) } : d));
+
+  const setStatus = async (worker: WorkerRow, status: WorkerRow["status"]) => {
+    const r = await gql<{ setWorkerStatus: WorkerRow }>(
+      `mutation G1SetWorkerStatus($id: Int!, $status: String!) { setWorkerStatus(id: $id, status: $status) { ${WORKER_FIELDS} } }`,
+      { id: worker.id, status },
+    );
+    replaceWorker(r.setWorkerStatus);
+    toast.success(`«${worker.name}»: ${WORKER_STATUS_META[status].label.toLowerCase()}`);
+  };
+
+  const activate = async (worker: WorkerRow) => {
+    setBusyId(worker.id);
+    try {
+      await setStatus(worker, "active");
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const rotate = async (worker: WorkerRow) => {
+    const r = await gql<{ rotateWorkerKey: IssuedKey }>(
+      `mutation G1RotateKey($id: Int!) { rotateWorkerKey(id: $id) { key header mcpUrl worker { ${WORKER_FIELDS} } } }`,
+      { id: worker.id },
+    );
+    replaceWorker(r.rotateWorkerKey.worker);
+    setIssued(r.rotateWorkerKey);
+  };
+
+  const confirmTexts: Record<PendingAction["kind"], { title: string; body: string; label: string; destructive: boolean }> = {
+    pause: {
+      title: "Поставить агента на паузу?",
+      body: "Ключ перестанет действовать, пока вы не возобновите агента. Задания, которые он уже взял, вернутся в очередь, когда истечёт аренда.",
+      label: "Пауза",
+      destructive: false,
+    },
+    revoke: {
+      title: "Отозвать ключ агента?",
+      body: "Агент сразу потеряет доступ к OpenPost. Вернуть этот ключ нельзя: для нового подключения выдайте новый ключ.",
+      label: "Отозвать",
+      destructive: true,
+    },
+    rotate: {
+      title: "Перевыпустить ключ?",
+      body: "Старый ключ перестанет работать сразу. Новый нужно будет вставить в настройки агента.",
+      label: "Перевыпустить",
+      destructive: true,
+    },
+  };
+
+  return (
+    <V2Page
+      server={props}
+      section="agents"
+      title="Агенты"
+      headerActions={
+        <Button size="sm" onClick={() => setIssueOpen(true)}>
+          <Plus className="mr-1.5 h-4 w-4" aria-hidden /> Агент
+        </Button>
+      }
+    >
+      {loading && !data ? (
+        <LoadingState label="Загружаем агентов…" />
+      ) : error && !data ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : workers.length === 0 ? (
+        <EmptyState
+          icon={Bot}
+          title="Агентов пока нет"
+          description="Агент — программа на вашем компьютере или сервере (например, Claude Code), которая подключается по MCP, готовит посты и публикует их. Выдайте ему ключ."
+          action={
+            <Button onClick={() => setIssueOpen(true)}>
+              <KeyRound className="mr-1.5 h-4 w-4" aria-hidden /> Выдать ключ
+            </Button>
+          }
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-xl border bg-card">
+          <table className="w-full min-w-[52rem] text-sm">
+            <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-3 py-2 font-medium">Имя</th>
+                <th scope="col" className="px-3 py-2 font-medium">Связь</th>
+                <th scope="col" className="px-3 py-2 font-medium">Последний контакт</th>
+                <th scope="col" className="px-3 py-2 font-medium">В работе</th>
+                <th scope="col" className="px-3 py-2 font-medium">Проекты</th>
+                <th scope="col" className="px-3 py-2 font-medium">Статус</th>
+                <th scope="col" className="w-12 px-3 py-2">
+                  <span className="sr-only">Действия</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {workers.map((w) => {
+                const conn = CONNECTION_META[w.connection] ?? CONNECTION_META.never;
+                const status = WORKER_STATUS_META[w.status] ?? WORKER_STATUS_META.active;
+                const revoked = w.status === "revoked";
+                return (
+                  <tr key={w.id} className={cn("align-top", revoked && "text-muted-foreground")}>
+                    <td className="px-3 py-3">
+                      <div className="font-medium text-foreground">{w.name}</div>
+                      <div className="font-mono text-xs text-muted-foreground">{w.keyPrefix}…</div>
+                    </td>
+                    <td className="px-3 py-3">
+                      <span className={cn("inline-flex items-center gap-1.5", conn.text)}>
+                        <span aria-hidden className={cn("h-2 w-2 rounded-full", conn.dot)} />
+                        {conn.label}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3" title={w.lastSeenAt ? formatShortDateTime(w.lastSeenAt) : undefined}>
+                      {w.lastSeenAt ? formatAgo(w.lastSeenAt, props.now) : "—"}
+                    </td>
+                    <td className="px-3 py-3 tabular-nums">{w.openTaskCount}</td>
+                    <td className="px-3 py-3">
+                      {w.allowedProjectIds.length === 0 ? (
+                        <span>все</span>
+                      ) : (
+                        <span className="line-clamp-2">{w.allowedProjectIds.map(projectName).join(", ")}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3">
+                      <ToneBadge tone={status.tone} icon={STATUS_ICONS[w.status] ?? Play} label={status.label} title={status.hint} size="sm" />
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      {!revoked && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Действия: ${w.name}`} disabled={busyId === w.id}>
+                              {busyId === w.id ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <MoreHorizontal className="h-4 w-4" aria-hidden />}
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            {w.status === "paused" ? (
+                              <DropdownMenuItem onSelect={() => void activate(w)}>
+                                <Play className="mr-2 h-4 w-4" aria-hidden /> Возобновить
+                              </DropdownMenuItem>
+                            ) : (
+                              <DropdownMenuItem onSelect={() => setPending({ worker: w, kind: "pause" })}>
+                                <Pause className="mr-2 h-4 w-4" aria-hidden /> Пауза
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem onSelect={() => setPending({ worker: w, kind: "rotate" })}>
+                              <RotateCw className="mr-2 h-4 w-4" aria-hidden /> Перевыпустить ключ
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onSelect={() => setPending({ worker: w, kind: "revoke" })} className="text-red-700 focus:text-red-700">
+                              <ShieldOff className="mr-2 h-4 w-4" aria-hidden /> Отозвать
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <IssueDialog
+        open={issueOpen}
+        onOpenChange={setIssueOpen}
+        projects={data?.projects ?? []}
+        onIssued={(k) => {
+          setData((d) => (d ? { ...d, workers: [k.worker, ...d.workers.filter((w) => w.id !== k.worker.id)] } : d));
+          setIssued(k);
+        }}
+      />
+
+      <KeyDialog issued={issued} onClose={() => setIssued(null)} />
+
+      <ConfirmDialog
+        open={!!pending}
+        onOpenChange={(o) => !o && setPending(null)}
+        title={pending ? `${confirmTexts[pending.kind].title} «${pending.worker.name}»` : ""}
+        description={pending ? <p>{confirmTexts[pending.kind].body}</p> : null}
+        confirmLabel={pending ? confirmTexts[pending.kind].label : ""}
+        destructive={pending ? confirmTexts[pending.kind].destructive : false}
+        onConfirm={async () => {
+          if (!pending) return;
+          if (pending.kind === "rotate") await rotate(pending.worker);
+          else await setStatus(pending.worker, pending.kind === "pause" ? "paused" : "revoked");
+        }}
+      />
+    </V2Page>
+  );
+}

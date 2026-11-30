@@ -1,0 +1,44 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "OpenPost: Dev (SSR + HMR)",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "openpost-backend"
+      }
+    },
+    {
+      "label": "OpenPost: Start (built)",
+      "type": "shell",
+      "command": "npm run start",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "openpost-backend"
+      }
+    },
+    {
+      "label": "OpenPost: Build frontend",
+      "type": "shell",
+      "command": "npm run build:frontend",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "openpost-frontend"
+      }
+    }
+  ]
+}

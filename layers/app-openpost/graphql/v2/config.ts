@@ -1,0 +1,620 @@
+import { Op } from "sequelize";
+import { AccountModel } from "../../models/Account.js";
+import { AgentTaskModel } from "../../models/AgentTask.js";
+import { AgentWorkerModel } from "../../models/AgentWorker.js";
+import { ContentPlanModel } from "../../models/ContentPlan.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
+import { ProjectModel } from "../../models/Project.js";
+import { PublicationModel } from "../../models/Publication.js";
+import { RubricModel } from "../../models/Rubric.js";
+import {
+  ACCOUNT_CATEGORIES,
+  ACCOUNT_PUBLISH_MODES,
+  CONTENT_FORMATS,
+  MEDIA_KINDS,
+  SOCIAL_NETWORKS,
+  WORKER_STATUSES,
+  type AccountCategory,
+  type SocialNetwork,
+} from "../../models/enums.js";
+import { MEDIA_MIME_TYPES, maxBytesFor } from "../../services/media/MediaServiceImpl.js";
+import { hasSender, senderFor } from "../../services/publisher/Publisher.js";
+import { telegramCredentialsOf } from "../../services/publisher/telegram.js";
+import { cronFromSchedule, scheduleFromCron, type PlanSchedule } from "../../services/scheduler/PlanSchedulerImpl.js";
+import { WorkflowError, notFound, type UserActor } from "../../services/workflow/contracts.js";
+import { iso, toTaskDTO } from "../../services/workflow/dto.js";
+import {
+  authed,
+  defined,
+  id,
+  ids,
+  invalid,
+  listOf,
+  oneOf,
+  optId,
+  services,
+  str,
+  validTimezone,
+  type Resolver,
+} from "./context.js";
+import { accountDTO, planDTO, projectDTO, topicDTO, workerDTO, type PlanDTO, type ProjectDTO } from "./mappers.js";
+
+// ---- shared loaders ------------------------------------------------------------------------
+
+async function assertProject(actor: UserActor, projectId: number): Promise<void> {
+  await services().access.assertProject(actor, projectId);
+}
+
+export async function loadProject(actor: UserActor, projectId: number): Promise<ProjectModel> {
+  await assertProject(actor, projectId);
+  const row = await ProjectModel.findByPk(projectId);
+  if (!row) throw notFound("Project");
+  return row;
+}
+
+/** Loads a project-scoped row and checks the actor may see its project (else NOT_FOUND). */
+async function loadScoped<T extends { projectId: number }>(
+  actor: UserActor,
+  what: string,
+  find: () => Promise<T | null>,
+): Promise<T> {
+  const row = await find();
+  if (!row) throw notFound(what);
+  try {
+    await assertProject(actor, Number(row.projectId));
+  } catch (e) {
+    if (e instanceof WorkflowError) throw notFound(what);
+    throw e;
+  }
+  return row;
+}
+
+const loadAccount = (actor: UserActor, accountId: number) => loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
+const loadTopic = (actor: UserActor, topicId: number) => loadScoped(actor, "Topic", () => RubricModel.findByPk(topicId));
+const loadPlan = (actor: UserActor, planId: number) => loadScoped(actor, "Content plan", () => ContentPlanModel.findByPk(planId));
+
+async function timezoneOf(projectId: number): Promise<string> {
+  const project = await ProjectModel.findByPk(projectId, { attributes: ["id", "timezone"] });
+  if (!project) throw notFound("Project");
+  return project.timezone || "UTC";
+}
+
+// ---- projects ------------------------------------------------------------------------------
+
+/** Telegram chat id: numeric (may be negative for groups) or @channel. */
+function chatIdsInput(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return value === null ? [] : undefined;
+  if (!Array.isArray(value)) throw invalid("notifyTelegramChatIds must be a list", { field: "notifyTelegramChatIds" });
+  const ids = [...new Set(value.map((v) => String(v).trim()).filter(Boolean))];
+  for (const v of ids) {
+    if (!/^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$/.test(v)) throw invalid(`Invalid Telegram chat id: ${v}`, { field: "notifyTelegramChatIds" });
+  }
+  if (ids.length > 20) throw invalid("Too many chat ids", { field: "notifyTelegramChatIds" });
+  return ids;
+}
+
+function projectFields(input: Record<string, unknown> = {}) {
+  const timezone = str(input.timezone, "timezone", { max: 128 });
+  if (timezone != null && !validTimezone(timezone)) throw invalid(`Invalid timezone: ${timezone}`, { field: "timezone" });
+  const name = str(input.name, "name", { max: 255 });
+  if (name !== undefined && name !== null && !name.trim()) throw invalid("name is required", { field: "name" });
+  return defined({
+    name: name?.trim(),
+    description: str(input.description, "description", { nullable: true }),
+    agentPrompt: str(input.agentPrompt, "agentPrompt", { nullable: true }),
+    timezone: timezone ?? undefined,
+  });
+}
+
+const OPEN_TASK_STATUSES = ["pending", "claimed"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+async function projectCounters(projectId: number) {
+  const since = new Date(Date.now() - 7 * DAY_MS);
+  const include = [{ model: PublicationModel, as: "publication", attributes: [], where: { projectId }, required: true }];
+  const [tasksOpen, pendingReview, needsHelp, publishedLast7d] = await Promise.all([
+    AgentTaskModel.count({ where: { projectId, status: { [Op.in]: OPEN_TASK_STATUSES } } }),
+    PostVariantModel.count({ where: { status: "pending_review" }, include }),
+    PostVariantModel.count({ where: { status: "failed" }, include }),
+    PostVariantModel.count({ where: { status: "published", publishedAt: { [Op.gte]: since } }, include }),
+  ]);
+  return { tasksOpen, pendingReview, needsHelp, publishedLast7d };
+}
+
+// ---- accounts ------------------------------------------------------------------------------
+
+const LISTING_NETWORKS: SocialNetwork[] = ["yandex_maps", "twogis", "google_business", "zoon"];
+const BLOG_NETWORKS: SocialNetwork[] = ["dzen", "vc", "pikabu", "teletype", "website"];
+
+export function defaultCategory(network: SocialNetwork): AccountCategory {
+  if (LISTING_NETWORKS.includes(network)) return "listing";
+  if (BLOG_NETWORKS.includes(network)) return "blog";
+  return "social";
+}
+
+function accountFields(input: Record<string, unknown> = {}) {
+  const name = str(input.name, "name", { max: 255 });
+  if (name !== undefined && name !== null && !name.trim()) throw invalid("name is required", { field: "name" });
+  const isActive = input.isActive;
+  if (isActive !== undefined && isActive !== null && typeof isActive !== "boolean") throw invalid("isActive must be a boolean");
+  return defined({
+    name: name?.trim(),
+    socialNetwork: oneOf(input.socialNetwork, SOCIAL_NETWORKS, "socialNetwork"),
+    category: oneOf(input.category, ACCOUNT_CATEGORIES, "category"),
+    url: str(input.url, "url", { nullable: true }),
+    postingDescription: str(input.postingDescription, "postingDescription", { nullable: true }),
+    cadence: str(input.cadence, "cadence", { max: 255, nullable: true }),
+    isActive: isActive === null ? undefined : (isActive as boolean | undefined),
+    publishMode: oneOf(input.publishMode, ACCOUNT_PUBLISH_MODES, "publishMode"),
+  });
+}
+
+/** publishMode=openpost only where OpenPost has a sender (Telegram for now). */
+function assertPublishMode(network: string, mode: string | undefined) {
+  if (mode === "openpost" && !hasSender(network)) {
+    throw invalid(`OpenPost can't post to ${network} itself; publishMode openpost is available for: telegram`, { field: "publishMode" });
+  }
+}
+
+/** Only the sender's keys; other credentials (v1 token…) are kept. */
+const SENDER_KEYS = ["botToken", "chatId"];
+
+function credentialsOf(row: AccountModel): Record<string, unknown> {
+  const raw = row.credentials as unknown;
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw) ?? {};
+    } catch {
+      return {};
+    }
+  }
+  return raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : {};
+}
+
+function senderConfigured(row: AccountModel): boolean {
+  return row.socialNetwork === "telegram" ? telegramCredentialsOf(credentialsOf(row)) !== null : false;
+}
+
+/** Account with its credentials, project-checked (the credentials never leave this module). */
+async function loadAccountWithCredentials(actor: UserActor, accountId: number): Promise<AccountModel> {
+  return loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
+}
+
+// ---- topics --------------------------------------------------------------------------------
+
+function topicFields(input: Record<string, unknown> = {}) {
+  const name = str(input.name, "name", { max: 255 });
+  if (name !== undefined && name !== null && !name.trim()) throw invalid("name is required", { field: "name" });
+  return defined({
+    name: name?.trim(),
+    color: str(input.color, "color", { max: 24, nullable: true }),
+    prompt: str(input.prompt, "prompt", { nullable: true }),
+    expectedOutput: str(input.expectedOutput, "expectedOutput", { nullable: true }),
+    formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
+  });
+}
+
+// ---- content plans -------------------------------------------------------------------------
+
+/** cron or schedule → cron (undefined when neither is given). */
+export function cronOf(input: { cron?: unknown; schedule?: unknown }): string | undefined {
+  const hasCron = input.cron !== undefined && input.cron !== null;
+  const hasSchedule = input.schedule !== undefined && input.schedule !== null;
+  if (hasCron && hasSchedule) throw invalid("Give either cron or schedule, not both", { field: "cron" });
+  if (hasSchedule) return cronFromSchedule(input.schedule as PlanSchedule);
+  if (hasCron) {
+    const cron = str(input.cron, "cron", { max: 128 })!.trim();
+    if (!cron) throw invalid("cron is required", { field: "cron" });
+    return cron;
+  }
+  return undefined;
+}
+
+function previewOrThrow(cron: string, timezone: string, count = 3): string[] {
+  try {
+    return services().scheduler.preview(cron, timezone, count);
+  } catch (e) {
+    if (e instanceof WorkflowError) throw e;
+    throw invalid(`Invalid cron: ${(e as Error).message}`, { field: "cron" });
+  }
+}
+
+function planFields(input: Record<string, unknown> = {}) {
+  const name = str(input.name, "name", { max: 255 });
+  if (name !== undefined && name !== null && !name.trim()) throw invalid("name is required", { field: "name" });
+  const brief = str(input.brief, "brief");
+  if (brief !== undefined && brief !== null && !brief.trim()) throw invalid("brief is required", { field: "brief" });
+  const isActive = input.isActive;
+  if (isActive !== undefined && isActive !== null && typeof isActive !== "boolean") throw invalid("isActive must be a boolean");
+  return defined({
+    name: name?.trim(),
+    brief: brief ?? undefined,
+    cron: cronOf(input),
+    isActive: isActive === null ? undefined : (isActive as boolean | undefined),
+    topicId: optId(input.topicId, "topicId"),
+    accountIds: ids(input.accountIds, "accountIds"),
+    formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
+  });
+}
+
+async function assertPlanReferences(projectId: number, accountIds: number[] | undefined, topicId: number | null | undefined) {
+  if (accountIds?.length) {
+    const rows = await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId }, attributes: ["id"] });
+    const found = new Set(rows.map((r) => Number(r.id)));
+    const foreign = accountIds.filter((a) => !found.has(a));
+    if (foreign.length) throw invalid(`Accounts not in this project: ${foreign.join(", ")}`, { field: "accountIds", accountIds: foreign });
+  }
+  if (topicId != null) {
+    const topic = await RubricModel.findOne({ where: { id: topicId, projectId }, attributes: ["id"] });
+    if (!topic) throw invalid(`Topic ${topicId} is not in this project`, { field: "topicId" });
+  }
+}
+
+// ---- workers -------------------------------------------------------------------------------
+
+async function loadWorker(actor: UserActor, workerId: number): Promise<AgentWorkerModel> {
+  const row = await AgentWorkerModel.findByPk(workerId);
+  if (!row || (!actor.isAdmin && Number(row.ownerId) !== actor.userId)) throw notFound("Worker");
+  return row;
+}
+
+export const MCP_URL = "/mcp";
+
+function issued(row: AgentWorkerModel, key: string) {
+  return { worker: workerDTO(row), key, header: `Authorization: Bearer ${key}`, mcpUrl: MCP_URL };
+}
+
+// ---- resolvers -----------------------------------------------------------------------------
+
+export const configQueries: Record<string, Resolver> = {
+  projects: authed(async (actor) => {
+    const scope = await services().access.projectIdsFor(actor);
+    const where = scope === null ? {} : { id: { [Op.in]: scope } };
+    const rows = await ProjectModel.findAll({ where, order: [["id", "ASC"]] });
+    return rows.map(projectDTO);
+  }),
+
+  project: authed(async (actor, args) => projectDTO(await loadProject(actor, id(args.id)))),
+
+  accounts: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    const category = oneOf(args.category, ACCOUNT_CATEGORIES, "category");
+    const rows = await AccountModel.findAll({
+      where: { projectId, ...(category ? { category } : {}) },
+      attributes: { exclude: ["credentials"] },
+      order: [["id", "ASC"]],
+    });
+    return rows.map(accountDTO);
+  }),
+
+  accountGroups: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    const rows = await AccountModel.findAll({ where: { projectId }, attributes: { exclude: ["credentials"] }, order: [["id", "ASC"]] });
+    const accounts = rows.map(accountDTO);
+    return ACCOUNT_CATEGORIES.map((category) => ({ category, accounts: accounts.filter((a) => a.category === category) }));
+  }),
+
+  account: authed(async (actor, args) => accountDTO(await loadAccount(actor, id(args.id)))),
+
+  topics: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    const rows = await RubricModel.findAll({ where: { projectId }, order: [["id", "ASC"]] });
+    return rows.map(topicDTO);
+  }),
+
+  contentPlans: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    const rows = await ContentPlanModel.findAll({ where: { projectId }, order: [["id", "ASC"]] });
+    return rows.map(planDTO);
+  }),
+
+  contentPlan: authed(async (actor, args) => planDTO(await loadPlan(actor, id(args.id)))),
+
+  previewCron: authed(async (actor, args) => {
+    const project = await loadProject(actor, id(args.projectId, "projectId"));
+    const cron = cronOf(args);
+    if (!cron) throw invalid("Give cron or schedule", { field: "cron" });
+    const count = Math.max(1, Math.min(Number(args.count ?? 3) || 3, 20));
+    return { cron, schedule: scheduleFromCron(cron), nextRuns: previewOrThrow(cron, project.timezone || "UTC", count) };
+  }),
+
+  media: authed(async (actor, args) => {
+    const kind = oneOf(args.kind, MEDIA_KINDS, "kind");
+    return services().media.list(actor, {
+      projectId: id(args.projectId, "projectId"),
+      kind,
+      limit: args.limit ?? undefined,
+      offset: args.offset ?? undefined,
+    });
+  }),
+
+  mediaUploadInfo: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    return {
+      url: `/api/media/upload?projectId=${projectId}`,
+      method: "POST",
+      maxImageBytes: maxBytesFor("image"),
+      maxVideoBytes: maxBytesFor("video"),
+      allowedMimeTypes: Object.keys(MEDIA_MIME_TYPES),
+    };
+  }),
+
+  checkSender: authed(async (actor, args) => {
+    const row = await loadAccountWithCredentials(actor, id(args.accountId, "accountId"));
+    const sender = senderFor(row.socialNetwork);
+    if (!sender) return { ok: false, label: null, error: `OpenPost не умеет публиковать в ${row.socialNetwork} сам.` };
+    if (!senderConfigured(row)) return { ok: false, label: null, error: "Бот не настроен: укажите токен бота и chat id канала." };
+    const result = await sender.check(credentialsOf(row));
+    return result.ok ? { ok: true, label: result.label, error: null } : { ok: false, label: null, error: result.error };
+  }),
+
+  workers: authed(async (actor) => {
+    const rows = await AgentWorkerModel.findAll({
+      where: actor.isAdmin ? {} : { ownerId: actor.userId },
+      attributes: { exclude: ["keyHash"] },
+      order: [["id", "ASC"]],
+    });
+    return rows.map((r) => workerDTO(r));
+  }),
+};
+
+export const configMutations: Record<string, Resolver> = {
+  createProject: authed(async (actor, args) => {
+    const fields = projectFields(args.input);
+    if (!fields.name) throw invalid("name is required", { field: "name" });
+    const chatIds = chatIdsInput(args.input?.notifyTelegramChatIds);
+    const settings = chatIds?.length ? { notify: { telegramChatIds: chatIds } } : {};
+    const row = await ProjectModel.create({ timezone: "UTC", settings, ...fields, ownerId: actor.userId } as never);
+    return projectDTO(row);
+  }),
+
+  updateProject: authed(async (actor, args) => {
+    const project = await loadProject(actor, id(args.id));
+    const fields = projectFields(args.input);
+    const timezoneChanged = fields.timezone !== undefined && fields.timezone !== project.timezone;
+    const chatIds = chatIdsInput(args.input?.notifyTelegramChatIds);
+    const settings = chatIds === undefined
+      ? undefined
+      : { ...((project.settings as Record<string, unknown>) ?? {}), notify: { ...(((project.settings as Record<string, any>)?.notify) ?? {}), telegramChatIds: chatIds } };
+    await project.update(settings ? { ...fields, settings } : fields);
+    if (timezoneChanged) {
+      // Plan crons run in the project's timezone: their next run moves with it.
+      const plans = await ContentPlanModel.findAll({ where: { projectId: project.id }, attributes: ["id"] });
+      for (const plan of plans) await services().scheduler.reschedule(Number(plan.id));
+    }
+    return projectDTO(project);
+  }),
+
+  deleteProject: authed(async (actor, args) => {
+    const project = await loadProject(actor, id(args.id));
+    await project.destroy();
+    return true;
+  }),
+
+  createAccount: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    const fields = accountFields(args.input);
+    if (!fields.name) throw invalid("name is required", { field: "name" });
+    if (!fields.socialNetwork) throw invalid("socialNetwork is required", { field: "socialNetwork" });
+    assertPublishMode(fields.socialNetwork, fields.publishMode);
+    const row = await AccountModel.create({
+      isActive: true,
+      category: defaultCategory(fields.socialNetwork),
+      ...fields,
+      projectId,
+      credentials: {},
+    } as never);
+    return accountDTO(row);
+  }),
+
+  updateAccount: authed(async (actor, args) => {
+    const row = await loadAccount(actor, id(args.id));
+    const fields = accountFields(args.input);
+    if (fields.publishMode !== undefined || fields.socialNetwork !== undefined) {
+      assertPublishMode(fields.socialNetwork ?? row.socialNetwork, fields.publishMode ?? row.publishMode);
+    }
+    if (fields.publishMode !== undefined && fields.publishMode !== row.publishMode) {
+      // A post queued by the agent must not be re-sent by OpenPost (and vice versa).
+      const inFlight = await PostVariantModel.count({ where: { accountId: row.id, status: { [Op.in]: ["scheduled", "publishing"] } } });
+      if (inFlight > 0) {
+        throw new WorkflowError("CONFLICT", `The account has ${inFlight} post(s) scheduled or being published; finish or revoke them before switching who publishes`, {
+          field: "publishMode",
+        });
+      }
+    }
+    await row.update(fields);
+    return accountDTO(row);
+  }),
+
+  deleteAccount: authed(async (actor, args) => {
+    const row = await loadAccount(actor, id(args.id));
+    await row.destroy();
+    return true;
+  }),
+
+  setTelegramSender: authed(async (actor, args) => {
+    const row = await loadAccountWithCredentials(actor, id(args.accountId, "accountId"));
+    if (row.socialNetwork !== "telegram") throw invalid("A Telegram bot can only be set on a Telegram account", { field: "accountId" });
+    const botToken = str(args.botToken, "botToken", { max: 255 })?.trim() ?? "";
+    const chatId = str(args.chatId, "chatId", { max: 128 })?.trim() ?? "";
+    if (!botToken) throw invalid("botToken is required", { field: "botToken" });
+    if (!/^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$/.test(chatId)) {
+      throw invalid("chatId: numeric id (-100…) or @channelusername", { field: "chatId" });
+    }
+    const result = await senderFor("telegram")!.check({ botToken, chatId });
+    if (!result.ok) return { ok: false, label: null, error: result.error };
+    await row.update({ credentials: { ...credentialsOf(row), botToken, chatId } });
+    return { ok: true, label: result.label, error: null };
+  }),
+
+  clearSender: authed(async (actor, args) => {
+    const row = await loadAccountWithCredentials(actor, id(args.accountId, "accountId"));
+    const credentials = credentialsOf(row);
+    for (const key of SENDER_KEYS) delete credentials[key];
+    await row.update({ credentials });
+    return accountDTO(row);
+  }),
+
+  createTopic: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    const fields = topicFields(args.input);
+    if (!fields.name) throw invalid("name is required", { field: "name" });
+    const row = await RubricModel.create({ formats: [], ...fields, projectId } as never);
+    return topicDTO(row);
+  }),
+
+  updateTopic: authed(async (actor, args) => {
+    const row = await loadTopic(actor, id(args.id));
+    await row.update(topicFields(args.input));
+    return topicDTO(row);
+  }),
+
+  deleteTopic: authed(async (actor, args) => {
+    const row = await loadTopic(actor, id(args.id));
+    await row.destroy();
+    return true;
+  }),
+
+  createContentPlan: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    const project = await loadProject(actor, projectId);
+    const fields = planFields(args.input);
+    if (!fields.name) throw invalid("name is required", { field: "name" });
+    if (!fields.brief) throw invalid("brief is required", { field: "brief" });
+    if (!fields.cron) throw invalid("cron or schedule is required", { field: "cron" });
+    previewOrThrow(fields.cron, project.timezone || "UTC", 1);
+    await assertPlanReferences(projectId, fields.accountIds, fields.topicId);
+    const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
+    await services().scheduler.reschedule(Number(row.id));
+    await row.reload();
+    return planDTO(row);
+  }),
+
+  updateContentPlan: authed(async (actor, args) => {
+    const row = await loadPlan(actor, id(args.id));
+    const projectId = Number(row.projectId);
+    const fields = planFields(args.input);
+    if (fields.cron) previewOrThrow(fields.cron, await timezoneOf(projectId), 1);
+    await assertPlanReferences(projectId, fields.accountIds, fields.topicId);
+    await row.update(fields);
+    await services().scheduler.reschedule(Number(row.id));
+    await row.reload();
+    return planDTO(row);
+  }),
+
+  deleteContentPlan: authed(async (actor, args) => {
+    const row = await loadPlan(actor, id(args.id));
+    await row.destroy();
+    return true;
+  }),
+
+  runPlanNow: authed(async (actor, args) => services().scheduler.runNow(actor, id(args.id))),
+
+  deleteMedia: authed(async (actor, args) => {
+    await services().media.remove(actor, id(args.id));
+    return true;
+  }),
+
+  issueWorkerKey: authed(async (actor, args) => {
+    const name = str(args.name, "name", { max: 255 });
+    const { workerId, key } = await services().workerKeys.issue(actor, {
+      name: name ?? "",
+      allowedProjectIds: ids(args.allowedProjectIds, "allowedProjectIds") ?? [],
+    });
+    return issued(await loadWorker(actor, workerId), key);
+  }),
+
+  rotateWorkerKey: authed(async (actor, args) => {
+    const workerId = id(args.id);
+    await loadWorker(actor, workerId);
+    const { key } = await services().workerKeys.rotate(actor, workerId);
+    return issued(await loadWorker(actor, workerId), key);
+  }),
+
+  setWorkerStatus: authed(async (actor, args) => {
+    const workerId = id(args.id);
+    const status = oneOf(args.status, WORKER_STATUSES, "status");
+    if (!status) throw invalid("status is required", { field: "status" });
+    await loadWorker(actor, workerId);
+    await services().workerKeys.setStatus(actor, workerId, status);
+    return workerDTO(await loadWorker(actor, workerId));
+  }),
+};
+
+// ---- type field resolvers ------------------------------------------------------------------
+
+export const configTypes: Record<string, Record<string, Resolver>> = {
+  Project: {
+    counters: authed((_actor, _args, p: ProjectDTO) => projectCounters(p.id)),
+    networks: authed(async (_actor, _args, p: ProjectDTO) => {
+      const rows = await AccountModel.findAll({ where: { projectId: p.id }, attributes: ["socialNetwork"], order: [["id", "ASC"]] });
+      return [...new Set(rows.map((r) => r.socialNetwork))];
+    }),
+    nextPlanRunAt: authed(async (_actor, _args, p: ProjectDTO) => {
+      const next = await ContentPlanModel.min("nextRunAt", { where: { projectId: p.id, isActive: true } });
+      return next ? iso(next as Date) : null;
+    }),
+  },
+
+  Account: {
+    lastPublishedAt: authed(async (_actor, _args, a: { id: number }) => {
+      const last = await PostVariantModel.max("publishedAt", { where: { accountId: a.id, status: "published" } });
+      return last ? iso(last as Date) : null;
+    }),
+    failedCount: authed((_actor, _args, a: { id: number }) => PostVariantModel.count({ where: { accountId: a.id, status: "failed" } })),
+    senderConfigured: authed(async (_actor, _args, a: { id: number }) => {
+      const row = await AccountModel.findByPk(a.id, { attributes: ["id", "socialNetwork", "credentials"] });
+      return row ? senderConfigured(row) : false;
+    }),
+  },
+
+  ContentPlan: {
+    schedule: (p: PlanDTO) => scheduleFromCron(p.cron),
+    topic: authed(async (_actor, _args, p: PlanDTO) => {
+      if (p.topicId == null) return null;
+      const row = await RubricModel.findOne({ where: { id: p.topicId, projectId: p.projectId } });
+      return row ? topicDTO(row) : null;
+    }),
+    accounts: authed(async (_actor, _args, p: PlanDTO) => {
+      if (!p.accountIds.length) return [];
+      const rows = await AccountModel.findAll({
+        where: { id: { [Op.in]: p.accountIds }, projectId: p.projectId },
+        attributes: { exclude: ["credentials"] },
+        order: [["id", "ASC"]],
+      });
+      return rows.map(accountDTO);
+    }),
+    nextRuns: authed(async (_actor, _args, p: PlanDTO) => {
+      try {
+        return services().scheduler.preview(p.cron, await timezoneOf(p.projectId), 3);
+      } catch {
+        return [];
+      }
+    }),
+    runs: authed(async (_actor, args, p: PlanDTO) => {
+      const limit = Math.max(1, Math.min(Number(args.limit ?? 20) || 20, 200));
+      const rows = await AgentTaskModel.findAll({ where: { planId: p.id }, order: [["id", "DESC"]], limit });
+      return rows.map(toTaskDTO);
+    }),
+  },
+
+  PlanRunResult: {
+    task: authed(async (_actor, _args, r: { taskId: number }) => {
+      const row = await AgentTaskModel.findByPk(r.taskId);
+      return row ? toTaskDTO(row) : null;
+    }),
+  },
+
+  Worker: {
+    openTaskCount: authed((_actor, _args, w: { id: number }) =>
+      AgentTaskModel.count({ where: { workerId: w.id, status: "claimed" } }),
+    ),
+  },
+};

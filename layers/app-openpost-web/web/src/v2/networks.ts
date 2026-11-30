@@ -1,0 +1,345 @@
+import type { AccountCategory, PreviewMedia, SocialNetwork } from "./types";
+
+/** Which preview mockup renders a network. */
+export type PreviewKind = "telegram" | "vk" | "ok" | "article" | "shorts" | "listing" | "generic";
+
+export interface NetworkLimits {
+  /** Hard text limit (characters). null = no practical limit. */
+  text: number | null;
+  /** Text limit when the post carries media (Telegram caption: 1024). */
+  textWithMedia?: number;
+  /** Title limit, for networks with a title field. */
+  title?: number;
+  /** Title is required (articles, Shorts). */
+  titleRequired?: boolean;
+  /** Max media items in one post. */
+  media?: number;
+  /** Post must have at least one video (Shorts / TikTok). */
+  videoRequired?: boolean;
+  /** Post must have at least one image (Instagram, listing cover is optional). */
+  mediaRequired?: boolean;
+  /** Where the feed folds the text behind «Показать полностью» (characters). */
+  foldAt?: number;
+}
+
+export interface NetworkMeta {
+  label: string;
+  /** Lettermark for NetworkIcon (1–3 chars). Not a logo. */
+  mark: string;
+  /** Badge colour (hex). Our own palette, not brand assets. */
+  color: string;
+  category: AccountCategory;
+  preview: PreviewKind;
+  limits: NetworkLimits;
+}
+
+/*
+ * Limits come from UI-v2 «Предпросмотры» where the spec gives them (Telegram 4096/1024, album 10;
+ * VK 16384). Others are the platforms' public limits as of 2026 or a conservative guess; adjust
+ * here, every preview and the editor counter read this table.
+ */
+export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
+  telegram: {
+    label: "Telegram",
+    mark: "TG",
+    color: "#2AABEE",
+    category: "social",
+    preview: "telegram",
+    limits: { text: 4096, textWithMedia: 1024, media: 10, foldAt: 700 },
+  },
+  max: {
+    label: "MAX",
+    mark: "MX",
+    color: "#7B4DFF",
+    category: "social",
+    preview: "telegram",
+    limits: { text: 4000, media: 10, foldAt: 700 },
+  },
+  vk: {
+    label: "ВКонтакте",
+    mark: "VK",
+    color: "#2D6BE4",
+    category: "social",
+    preview: "vk",
+    limits: { text: 16384, media: 10, foldAt: 300 },
+  },
+  ok: {
+    label: "Одноклассники",
+    mark: "OK",
+    color: "#EE8208",
+    category: "social",
+    preview: "ok",
+    limits: { text: 16384, media: 10, foldAt: 250 },
+  },
+  twitter: {
+    label: "X (Twitter)",
+    mark: "X",
+    color: "#14171A",
+    category: "social",
+    preview: "generic",
+    limits: { text: 280, media: 4 },
+  },
+  facebook: {
+    label: "Facebook",
+    mark: "FB",
+    color: "#3B5998",
+    category: "social",
+    preview: "generic",
+    limits: { text: 63206, media: 10, foldAt: 400 },
+  },
+  instagram: {
+    label: "Instagram",
+    mark: "IG",
+    color: "#C13584",
+    category: "social",
+    preview: "generic",
+    limits: { text: 2200, media: 10, mediaRequired: true, foldAt: 125 },
+  },
+  tiktok: {
+    label: "TikTok",
+    mark: "TT",
+    color: "#111111",
+    category: "social",
+    preview: "shorts",
+    limits: { text: 2200, media: 1, videoRequired: true, foldAt: 80 },
+  },
+  youtube: {
+    label: "YouTube Shorts",
+    mark: "YT",
+    color: "#E62117",
+    category: "social",
+    preview: "shorts",
+    limits: { text: 5000, title: 100, titleRequired: true, media: 1, videoRequired: true, foldAt: 80 },
+  },
+  dzen: {
+    label: "Дзен",
+    mark: "Дз",
+    color: "#1F1F1F",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+  },
+  vc: {
+    label: "VC.ru",
+    mark: "VC",
+    color: "#E8336D",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+  },
+  pikabu: {
+    label: "Пикабу",
+    mark: "Пк",
+    color: "#5B9A2B",
+    category: "blog",
+    preview: "article",
+    limits: { text: 50000, title: 120, titleRequired: true, media: 50 },
+  },
+  teletype: {
+    label: "Teletype",
+    mark: "Тт",
+    color: "#3C3C3C",
+    category: "blog",
+    preview: "article",
+    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+  },
+  website: {
+    label: "Сайт / блог",
+    mark: "W",
+    color: "#0F766E",
+    category: "blog",
+    preview: "article",
+    limits: { text: null, title: 200, titleRequired: true },
+  },
+  yandex_maps: {
+    label: "Яндекс Карты",
+    mark: "ЯК",
+    color: "#D93A26",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 1500, media: 10, foldAt: 200 },
+  },
+  twogis: {
+    label: "2ГИС",
+    mark: "2Г",
+    color: "#19AA1E",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 1500, media: 10, foldAt: 200 },
+  },
+  google_business: {
+    label: "Google Бизнес",
+    mark: "GB",
+    color: "#4285F4",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 1500, media: 10, foldAt: 200 },
+  },
+  zoon: {
+    label: "Zoon",
+    mark: "Zn",
+    color: "#7A3FC0",
+    category: "listing",
+    preview: "listing",
+    limits: { text: 1500, media: 10, foldAt: 200 },
+  },
+  webhook: {
+    label: "Webhook",
+    mark: "WH",
+    color: "#64748B",
+    category: "social",
+    preview: "generic",
+    limits: { text: null },
+  },
+  other: {
+    label: "Другое",
+    mark: "•",
+    color: "#94A3B8",
+    category: "social",
+    preview: "generic",
+    limits: { text: null },
+  },
+};
+
+export const CATEGORY_LABELS: Record<AccountCategory, string> = {
+  listing: "Карточки предприятия",
+  social: "Соцсети",
+  blog: "Блоги",
+};
+
+/** Short singular labels for badges. */
+export const CATEGORY_SHORT_LABELS: Record<AccountCategory, string> = {
+  listing: "Карточка",
+  social: "Соцсеть",
+  blog: "Блог",
+};
+
+export function networkMeta(network: string): NetworkMeta {
+  return (NETWORK_META as Record<string, NetworkMeta>)[network] ?? NETWORK_META.other;
+}
+
+// ---- text & limit checks -----------------------------------------------------------------
+
+/**
+ * Plain text of a post body. v2 revision content is plain text / light markdown; v1 content could be
+ * HTML from the rich editor, so tags are stripped and basic entities decoded before counting.
+ */
+export function plainText(content: string | null | undefined): string {
+  if (!content) return "";
+  if (!/<[a-z!/][^>]*>/i.test(content)) return content;
+  return content
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** Characters as the platforms count them (code points, so an emoji is 1, not 2). */
+export function countChars(text: string): number {
+  return Array.from(text).length;
+}
+
+export type LimitIssueLevel = "error" | "warning";
+
+export interface LimitIssue {
+  code:
+    | "text_too_long"
+    | "caption_too_long"
+    | "title_too_long"
+    | "title_missing"
+    | "too_many_media"
+    | "video_missing"
+    | "media_missing"
+    | "text_empty";
+  level: LimitIssueLevel;
+  message: string;
+}
+
+export interface LimitInput {
+  content: string | null | undefined;
+  title?: string | null;
+  media?: PreviewMedia[];
+}
+
+/** Effective text limit for this post (Telegram caption limit applies when media is attached). */
+export function effectiveTextLimit(network: string, hasMedia: boolean): number | null {
+  const { limits } = networkMeta(network);
+  if (hasMedia && limits.textWithMedia) return limits.textWithMedia;
+  return limits.text;
+}
+
+/**
+ * Platform limit check, shared by previews and the editor (UI-v2: «Предупреждения о лимитах
+ * показываются и в предпросмотре, и в редакторе»). Messages are Russian and name the platform.
+ */
+export function checkLimits(network: string, input: LimitInput): LimitIssue[] {
+  const meta = networkMeta(network);
+  const { limits } = meta;
+  const media = input.media ?? [];
+  const text = plainText(input.content);
+  const chars = countChars(text);
+  const title = (input.title ?? "").trim();
+  const issues: LimitIssue[] = [];
+  const name = meta.label;
+
+  if (!text.trim() && media.length === 0 && meta.preview !== "listing") {
+    issues.push({ code: "text_empty", level: "warning", message: `${name}: пустой текст поста` });
+  }
+
+  if (media.length > 0 && limits.textWithMedia && chars > limits.textWithMedia) {
+    issues.push({
+      code: "caption_too_long",
+      level: chars > (limits.text ?? Infinity) ? "error" : "warning",
+      message: `${name}: подпись к медиа длиннее ${limits.textWithMedia} символов (${chars}). Текст уйдёт отдельным сообщением или будет обрезан`,
+    });
+  } else if (limits.text !== null && chars > limits.text) {
+    issues.push({
+      code: "text_too_long",
+      level: "error",
+      message: `${name}: текст длиннее ${limits.text} символов (${chars})`,
+    });
+  }
+
+  if (limits.titleRequired && !title) {
+    issues.push({ code: "title_missing", level: "warning", message: `${name}: нужен заголовок` });
+  }
+  if (limits.title && countChars(title) > limits.title) {
+    issues.push({
+      code: "title_too_long",
+      level: "error",
+      message: `${name}: заголовок длиннее ${limits.title} символов (${countChars(title)})`,
+    });
+  }
+
+  if (limits.media !== undefined && media.length > limits.media) {
+    issues.push({
+      code: "too_many_media",
+      level: "error",
+      message: `${name}: больше ${limits.media} ${plural(limits.media, "файла", "файлов", "файлов")} медиа (${media.length})`,
+    });
+  }
+  if (limits.videoRequired && !media.some((m) => m.kind === "video")) {
+    issues.push({ code: "video_missing", level: "error", message: `${name}: нужно вертикальное видео` });
+  }
+  if (limits.mediaRequired && media.length === 0) {
+    issues.push({ code: "media_missing", level: "error", message: `${name}: нужно хотя бы одно фото или видео` });
+  }
+
+  return issues;
+}
+
+/** Russian plural: plural(5, "файл", "файла", "файлов"). */
+export function plural(n: number, one: string, few: string, many: string): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
+  return many;
+}

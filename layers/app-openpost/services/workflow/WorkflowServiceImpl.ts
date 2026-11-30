@@ -1,0 +1,1790 @@
+import { Op, literal, type Transaction, type WhereOptions } from "sequelize";
+import { AccountModel } from "../../models/Account.js";
+import { AgentTaskModel } from "../../models/AgentTask.js";
+import { AgentWorkerModel } from "../../models/AgentWorker.js";
+import { ContentPlanModel } from "../../models/ContentPlan.js";
+import { MediaFileModel } from "../../models/MediaFile.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
+import { ProjectModel } from "../../models/Project.js";
+import { PublicationAccountModel } from "../../models/PublicationAccount.js";
+import { PublicationModel } from "../../models/Publication.js";
+import { ReviewEventModel } from "../../models/ReviewEvent.js";
+import { RubricModel } from "../../models/Rubric.js";
+import { VariantRevisionModel } from "../../models/VariantRevision.js";
+import {
+  TASK_STATUSES,
+  TASK_TYPES,
+  type AccountPublishMode,
+  type ActorType,
+  type ReviewAction,
+  type TaskStatus,
+  type TaskType,
+  type VariantStatus,
+} from "../../models/enums.js";
+import { createProjectAccess } from "./access.js";
+import {
+  ENV_DEFAULTS,
+  WorkflowError,
+  canTransition,
+  forbidden,
+  notFound,
+  type Actor,
+  type AgentActor,
+  type CreatePublicationInput,
+  type CreateTaskInput,
+  type ProjectAccess,
+  type PublicationDTO,
+  type PublishResultInput,
+  type ReviewEventDTO,
+  type RevisionDTO,
+  type RevisionInput,
+  type ScheduledInput,
+  type TaskContext,
+  type TaskDTO,
+  type UserActor,
+  type VariantDTO,
+  type WorkflowService,
+} from "./contracts.js";
+import {
+  iso,
+  jsonArray,
+  jsonObject,
+  num,
+  numOrNull,
+  toEventDTO,
+  toPublicationDTO,
+  toRevisionDTO,
+  toTaskDTO,
+  toVariantDTO,
+} from "./dto.js";
+
+export interface WorkflowServiceOptions {
+  now?: () => Date;
+  /** Lease length; default `TASK_LEASE_SECONDS` env, then ENV_DEFAULTS. */
+  leaseSeconds?: number;
+  access?: ProjectAccess;
+  /** Verify task delay after the platform-scheduled time; default `VERIFY_GRACE_MINUTES` env, then ENV_DEFAULTS. */
+  verifyGraceMinutes?: number;
+}
+
+/**
+ * Journal actions not (yet) in REVIEW_ACTIONS; the column is a plain string.
+ * Requested for enums.ts: "generation_returned" (generating → previous status when the
+ * generation task ended without a submit).
+ */
+type JournalAction = ReviewAction | "generation_returned";
+
+/** Tasks whose claim moves the variant into `generating`. */
+const GENERATION_TASKS: TaskType[] = ["revise", "generate", "update_listing"];
+
+/**
+ * TODO(contracts): VARIANT_TRANSITIONS has no system edge out of `generating` back to where the
+ * generation started (only generating → draft for "user"). Until contracts.ts gains
+ * `generating: { changes_requested: ["system"], draft: ["system"], rejected: ["system"] }`,
+ * these system-only edges are allowed here and used only by returnGeneratingVariant.
+ */
+const LOCAL_SYSTEM_EDGES: Partial<Record<VariantStatus, VariantStatus[]>> = {
+  generating: ["changes_requested", "draft", "rejected"],
+};
+
+const OPEN_TASK: TaskStatus[] = ["pending", "claimed"];
+const DEFAULT_LIMIT = 50;
+const MAX_LIMIT = 500;
+
+// ---- low-level helpers ---------------------------------------------------------------------
+
+function db() {
+  const s = AgentTaskModel.sequelize;
+  if (!s) throw new Error("OpenPost models are not initialised");
+  return s;
+}
+
+/**
+ * SQLite (tests, small installs) has one shared connection, so concurrent transactions would
+ * interleave on it. Serialise them per Sequelize instance; Postgres runs them concurrently and
+ * relies on row locks + conditional updates.
+ */
+const sqliteQueues = new WeakMap<object, Promise<unknown>>();
+const DEADLOCK_ATTEMPTS = 3;
+
+/** Postgres `deadlock_detected` (40P01), as surfaced by Sequelize's DatabaseError. */
+export function isDeadlock(e: unknown): boolean {
+  const err = e as { parent?: { code?: string }; original?: { code?: string }; code?: string } | null;
+  return !!err && (err.parent?.code === "40P01" || err.original?.code === "40P01" || err.code === "40P01");
+}
+
+/**
+ * Task paths (claim, complete/fail/release/cancel, lease expiry) lock the task row and then the
+ * variant row, while approve/addRevision/revoke lock the variant and then update its tasks. The
+ * claim path locks the variant first; for the rest Postgres may pick a deadlock victim, which is
+ * retried here (the whole transaction body is re-run, so it must only depend on DB state).
+ */
+export async function withDeadlockRetry<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (attempt >= DEADLOCK_ATTEMPTS || !isDeadlock(e)) throw e;
+    }
+  }
+}
+
+export function runTx<T>(fn: (t: Transaction) => Promise<T>): Promise<T> {
+  const s = db();
+  if (s.getDialect() !== "sqlite") return withDeadlockRetry(() => s.transaction(fn));
+  const prev = sqliteQueues.get(s) ?? Promise.resolve();
+  const run = prev.then(() => s.transaction(fn));
+  sqliteQueues.set(s, run.catch(() => undefined));
+  return run;
+}
+
+/**
+ * Atomic claim: flips one pending task to claimed only if it is still pending. Returns false
+ * when another worker got there first. Exported for tests.
+ */
+export async function tryClaimTask(
+  taskId: number,
+  workerId: number,
+  now: Date,
+  lockedUntil: Date,
+  transaction?: Transaction,
+): Promise<boolean> {
+  const [affected] = await AgentTaskModel.update(
+    {
+      status: "claimed",
+      workerId,
+      claimedAt: now,
+      heartbeatAt: now,
+      lockedUntil,
+      attempt: literal("attempt + 1"),
+    },
+    {
+      where: {
+        id: taskId,
+        status: "pending",
+        runAt: { [Op.lte]: now },
+        [Op.or]: [{ assignedWorkerId: null }, { assignedWorkerId: workerId }],
+      },
+      transaction,
+    },
+  );
+  return affected === 1;
+}
+
+export function actorFields(actor: Actor): { actorType: ActorType; userId: number | null; workerId: number | null } {
+  if (actor.type === "user") return { actorType: "user", userId: actor.userId, workerId: null };
+  if (actor.type === "agent") return { actorType: "agent", userId: null, workerId: actor.workerId };
+  return { actorType: "system", userId: null, workerId: null };
+}
+
+function assertActor(actor: Actor): void {
+  if (!actor || typeof actor !== "object" || !["user", "agent", "system"].includes((actor as Actor).type)) {
+    throw forbidden("Unknown actor");
+  }
+}
+
+/** Runtime guard: the TS signature says UserActor, but adapters may pass anything. */
+function assertHuman(actor: Actor): asserts actor is UserActor {
+  assertActor(actor);
+  if (actor.type !== "user") throw forbidden("Only a human can do this");
+}
+
+function assertAgent(actor: Actor): asserts actor is AgentActor {
+  assertActor(actor);
+  if (actor.type !== "agent") throw forbidden("Only an agent worker can do this");
+}
+
+function validation(message: string, details?: Record<string, unknown>) {
+  return new WorkflowError("VALIDATION", message, details);
+}
+
+function invalidTransition(from: VariantStatus, to: VariantStatus, actor: ActorType) {
+  return new WorkflowError("INVALID_TRANSITION", `Variant cannot go ${from} → ${to} (${actor})`, { from, to, actor });
+}
+
+function nonEmpty(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim() === "") throw validation(`${field} is required`, { field });
+  return value.trim();
+}
+
+function pageOf(limit?: number, offset?: number) {
+  const l = Math.min(Math.max(Number(limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1), MAX_LIMIT);
+  const o = Math.max(Number(offset ?? 0) || 0, 0);
+  return { limit: l, offset: o };
+}
+
+function maxDate(a: Date, b: Date | null | undefined): Date {
+  return b && b.getTime() > a.getTime() ? b : a;
+}
+
+// ---- journal + transitions (also used by the OpenPost sender, ./sender.ts) -------------------
+
+export async function journal(
+  t: Transaction,
+  e: {
+    variantId: number;
+    action: JournalAction;
+    from: VariantStatus | null;
+    to: VariantStatus | null;
+    actor: Actor;
+    revisionId?: number | null;
+    taskId?: number | null;
+    comment?: string | null;
+    data?: Record<string, unknown>;
+    /** Record a system-driven change but keep who triggered it. */
+    asSystem?: boolean;
+  },
+): Promise<ReviewEventModel> {
+  const f = actorFields(e.actor);
+  return ReviewEventModel.create(
+    {
+      variantId: e.variantId,
+      action: e.action as ReviewAction,
+      fromStatus: e.from,
+      toStatus: e.to,
+      actorType: e.asSystem ? "system" : f.actorType,
+      userId: f.userId,
+      workerId: f.workerId,
+      revisionId: e.revisionId ?? null,
+      taskId: e.taskId ?? null,
+      comment: e.comment ?? null,
+      data: e.data ?? {},
+    },
+    { transaction: t },
+  );
+}
+
+/**
+ * The only place a variant's status changes. Checks VARIANT_TRANSITIONS, saves the variant
+ * (with any other pending field changes) and writes the journal row in the same transaction.
+ */
+export async function move(
+  t: Transaction,
+  variant: PostVariantModel,
+  to: VariantStatus,
+  actor: Actor,
+  action: JournalAction,
+  extra: { comment?: string | null; taskId?: number | null; data?: Record<string, unknown>; asSystem?: boolean } = {},
+): Promise<void> {
+  const from = variant.status;
+  const actorType: ActorType = extra.asSystem ? "system" : actorFields(actor).actorType;
+  const localEdge = actorType === "system" && action === "generation_returned" && !!LOCAL_SYSTEM_EDGES[from]?.includes(to);
+  if (!canTransition(from, to, actorType) && !localEdge) throw invalidTransition(from, to, actorType);
+  variant.status = to;
+  await variant.save({ transaction: t });
+  await journal(t, {
+    variantId: num(variant.id),
+    action,
+    from,
+    to,
+    actor,
+    revisionId: numOrNull(variant.currentRevisionId),
+    taskId: extra.taskId,
+    comment: extra.comment,
+    data: extra.data,
+    asSystem: extra.asSystem,
+  });
+}
+
+// ---- publish modes / OpenPost's own sender ------------------------------------------------------
+
+/** Who publishes to the account (no account → the agent). */
+export async function publishModeOf(accountId: number | null | undefined, t?: Transaction): Promise<AccountPublishMode> {
+  if (accountId == null) return "agent";
+  const account = await AccountModel.findByPk(accountId, { attributes: ["id", "publishMode"], transaction: t });
+  return account?.publishMode === "openpost" ? "openpost" : "agent";
+}
+
+/**
+ * The OpenPost sender's claim on a variant (`automationFlags.openpostSend`), set by
+ * claimForSend (./sender.ts) under the variant row lock and cleared when the send ends.
+ */
+export interface SendMarker {
+  token: string;
+  claimedAt: string;
+  until: string;
+}
+
+export function sendMarkerOf(variant: PostVariantModel): SendMarker | null {
+  const marker = jsonObject(variant.automationFlags).openpostSend as SendMarker | undefined;
+  return marker && typeof marker === "object" && typeof marker.token === "string" ? marker : null;
+}
+
+export function setSendMarker(variant: PostVariantModel, marker: SendMarker | null): void {
+  const flags = { ...jsonObject(variant.automationFlags) };
+  if (marker) flags.openpostSend = marker;
+  else delete flags.openpostSend;
+  variant.automationFlags = flags;
+}
+
+/** A human change to a variant OpenPost is sending right now would race the send. */
+function assertNotSending(variant: PostVariantModel) {
+  if (sendMarkerOf(variant)) {
+    throw new WorkflowError("CONFLICT", "OpenPost is sending this post right now; try again in a minute", { variantId: num(variant.id) });
+  }
+}
+
+/** VariantDTOs with revision numbers, open task ids and the account's publish mode. */
+export async function variantDTOsFor(variants: PostVariantModel[], t?: Transaction): Promise<VariantDTO[]> {
+  if (variants.length === 0) return [];
+  const revIds = variants.map((v) => v.currentRevisionId).filter((x): x is number => x != null);
+  const revs = revIds.length
+    ? await VariantRevisionModel.findAll({ attributes: ["id", "number"], where: { id: { [Op.in]: revIds } }, transaction: t })
+    : [];
+  const revNum = new Map(revs.map((r) => [num(r.id), num(r.number)]));
+  const tasks = await AgentTaskModel.findAll({
+    attributes: ["id", "variantId"],
+    where: { variantId: { [Op.in]: variants.map((v) => v.id) }, status: { [Op.in]: OPEN_TASK } },
+    order: [["id", "ASC"]],
+    transaction: t,
+  });
+  const open = new Map<number, number>();
+  for (const task of tasks) open.set(num(task.variantId), num(task.id)); // latest wins
+  const accountIds = [...new Set(variants.map((v) => v.accountId).filter((x): x is number => x != null).map(Number))];
+  const accounts = accountIds.length
+    ? await AccountModel.findAll({ attributes: ["id", "publishMode"], where: { id: { [Op.in]: accountIds } }, transaction: t })
+    : [];
+  const modes = new Map(accounts.map((a) => [num(a.id), a.publishMode === "openpost" ? "openpost" as const : "agent" as const]));
+  return variants.map((v) =>
+    toVariantDTO(v, {
+      currentRevisionNumber: v.currentRevisionId == null ? null : revNum.get(num(v.currentRevisionId)) ?? null,
+      openTaskId: open.get(num(v.id)) ?? null,
+      publishMode: v.accountId == null ? "agent" : modes.get(num(v.accountId)) ?? "agent",
+    }),
+  );
+}
+
+/** VERIFY_GRACE_MINUTES (0 allowed). */
+function envMinutes(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+// ---- service -------------------------------------------------------------------------------
+
+export function createWorkflowService(opts: WorkflowServiceOptions = {}): WorkflowService {
+  const clock = opts.now ?? (() => new Date());
+  const access = opts.access ?? createProjectAccess();
+  const leaseSeconds = () => {
+    if (opts.leaseSeconds && opts.leaseSeconds > 0) return opts.leaseSeconds;
+    const env = Number(process.env.TASK_LEASE_SECONDS);
+    return env > 0 ? env : ENV_DEFAULTS.TASK_LEASE_SECONDS;
+  };
+  const leaseUntil = (now: Date) => new Date(now.getTime() + leaseSeconds() * 1000);
+
+  // -- access ------------------------------------------------------------------------------
+
+  async function scopeOf(actor: Actor): Promise<number[] | null> {
+    assertActor(actor);
+    return access.projectIdsFor(actor);
+  }
+
+  async function assertProject(actor: Actor, projectId: number): Promise<void> {
+    assertActor(actor);
+    await access.assertProject(actor, Number(projectId));
+  }
+
+  async function loadVariant(actor: Actor, variantId: number, t?: Transaction) {
+    const variant = await PostVariantModel.findByPk(variantId, { transaction: t, lock: t ? t.LOCK.UPDATE : undefined });
+    if (!variant) throw notFound("Variant");
+    const publication = await PublicationModel.findByPk(variant.publicationId, { transaction: t });
+    if (!publication) throw notFound("Variant");
+    try {
+      await assertProject(actor, num(publication.projectId));
+    } catch (e) {
+      if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Variant");
+      throw e;
+    }
+    return { variant, publication };
+  }
+
+  async function loadTask(actor: Actor, taskId: number, t?: Transaction) {
+    const task = await AgentTaskModel.findByPk(taskId, { transaction: t, lock: t ? t.LOCK.UPDATE : undefined });
+    if (!task) throw notFound("Task");
+    try {
+      await assertProject(actor, num(task.projectId));
+    } catch (e) {
+      if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Task");
+      throw e;
+    }
+    return task;
+  }
+
+  async function assertAccounts(projectId: number, accountIds: number[], t?: Transaction) {
+    const ids = [...new Set(accountIds.map(Number))];
+    if (ids.length === 0) return;
+    const count = await AccountModel.count({ where: { id: { [Op.in]: ids }, projectId }, transaction: t });
+    if (count !== ids.length) throw validation("Unknown account for this project", { accountIds: ids });
+  }
+
+  /** Media must belong to the project and be uploaded (`ready`): a pending slot could get its bytes after approval. */
+  async function assertMedia(projectId: number, mediaIds: number[], t?: Transaction) {
+    const ids = [...new Set(mediaIds.map(Number))];
+    if (ids.length === 0) return;
+    const count = await MediaFileModel.count({ where: { id: { [Op.in]: ids }, projectId, status: "ready" }, transaction: t });
+    if (count !== ids.length) throw validation("Unknown or not uploaded media for this project", { mediaIds: ids });
+  }
+
+  async function assertTopic(projectId: number, topicId: number | null | undefined, t?: Transaction) {
+    if (topicId == null) return;
+    const topic = await RubricModel.findOne({ where: { id: topicId, projectId }, transaction: t });
+    if (!topic) throw validation("Unknown topic for this project", { topicId });
+  }
+
+  async function assertWorkerFor(actor: UserActor, workerId: number, t?: Transaction) {
+    const worker = await AgentWorkerModel.findByPk(workerId, { transaction: t });
+    if (!worker) throw notFound("Worker");
+    if (!actor.isAdmin && numOrNull(worker.ownerId) !== actor.userId) throw notFound("Worker");
+  }
+
+  /** Who a task may be assigned to: user → own workers (admin: any); agent → its owner's workers; system → any. */
+  async function assertAssignable(actor: Actor, workerId: number, t?: Transaction) {
+    if (actor.type === "user") return assertWorkerFor(actor, workerId, t);
+    const worker = await AgentWorkerModel.findByPk(workerId, { transaction: t });
+    if (!worker) throw notFound("Worker");
+    if (actor.type === "agent" && (actor.ownerId == null || numOrNull(worker.ownerId) !== actor.ownerId)) throw notFound("Worker");
+  }
+
+  function normalizeRevision(input: RevisionInput): Required<Pick<RevisionInput, "content" | "mediaIds">> & RevisionInput {
+    if (!input || typeof input !== "object") throw validation("revision is required");
+    if (typeof input.content !== "string") throw validation("content is required", { field: "content" });
+    const mediaIds = Array.isArray(input.mediaIds) ? input.mediaIds.map(Number) : [];
+    if (mediaIds.some((id) => !Number.isFinite(id))) throw validation("mediaIds must be numbers");
+    if (input.content.trim() === "" && mediaIds.length === 0) throw validation("content or media is required", { field: "content" });
+    return { ...input, mediaIds };
+  }
+
+  function assertCan(variant: PostVariantModel, to: VariantStatus, actorType: ActorType) {
+    if (!canTransition(variant.status, to, actorType)) throw invalidTransition(variant.status, to, actorType);
+  }
+
+  // -- tasks helpers -----------------------------------------------------------------------
+
+  async function openTasksOf(t: Transaction | undefined, variantId: number, types?: TaskType[]) {
+    const where: WhereOptions = { variantId, status: { [Op.in]: OPEN_TASK } };
+    if (types) Object.assign(where, { type: { [Op.in]: types } });
+    return AgentTaskModel.findAll({ where, order: [["id", "ASC"]], transaction: t });
+  }
+
+  /**
+   * Cancels the variant's open tasks (of `types`, default: all but `unschedule` — removing a post
+   * the agent queued on the platform must happen whatever the human decides next).
+   */
+  async function cancelOpenTasks(t: Transaction, variantId: number, reason: string, types?: TaskType[]) {
+    const tasks = await openTasksOf(t, variantId, types ?? TASK_TYPES.filter((type) => type !== "unschedule"));
+    const now = clock();
+    for (const task of tasks) {
+      await task.update(
+        { status: "cancelled", finishedAt: now, lastError: reason, lockedUntil: null },
+        { transaction: t },
+      );
+    }
+    return tasks.map((x) => num(x.id));
+  }
+
+  async function insertTask(
+    t: Transaction,
+    actor: Actor,
+    fields: {
+      projectId: number;
+      type: TaskType;
+      title: string;
+      instructions?: string | null;
+      planId?: number | null;
+      publicationId?: number | null;
+      variantId?: number | null;
+      accountIds?: number[];
+      payload?: Record<string, unknown>;
+      runAt?: Date;
+      assignedWorkerId?: number | null;
+    },
+  ): Promise<AgentTaskModel> {
+    const f = actorFields(actor);
+    return AgentTaskModel.create(
+      {
+        projectId: fields.projectId,
+        type: fields.type,
+        status: "pending",
+        title: fields.title.slice(0, 255),
+        instructions: fields.instructions ?? null,
+        planId: fields.planId ?? null,
+        publicationId: fields.publicationId ?? null,
+        variantId: fields.variantId ?? null,
+        accountIds: fields.accountIds ?? [],
+        payload: fields.payload ?? {},
+        runAt: fields.runAt ?? clock(),
+        assignedWorkerId: fields.assignedWorkerId ?? null,
+        attempt: 0,
+        createdByUserId: f.userId,
+        createdByWorkerId: f.workerId,
+      },
+      { transaction: t },
+    );
+  }
+
+  async function accountName(accountId: number | null, t?: Transaction) {
+    if (accountId == null) return "—";
+    const acc = await AccountModel.findByPk(accountId, { transaction: t });
+    return acc?.name ?? `#${accountId}`;
+  }
+
+  async function createPublishTask(
+    t: Transaction,
+    actor: Actor,
+    variant: PostVariantModel,
+    publication: PublicationModel,
+    opts: { runAt: Date; assignedWorkerId?: number | null; retry?: boolean },
+  ) {
+    // One open publish task per variant: callers hold the variant row lock, so this is race-free.
+    await cancelOpenTasks(t, num(variant.id), "superseded by a new publish task", ["publish"]);
+    return insertTask(t, actor, {
+      projectId: num(publication.projectId),
+      type: "publish",
+      title: `Публикация: ${publication.name} — ${await accountName(numOrNull(variant.accountId), t)}`,
+      publicationId: num(publication.id),
+      variantId: num(variant.id),
+      accountIds: variant.accountId == null ? [] : [num(variant.accountId)],
+      payload: { revisionId: numOrNull(variant.currentRevisionId), retry: !!opts.retry },
+      runAt: opts.runAt,
+      assignedWorkerId: opts.assignedWorkerId ?? null,
+    });
+  }
+
+  /** publishing → approved after the publish task was returned (lease expiry, release, retryable fail, cancel). */
+  async function returnPublishingVariant(t: Transaction, task: AgentTaskModel, actor: Actor, reason: string) {
+    if (task.type !== "publish" || task.variantId == null) return;
+    const variant = await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!variant || variant.status !== "publishing") return;
+    await move(t, variant, "approved", actor, "publish_returned", {
+      taskId: num(task.id),
+      data: { reason },
+      asSystem: true,
+    });
+  }
+
+  /**
+   * publishing → failed when the publish task is out of attempts; scheduled → failed when its
+   * verify task failed for good (nobody confirmed the post went out: a human must look).
+   */
+  async function failPublishingVariant(t: Transaction, task: AgentTaskModel, actor: Actor, reason: string) {
+    if (task.variantId == null) return;
+    const expected: VariantStatus | null = task.type === "publish" ? "publishing" : task.type === "verify" ? "scheduled" : null;
+    if (!expected) return;
+    const variant = await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!variant || variant.status !== expected) return;
+    variant.errorReason = reason;
+    variant.needsHuman = true;
+    await move(t, variant, "failed", actor, "publish_failed", { taskId: num(task.id), comment: reason, asSystem: true });
+  }
+
+  /**
+   * generating → the status the generation started from, when the task that moved the variant into
+   * `generating` ends (or goes back to pending) without the variant being submitted.
+   *  - `terminal` (task done/failed/cancelled): back to draft, changes_requested or (redo) rejected.
+   *  - not terminal (task back to pending; its next claim moves the variant again): only
+   *    draft/changes_requested — a claim can't move rejected → generating, so a pending redo
+   *    task keeps its variant in generating.
+   */
+  async function returnGeneratingVariant(t: Transaction, task: AgentTaskModel, reason: string, terminal: boolean) {
+    if (!GENERATION_TASKS.includes(task.type) || task.variantId == null) return;
+    const variant = await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!variant || variant.status !== "generating") return;
+    const entered = await ReviewEventModel.findOne({
+      where: { variantId: variant.id, toStatus: "generating" },
+      order: [["id", "DESC"]],
+      transaction: t,
+    });
+    if (!entered || numOrNull(entered.taskId) !== num(task.id)) return; // moved there by something else
+    const back = entered.fromStatus;
+    const allowed: VariantStatus[] = terminal ? ["changes_requested", "draft", "rejected"] : ["changes_requested", "draft"];
+    if (!back || !allowed.includes(back)) return;
+    await move(t, variant, back, { type: "system" }, "generation_returned", {
+      taskId: num(task.id),
+      data: { reason, taskStatus: task.status },
+      asSystem: true,
+    });
+  }
+
+  /** Side effects of a successful claim. Returns false if the task turned out stale (then it's cancelled). */
+  async function onClaimed(t: Transaction, task: AgentTaskModel, actor: AgentActor): Promise<boolean> {
+    if (task.variantId == null) return true;
+    // claimTask already locked the variant (before the task); this re-read runs under that lock.
+    const variant = await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+    const cancel = async (reason: string) => {
+      await task.update({ status: "cancelled", finishedAt: clock(), lastError: reason, lockedUntil: null }, { transaction: t });
+      return false;
+    };
+    if (!variant) return cancel("variant is gone");
+
+    if ((task.type === "publish" || task.type === "verify") && (await publishModeOf(numOrNull(variant.accountId), t)) === "openpost") {
+      // OpenPost sends to this account itself: never hand its publishing to an agent. A publish task
+      // left from before the account switched modes moves the approved variant to the sender's queue.
+      await cancel("the account is published by OpenPost (publishMode=openpost)");
+      if (task.type === "publish" && variant.status === "approved" &&
+          variant.approvedRevisionId != null && numOrNull(variant.approvedRevisionId) === numOrNull(variant.currentRevisionId)) {
+        await queueForSender(t, variant, await PublicationModel.findByPk(variant.publicationId, { transaction: t }), { type: "system" });
+      }
+      return false;
+    }
+
+    if (task.type === "verify") {
+      // Checking a platform-scheduled post leaves the variant `scheduled`.
+      return variant.status === "scheduled" ? true : cancel(`variant is ${variant.status}, not scheduled`);
+    }
+
+    if (task.type === "publish") {
+      if (variant.status !== "approved" && variant.status !== "publishing") {
+        return cancel(`variant is ${variant.status}, not approved`);
+      }
+      if (variant.approvedRevisionId == null || numOrNull(variant.approvedRevisionId) !== numOrNull(variant.currentRevisionId)) {
+        return cancel("approved revision is not the current one");
+      }
+      if (variant.status === "publishing") {
+        // retryPublish already moved it; accept only if no other publish task is being worked on.
+        const other = await AgentTaskModel.count({
+          where: { variantId: variant.id, type: "publish", status: "claimed", id: { [Op.ne]: task.id } },
+          transaction: t,
+        });
+        return other === 0 ? true : cancel("another publish task holds this variant");
+      }
+      await move(t, variant, "publishing", actor, "publish_started", { taskId: num(task.id) });
+      return true;
+    }
+
+    if ((task.type === "revise" || task.type === "generate" || task.type === "update_listing") &&
+        (variant.status === "changes_requested" || variant.status === "draft")) {
+      await move(t, variant, "generating", actor, "generation_started", { taskId: num(task.id), asSystem: true });
+    }
+    return true;
+  }
+
+  /** Agent must hold the (claimed) task; user/system may act on any open task. */
+  function assertHolder(actor: Actor, task: AgentTaskModel) {
+    if (!OPEN_TASK.includes(task.status)) {
+      throw new WorkflowError("INVALID_TRANSITION", `Task is ${task.status}`, { status: task.status });
+    }
+    if (actor.type === "agent" && (task.status !== "claimed" || numOrNull(task.workerId) !== actor.workerId)) {
+      throw new WorkflowError("LEASE_LOST", "This worker does not hold the task", { taskId: num(task.id) });
+    }
+  }
+
+  /** Conditional finish: guards against a concurrent reclaim/expiry between read and write. */
+  async function finishTask(
+    t: Transaction,
+    actor: Actor,
+    task: AgentTaskModel,
+    values: Record<string, unknown>,
+  ): Promise<void> {
+    const where: WhereOptions =
+      actor.type === "agent"
+        ? { id: task.id, status: "claimed", workerId: actor.workerId }
+        : { id: task.id, status: { [Op.in]: OPEN_TASK } };
+    const [affected] = await AgentTaskModel.update(values, { where, transaction: t });
+    if (affected !== 1) throw new WorkflowError("LEASE_LOST", "Task changed concurrently", { taskId: num(task.id) });
+    await task.reload({ transaction: t });
+  }
+
+  /**
+   * The task an agent must hold to report on a variant: the publish task while `publishing`, the
+   * verify task while `scheduled`.
+   */
+  async function heldPublishTask(t: Transaction, actor: AgentActor, variant: PostVariantModel, taskId?: number) {
+    const type: TaskType = variant.status === "scheduled" ? "verify" : "publish";
+    const variantId = num(variant.id);
+    const where: WhereOptions = { variantId, type, status: "claimed", workerId: actor.workerId };
+    if (taskId != null) Object.assign(where, { id: taskId });
+    const task = await AgentTaskModel.findOne({ where, transaction: t, lock: t.LOCK.UPDATE });
+    if (!task) throw new WorkflowError("LEASE_LOST", `This worker does not hold the ${type} task`, { variantId, type });
+    return task;
+  }
+
+  const verifyGraceMs = () =>
+    (opts.verifyGraceMinutes != null && opts.verifyGraceMinutes >= 0
+      ? opts.verifyGraceMinutes
+      : envMinutes("VERIFY_GRACE_MINUTES", ENV_DEFAULTS.VERIFY_GRACE_MINUTES)) * 60_000;
+
+  /** approved → scheduled (system): OpenPost's own sender will post it at max(now, scheduledAt). */
+  async function queueForSender(t: Transaction, variant: PostVariantModel, publication: PublicationModel | null, actor: Actor) {
+    const scheduledFor = maxDate(clock(), variant.scheduledAt ?? publication?.scheduledAt ?? null);
+    variant.platformScheduledAt = scheduledFor;
+    setSendMarker(variant, null);
+    await move(t, variant, "scheduled", actor, "scheduled", {
+      asSystem: true,
+      data: { scheduledFor: scheduledFor.toISOString(), sender: "openpost" },
+    });
+  }
+
+  /**
+   * A human takes a `scheduled` variant back (revoke / cancel / new revision). Agent-queued: the open
+   * verify task is cancelled and an `unschedule` task asks the agent to remove the post from the
+   * platform. OpenPost-queued: just leaves the sender's queue (CONFLICT while it is being sent).
+   * Clears platformScheduledAt. The caller then moves the variant.
+   */
+  async function leaveScheduled(t: Transaction, actor: Actor, variant: PostVariantModel, publication: PublicationModel, reason: string) {
+    if (variant.status !== "scheduled") return { unscheduleTaskId: null as number | null, cancelledTaskIds: [] as number[] };
+    const mode = await publishModeOf(numOrNull(variant.accountId), t);
+    if (mode === "openpost") assertNotSending(variant);
+    const cancelledTaskIds = await cancelOpenTasks(t, num(variant.id), reason, ["verify", "publish"]);
+    let unscheduleTaskId: number | null = null;
+    if (mode === "agent") {
+      const payload = {
+        platformScheduledAt: iso(variant.platformScheduledAt),
+        externalUrl: variant.externalUrl ?? null,
+        revisionId: numOrNull(variant.approvedRevisionId),
+        reason,
+      };
+      const task = await insertTask(t, actor, {
+        projectId: num(publication.projectId),
+        type: "unschedule",
+        title: `Снять с площадки: ${publication.name} — ${await accountName(numOrNull(variant.accountId), t)}`,
+        instructions:
+          `Снимите отложенный пост с площадки: он был запланирован на ${payload.platformScheduledAt ?? "—"}` +
+          `${payload.externalUrl ? ` (${payload.externalUrl})` : ""}. Причина: ${reason}. ` +
+          "Удалите его из отложенных записей площадки, затем завершите задание (openpost.tasks.complete). " +
+          "Если пост уже вышел — удалите его или опишите ситуацию в результате.",
+        publicationId: num(publication.id),
+        variantId: num(variant.id),
+        accountIds: variant.accountId == null ? [] : [num(variant.accountId)],
+        payload,
+      });
+      unscheduleTaskId = num(task.id);
+      await journal(t, {
+        variantId: num(variant.id),
+        action: "unschedule_requested",
+        from: "scheduled",
+        to: "scheduled",
+        actor,
+        revisionId: numOrNull(variant.currentRevisionId),
+        taskId: unscheduleTaskId,
+        data: { ...payload, cancelledTaskIds },
+      });
+    }
+    variant.platformScheduledAt = null;
+    setSendMarker(variant, null);
+    return { unscheduleTaskId, cancelledTaskIds };
+  }
+
+  /**
+   * completeTask on a verify task: while the variant is still `scheduled` it is the same as
+   * markPublished (scheduled → published) with `result.externalUrl` (or the link given at schedule time).
+   */
+  async function completeVerify(t: Transaction, actor: Actor, task: AgentTaskModel, result: Record<string, unknown>) {
+    const variant = task.variantId == null ? null : await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+    const now = clock();
+    if (!variant || variant.status !== "scheduled") {
+      await finishTask(t, actor, task, { status: "done", result, finishedAt: now, lockedUntil: null });
+      return;
+    }
+    const given = typeof result.externalUrl === "string" && result.externalUrl.trim() ? result.externalUrl.trim() : null;
+    const externalUrl = given ?? variant.externalUrl ?? null;
+    if (!externalUrl) {
+      throw validation("A verify task needs the link of the live post: result.externalUrl, or use publish.done / publish.failed", {
+        taskId: num(task.id),
+      });
+    }
+    await finishTask(t, actor, task, { status: "done", result: { ...result, externalUrl }, finishedAt: now, lockedUntil: null });
+    variant.externalUrl = externalUrl;
+    variant.publishedAt = now;
+    variant.errorReason = null;
+    variant.needsHuman = false;
+    await move(t, variant, "published", actor, "published", { taskId: num(task.id), data: { externalUrl, verified: true } });
+  }
+
+  // -- DTO builders --------------------------------------------------------------------------
+
+  const variantDTOs = variantDTOsFor;
+
+  async function variantDTO(variant: PostVariantModel, t?: Transaction) {
+    return (await variantDTOs([variant], t))[0];
+  }
+
+  async function publicationDTO(publication: PublicationModel, t?: Transaction): Promise<PublicationDTO> {
+    const variants = await PostVariantModel.findAll({ where: { publicationId: publication.id }, order: [["id", "ASC"]], transaction: t });
+    return toPublicationDTO(publication, await variantDTOs(variants, t));
+  }
+
+  async function lastFeedbackOf(variantId: number): Promise<string | null> {
+    const ev = await ReviewEventModel.findOne({
+      where: {
+        variantId,
+        comment: { [Op.ne]: null },
+        action: { [Op.in]: ["changes_requested", "rejected", "redo_requested", "approval_revoked"] },
+      },
+      order: [["id", "DESC"]],
+    });
+    return ev?.comment ?? null;
+  }
+
+  async function buildContext(task: AgentTaskModel): Promise<TaskContext> {
+    const project = await ProjectModel.findByPk(task.projectId);
+    if (!project) throw notFound("Project");
+    const payload = jsonObject(task.payload);
+
+    let variant: PostVariantModel | null = null;
+    if (task.variantId != null) variant = await PostVariantModel.findByPk(task.variantId);
+    const publication = task.publicationId != null
+      ? await PublicationModel.findByPk(task.publicationId)
+      : variant ? await PublicationModel.findByPk(variant.publicationId) : null;
+    const plan = task.planId != null ? await ContentPlanModel.findByPk(task.planId) : null;
+
+    const topicId = numOrNull(payload.topicId) ?? numOrNull(plan?.topicId) ?? numOrNull(publication?.rubricId);
+    const topic = topicId != null ? await RubricModel.findOne({ where: { id: topicId, projectId: project.id } }) : null;
+
+    let accountIds = jsonArray(task.accountIds);
+    if (accountIds.length === 0 && variant?.accountId != null) accountIds = [num(variant.accountId)];
+    const accounts = accountIds.length
+      ? await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId: project.id }, order: [["id", "ASC"]] })
+      : [];
+
+    const currentRevision = variant?.currentRevisionId != null
+      ? await VariantRevisionModel.findOne({ where: { id: variant.currentRevisionId, variantId: variant.id } })
+      : null;
+    let lastFeedback: string | null = null;
+    if (variant) lastFeedback = await lastFeedbackOf(num(variant.id));
+    if (!lastFeedback && task.type === "revise") lastFeedback = task.instructions ?? null;
+
+    return {
+      task: toTaskDTO(task),
+      project: {
+        id: num(project.id),
+        name: project.name,
+        description: project.description ?? null,
+        agentPrompt: project.agentPrompt ?? null,
+        timezone: project.timezone,
+      },
+      topic: topic
+        ? {
+            id: num(topic.id),
+            name: topic.name,
+            prompt: topic.prompt ?? null,
+            expectedOutput: topic.expectedOutput ?? null,
+            formats: Array.isArray(topic.formats) ? topic.formats : [],
+          }
+        : null,
+      accounts: accounts.map((a) => ({
+        id: num(a.id),
+        name: a.name,
+        socialNetwork: a.socialNetwork,
+        category: a.category,
+        url: a.url ?? null,
+        postingDescription: a.postingDescription ?? null,
+      })),
+      variant: variant ? await variantDTO(variant) : null,
+      currentRevision: currentRevision ? toRevisionDTO(currentRevision) : null,
+      lastFeedback,
+    };
+  }
+
+  // -- content helpers -----------------------------------------------------------------------
+
+  async function nextRevisionNumber(t: Transaction, variantId: number) {
+    const max = (await VariantRevisionModel.max("number", { where: { variantId }, transaction: t })) as number | null;
+    return (Number(max) || 0) + 1;
+  }
+
+  async function createVariantWithRevision(
+    t: Transaction,
+    actor: Actor,
+    publication: PublicationModel,
+    accountId: number,
+    revisionInput: RevisionInput,
+    opts: { scheduledAt?: Date | null; submit: boolean; taskId?: number | null },
+  ): Promise<PostVariantModel> {
+    const rev = normalizeRevision(revisionInput);
+    const f = actorFields(actor);
+    const variant = await PostVariantModel.create(
+      {
+        publicationId: publication.id,
+        accountId,
+        content: rev.content,
+        mediaIds: rev.mediaIds,
+        scheduledAt: opts.scheduledAt ?? null,
+        status: "draft",
+        automationFlags: {},
+      },
+      { transaction: t },
+    );
+    const exists = await PublicationAccountModel.findOne({ where: { publicationId: publication.id, accountId }, transaction: t });
+    if (!exists) await PublicationAccountModel.create({ publicationId: publication.id, accountId }, { transaction: t });
+
+    const revision = await VariantRevisionModel.create(
+      {
+        variantId: variant.id,
+        number: 1,
+        content: rev.content,
+        title: rev.title ?? null,
+        mediaIds: rev.mediaIds,
+        authorType: f.actorType,
+        authorUserId: f.userId,
+        authorWorkerId: f.workerId,
+        note: rev.note ?? null,
+      },
+      { transaction: t },
+    );
+    variant.currentRevisionId = num(revision.id);
+    await variant.save({ transaction: t });
+    await journal(t, {
+      variantId: num(variant.id),
+      action: "created",
+      from: null,
+      to: "draft",
+      actor,
+      revisionId: num(revision.id),
+      taskId: opts.taskId,
+    });
+    if (opts.submit) await move(t, variant, "pending_review", actor, "submitted", { taskId: opts.taskId });
+    return variant;
+  }
+
+  // -- the service ---------------------------------------------------------------------------
+
+  const service: WorkflowService = {
+    // ---- tasks ----
+
+    async createTask(actor, input: CreateTaskInput) {
+      await assertProject(actor, input?.projectId);
+      const projectId = Number(input.projectId);
+      if (!TASK_TYPES.includes(input.type)) throw validation("Unknown task type", { type: input.type });
+      // Publish tasks come only from approve/retryPublish: nothing is published without a human approval.
+      if (input.type === "publish") throw validation("Publish tasks are created by approval, not directly", { type: input.type });
+      // Verify tasks come only from markScheduled (a post queued on the platform).
+      if (input.type === "verify") throw validation("Verify tasks are created when a post is scheduled, not directly", { type: input.type });
+      const title = nonEmpty(input.title, "title");
+      const accountIds = (input.accountIds ?? []).map(Number);
+      await assertAccounts(projectId, accountIds);
+      await assertTopic(projectId, input.topicId);
+      let publicationId = input.publicationId ?? null;
+      if (input.variantId != null) {
+        const { publication } = await loadVariant(actor, input.variantId);
+        if (num(publication.projectId) !== projectId) throw validation("Variant belongs to another project");
+        if (publicationId != null && Number(publicationId) !== num(publication.id)) throw validation("Variant is not in this publication");
+        publicationId = num(publication.id);
+      } else if (publicationId != null) {
+        const pub = await PublicationModel.findOne({ where: { id: publicationId, projectId } });
+        if (!pub) throw validation("Unknown publication for this project", { publicationId });
+      }
+      if (input.planId != null) {
+        const plan = await ContentPlanModel.findOne({ where: { id: input.planId, projectId } });
+        if (!plan) throw validation("Unknown plan for this project", { planId: input.planId });
+      }
+      if (input.assignedWorkerId != null) await assertAssignable(actor, Number(input.assignedWorkerId));
+      const payload: Record<string, unknown> = { ...(input.payload ?? {}) };
+      if (input.topicId != null) payload.topicId = Number(input.topicId);
+      if (input.formats) payload.formats = input.formats;
+
+      const task = await runTx((t) =>
+        insertTask(t, actor, {
+          projectId,
+          type: input.type,
+          title,
+          instructions: input.instructions ?? null,
+          planId: input.planId ?? null,
+          publicationId,
+          variantId: input.variantId ?? null,
+          accountIds,
+          payload,
+          runAt: input.runAt,
+          assignedWorkerId: input.assignedWorkerId ?? null,
+        }),
+      );
+      return toTaskDTO(task);
+    },
+
+    async listTasks(actor, filter = {}) {
+      const scope = await scopeOf(actor);
+      const where: Record<string | symbol, unknown> = {};
+      if (filter.projectId != null) {
+        if (scope && !scope.includes(Number(filter.projectId))) return { items: [], total: 0 };
+        where.projectId = Number(filter.projectId);
+      } else if (scope) {
+        where.projectId = { [Op.in]: scope };
+      }
+      if (filter.status?.length) where.status = { [Op.in]: filter.status.filter((s) => TASK_STATUSES.includes(s)) };
+      if (filter.type?.length) where.type = { [Op.in]: filter.type };
+      if (filter.workerId != null) where.workerId = filter.workerId;
+      const { limit, offset } = pageOf(filter.limit, filter.offset);
+      const { rows, count } = await AgentTaskModel.findAndCountAll({ where, order: [["runAt", "ASC"], ["id", "ASC"]], limit, offset });
+      return { items: rows.map(toTaskDTO), total: count };
+    },
+
+    async getTask(actor, taskId) {
+      return buildContext(await loadTask(actor, taskId));
+    },
+
+    async claimTask(actor, opts = {}) {
+      assertAgent(actor);
+      let scope = (await scopeOf(actor)) ?? null;
+      if (opts.projectId != null) {
+        if (scope && !scope.includes(Number(opts.projectId))) throw notFound("Project");
+        scope = [Number(opts.projectId)];
+      }
+      if (scope && scope.length === 0) return null;
+      const now = clock();
+      const lockedUntil = leaseUntil(now);
+      const where: Record<string | symbol, unknown> = {
+        status: "pending",
+        runAt: { [Op.lte]: now },
+        [Op.or]: [{ assignedWorkerId: null }, { assignedWorkerId: actor.workerId }],
+      };
+      if (scope) where.projectId = { [Op.in]: scope };
+      if (opts.types?.length) where.type = { [Op.in]: opts.types };
+
+      for (let round = 0; round < 5; round++) {
+        const candidates = await AgentTaskModel.findAll({ where, order: [["runAt", "ASC"], ["id", "ASC"]], limit: 10 });
+        if (candidates.length === 0) return null;
+        for (const candidate of candidates) {
+          const claimed = await runTx(async (t) => {
+            // Lock order variant → task, as in approve/addRevision/revokeApproval.
+            if (candidate.variantId != null) {
+              await PostVariantModel.findByPk(candidate.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+            }
+            if (!(await tryClaimTask(num(candidate.id), actor.workerId, now, lockedUntil, t))) return null;
+            const task = (await AgentTaskModel.findByPk(candidate.id, { transaction: t }))!;
+            return (await onClaimed(t, task, actor)) ? task : null;
+          });
+          if (claimed) return buildContext(await claimed.reload());
+        }
+      }
+      return null;
+    },
+
+    async heartbeat(actor, taskId) {
+      assertAgent(actor);
+      const task = await loadTask(actor, taskId);
+      const lockedUntil = leaseUntil(clock());
+      const [affected] = await runTx((t) =>
+        AgentTaskModel.update(
+          { lockedUntil, heartbeatAt: clock() },
+          { where: { id: task.id, status: "claimed", workerId: actor.workerId }, transaction: t },
+        ),
+      );
+      if (affected !== 1) throw new WorkflowError("LEASE_LOST", "This worker no longer holds the task", { taskId: num(task.id) });
+      return { lockedUntil: lockedUntil.toISOString() };
+    },
+
+    async completeTask(actor, taskId, result) {
+      assertActor(actor);
+      const task = await runTx(async (t) => {
+        const task = await loadTask(actor, taskId, t);
+        // Any actor, users included: a publish task ends only through markPublished/markFailed
+        // (a human also has markPublishedManually and cancelTask), which move the variant too.
+        // A bare "done" would leave the variant in publishing with no open task.
+        if (task.type === "publish") {
+          throw validation("A publish task is finished with publish.done / publish.failed", { taskId: num(task.id) });
+        }
+        assertHolder(actor, task);
+        if (task.type === "verify") {
+          await completeVerify(t, actor, task, result ?? {});
+          return task;
+        }
+        await finishTask(t, actor, task, { status: "done", result: result ?? {}, finishedAt: clock(), lockedUntil: null });
+        await returnGeneratingVariant(t, task, "task completed without submit", true);
+        return task;
+      });
+      return toTaskDTO(task);
+    },
+
+    async failTask(actor, taskId, error, opts = {}) {
+      assertActor(actor);
+      const message = nonEmpty(error, "error");
+      const task = await runTx(async (t) => {
+        const task = await loadTask(actor, taskId, t);
+        assertHolder(actor, task);
+        const retry = !!opts.retry && num(task.attempt) < num(task.maxAttempts);
+        await finishTask(
+          t,
+          actor,
+          task,
+          retry
+            ? { status: "pending", workerId: null, claimedAt: null, lockedUntil: null, lastError: message }
+            : { status: "failed", finishedAt: clock(), lockedUntil: null, lastError: message },
+        );
+        if (retry) await returnPublishingVariant(t, task, actor, `retry: ${message}`);
+        else await failPublishingVariant(t, task, actor, message);
+        await returnGeneratingVariant(t, task, retry ? `retry: ${message}` : `task failed: ${message}`, !retry);
+        return task;
+      });
+      return toTaskDTO(task);
+    },
+
+    async releaseTask(actor, taskId) {
+      assertAgent(actor);
+      const task = await runTx(async (t) => {
+        const task = await loadTask(actor, taskId, t);
+        assertHolder(actor, task);
+        await finishTask(t, actor, task, { status: "pending", workerId: null, claimedAt: null, lockedUntil: null });
+        await returnPublishingVariant(t, task, actor, "released");
+        await returnGeneratingVariant(t, task, "released", false);
+        return task;
+      });
+      return toTaskDTO(task);
+    },
+
+    async cancelTask(actor, taskId) {
+      assertHuman(actor);
+      const task = await runTx(async (t) => {
+        const task = await loadTask(actor, taskId, t);
+        assertHolder(actor, task);
+        await finishTask(t, actor, task, { status: "cancelled", finishedAt: clock(), lockedUntil: null });
+        await returnPublishingVariant(t, task, actor, "task cancelled");
+        await returnGeneratingVariant(t, task, "task cancelled", true);
+        return task;
+      });
+      return toTaskDTO(task);
+    },
+
+    async reassignTask(actor, taskId, workerId) {
+      assertHuman(actor);
+      const task = await runTx(async (t) => {
+        const task = await loadTask(actor, taskId, t);
+        assertHolder(actor, task);
+        if (workerId != null) await assertWorkerFor(actor, workerId, t);
+        const values: Record<string, unknown> = { assignedWorkerId: workerId ?? null };
+        const takeBack = task.status === "claimed" && numOrNull(task.workerId) !== (workerId ?? null);
+        if (takeBack) Object.assign(values, { status: "pending", workerId: null, claimedAt: null, lockedUntil: null });
+        await finishTask(t, actor, task, values);
+        if (takeBack) {
+          await returnPublishingVariant(t, task, actor, "reassigned");
+          await returnGeneratingVariant(t, task, "reassigned", false);
+        }
+        if (task.variantId != null) {
+          const variant = await PostVariantModel.findByPk(task.variantId, { transaction: t });
+          if (variant) {
+            await journal(t, {
+              variantId: num(variant.id),
+              action: "reassigned",
+              from: variant.status,
+              to: variant.status,
+              actor,
+              revisionId: numOrNull(variant.currentRevisionId),
+              taskId: num(task.id),
+              data: { workerId: workerId ?? null },
+            });
+          }
+        }
+        return task;
+      });
+      return toTaskDTO(task);
+    },
+
+    async expireLeases(now = clock()) {
+      const system: Actor = { type: "system" };
+      const expired = await AgentTaskModel.findAll({
+        where: { status: "claimed", lockedUntil: { [Op.lt]: now } },
+        order: [["id", "ASC"]],
+      });
+      let count = 0;
+      for (const candidate of expired) {
+        const done = await runTx(async (t) => {
+          const exhausted = num(candidate.attempt) >= num(candidate.maxAttempts);
+          const [affected] = await AgentTaskModel.update(
+            exhausted
+              ? { status: "failed", finishedAt: now, lockedUntil: null, lastError: "lease expired, no attempts left" }
+              : { status: "pending", workerId: null, claimedAt: null, lockedUntil: null, lastError: "lease expired" },
+            { where: { id: candidate.id, status: "claimed", lockedUntil: { [Op.lt]: now } }, transaction: t },
+          );
+          if (affected !== 1) return false;
+          const task = (await AgentTaskModel.findByPk(candidate.id, { transaction: t }))!;
+          if (exhausted) await failPublishingVariant(t, task, system, "Lease expired, no attempts left");
+          else await returnPublishingVariant(t, task, system, "lease expired");
+          await returnGeneratingVariant(t, task, exhausted ? "lease expired, no attempts left" : "lease expired", exhausted);
+          return true;
+        });
+        if (done) count++;
+      }
+      return count;
+    },
+
+    // ---- content ----
+
+    async createPublication(actor, input: CreatePublicationInput) {
+      await assertProject(actor, input?.projectId);
+      const projectId = Number(input.projectId);
+      const name = nonEmpty(input.name, "name");
+      if (!Array.isArray(input.variants) || input.variants.length === 0) throw validation("At least one variant is required");
+      const accountIds = input.variants.map((v) => Number(v.accountId));
+      if (new Set(accountIds).size !== accountIds.length) throw validation("One variant per account");
+      await assertAccounts(projectId, accountIds);
+      await assertTopic(projectId, input.topicId);
+      for (const v of input.variants) await assertMedia(projectId, normalizeRevision(v.revision).mediaIds);
+      if (input.taskId != null) {
+        const task = await loadTask(actor, input.taskId);
+        if (num(task.projectId) !== projectId) throw validation("Task belongs to another project");
+      }
+      const submit = input.submit !== false;
+
+      const publication = await runTx(async (t) => {
+        const publication = await PublicationModel.create(
+          { projectId, name, rubricId: input.topicId ?? null, scheduledAt: input.scheduledAt ?? null, status: "draft", statistics: {} },
+          { transaction: t },
+        );
+        for (const v of input.variants) {
+          await createVariantWithRevision(t, actor, publication, Number(v.accountId), v.revision, {
+            scheduledAt: v.scheduledAt ?? null,
+            submit,
+            taskId: input.taskId ?? null,
+          });
+        }
+        if (input.taskId != null) {
+          await AgentTaskModel.update(
+            { publicationId: publication.id },
+            { where: { id: input.taskId, publicationId: null }, transaction: t },
+          );
+        }
+        return publication;
+      });
+      return publicationDTO(publication);
+    },
+
+    async getPublication(actor, publicationId) {
+      const publication = await PublicationModel.findByPk(publicationId);
+      if (!publication) throw notFound("Publication");
+      try {
+        await assertProject(actor, num(publication.projectId));
+      } catch (e) {
+        if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Publication");
+        throw e;
+      }
+      return publicationDTO(publication);
+    },
+
+    async addVariant(actor, publicationId, accountId, revision, opts = {}) {
+      const pubDto = await service.getPublication(actor, publicationId);
+      await assertAccounts(pubDto.projectId, [accountId]);
+      await assertMedia(pubDto.projectId, normalizeRevision(revision).mediaIds);
+      const variant = await runTx(async (t) => {
+        const publication = (await PublicationModel.findByPk(publicationId, { transaction: t, lock: t.LOCK.UPDATE }))!;
+        const existing = await PostVariantModel.findOne({
+          where: { publicationId, accountId, status: { [Op.ne]: "cancelled" } },
+          transaction: t,
+        });
+        if (existing) throw new WorkflowError("CONFLICT", "This publication already has a variant for the account", { variantId: num(existing.id) });
+        return createVariantWithRevision(t, actor, publication, Number(accountId), revision, { submit: opts.submit !== false });
+      });
+      return variantDTO(variant);
+    },
+
+    async addRevision(actor, variantId, input, opts = {}) {
+      assertActor(actor);
+      const rev = normalizeRevision(input);
+      const revision = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        await assertMedia(num(publication.projectId), rev.mediaIds, t);
+        if (variant.status === "scheduled" && actor.type !== "user") {
+          throw new WorkflowError("CONFLICT", "The post is scheduled on the platform; ask the human (only a human can take it back)", {
+            variantId: num(variant.id),
+          });
+        }
+        const editable: VariantStatus[] = ["draft", "generating", "pending_review", "changes_requested", "approved", "scheduled"];
+        if (!editable.includes(variant.status)) throw invalidTransition(variant.status, variant.status, actorFields(actor).actorType);
+        if (variant.status === "approved" || variant.status === "scheduled") assertCan(variant, "pending_review", actorFields(actor).actorType);
+
+        if (opts.taskId != null) {
+          const task = await loadTask(actor, opts.taskId, t);
+          if (task.variantId != null && num(task.variantId) !== num(variant.id)) throw validation("Task is for another variant");
+          if (task.variantId == null && task.publicationId != null && num(task.publicationId) !== num(publication.id)) {
+            throw validation("Task is for another publication");
+          }
+          if (actor.type === "agent") assertHolder(actor, task);
+        }
+
+        const f = actorFields(actor);
+        const revision = await VariantRevisionModel.create(
+          {
+            variantId: variant.id,
+            number: await nextRevisionNumber(t, num(variant.id)),
+            content: rev.content,
+            title: rev.title ?? null,
+            mediaIds: rev.mediaIds,
+            authorType: f.actorType,
+            authorUserId: f.userId,
+            authorWorkerId: f.workerId,
+            note: rev.note ?? null,
+          },
+          { transaction: t },
+        );
+        variant.content = rev.content;
+        variant.mediaIds = rev.mediaIds;
+        variant.currentRevisionId = num(revision.id);
+        const data = { number: num(revision.number) };
+
+        if (variant.status === "approved" || variant.status === "scheduled") {
+          // Nothing unseen gets published: drop the approval and the scheduled publish task. A post
+          // queued on the platform is frozen: it has to be taken off it first (unschedule task).
+          const left = await leaveScheduled(t, actor, variant, publication, "a new revision reset the approval");
+          const cancelled = await cancelOpenTasks(t, num(variant.id), "new revision reset the approval", ["publish"]);
+          variant.approvedRevisionId = null;
+          variant.approvedAt = null;
+          variant.approvedByUserId = null;
+          await move(t, variant, "pending_review", actor, "revision_added", {
+            taskId: opts.taskId,
+            data: {
+              ...data,
+              approvalReset: true,
+              cancelledTaskIds: [...left.cancelledTaskIds, ...cancelled],
+              ...(left.unscheduleTaskId ? { unscheduleTaskId: left.unscheduleTaskId } : {}),
+            },
+          });
+        } else if (variant.status === "pending_review") {
+          await move(t, variant, "pending_review", actor, "revision_added", { taskId: opts.taskId, data });
+        } else {
+          await variant.save({ transaction: t });
+          await journal(t, {
+            variantId: num(variant.id),
+            action: "revision_added",
+            from: variant.status,
+            to: variant.status,
+            actor,
+            revisionId: num(revision.id),
+            taskId: opts.taskId,
+            data,
+          });
+        }
+        return revision;
+      });
+      return toRevisionDTO(revision);
+    },
+
+    async listRevisions(actor, variantId) {
+      await loadVariant(actor, variantId);
+      const rows = await VariantRevisionModel.findAll({ where: { variantId }, order: [["number", "ASC"]] });
+      return rows.map(toRevisionDTO);
+    },
+
+    async listEvents(actor, variantId) {
+      await loadVariant(actor, variantId);
+      const rows = await ReviewEventModel.findAll({ where: { variantId }, order: [["id", "ASC"]] });
+      return rows.map(toEventDTO);
+    },
+
+    async listVariants(actor, filter = {}) {
+      const scope = await scopeOf(actor);
+      const pubWhere: Record<string | symbol, unknown> = {};
+      if (filter.projectId != null) {
+        if (scope && !scope.includes(Number(filter.projectId))) return { items: [], total: 0 };
+        pubWhere.projectId = Number(filter.projectId);
+      } else if (scope) {
+        pubWhere.projectId = { [Op.in]: scope };
+      }
+      const where: Record<string | symbol, unknown> = {};
+      if (filter.status?.length) where.status = { [Op.in]: filter.status };
+      if (filter.accountId != null) where.accountId = filter.accountId;
+      if (filter.needsHuman != null) where.needsHuman = filter.needsHuman;
+      const { limit, offset } = pageOf(filter.limit, filter.offset);
+      const { rows, count } = await PostVariantModel.findAndCountAll({
+        where,
+        include: [{ model: PublicationModel, as: "publication", attributes: [], where: pubWhere, required: true }],
+        order: [["id", "DESC"]],
+        limit,
+        offset,
+      });
+      return { items: await variantDTOs(rows), total: count };
+    },
+
+    async setVariantSchedule(actor, variantId, scheduledAt) {
+      assertActor(actor);
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        if (["published", "cancelled", "rejected", "publishing"].includes(variant.status)) {
+          throw new WorkflowError("INVALID_TRANSITION", `Cannot reschedule a ${variant.status} variant`);
+        }
+        const queuedBySender = variant.status === "scheduled" && (await publishModeOf(numOrNull(variant.accountId), t)) === "openpost";
+        if (variant.status === "scheduled" && !queuedBySender) {
+          throw new WorkflowError("INVALID_TRANSITION", "The post is queued on the platform; revoke the approval to change its time");
+        }
+        if (queuedBySender) assertNotSending(variant);
+        variant.scheduledAt = scheduledAt ?? null;
+        if (queuedBySender) variant.platformScheduledAt = maxDate(clock(), variant.scheduledAt ?? publication.scheduledAt);
+        await variant.save({ transaction: t });
+        const pending = await AgentTaskModel.findAll({
+          where: { variantId: variant.id, type: "publish", status: "pending" },
+          transaction: t,
+        });
+        const runAt = maxDate(clock(), variant.scheduledAt ?? publication.scheduledAt);
+        for (const task of pending) await task.update({ runAt }, { transaction: t });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    // ---- review ----
+
+    async submitForReview(actor, variantId, opts = {}) {
+      assertActor(actor);
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        if (variant.currentRevisionId == null) throw validation("Variant has no revision to submit");
+        let task: AgentTaskModel | null = null;
+        if (opts.taskId != null) {
+          task = await loadTask(actor, opts.taskId, t);
+          if (task.variantId != null && num(task.variantId) !== num(variant.id)) throw validation("Task is for another variant");
+          if (task.variantId == null && task.publicationId != null && num(task.publicationId) !== num(publication.id)) {
+            throw validation("Task is for another publication");
+          }
+          if (OPEN_TASK.includes(task.status)) assertHolder(actor, task);
+        }
+        if (variant.status !== "pending_review") {
+          await move(t, variant, "pending_review", actor, "submitted", { taskId: opts.taskId, comment: opts.comment ?? null });
+        }
+        // A task dedicated to this variant is answered by the submit; a multi-account generate task is closed by completeTask.
+        if (task && OPEN_TASK.includes(task.status) && task.variantId != null) {
+          await finishTask(t, actor, task, {
+            status: "done",
+            finishedAt: clock(),
+            lockedUntil: null,
+            result: { variantId: num(variant.id), revisionId: numOrNull(variant.currentRevisionId) },
+          });
+        }
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async approve(actor, variantId, expectedRevisionId, comment) {
+      assertHuman(actor);
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        assertCan(variant, "approved", "user");
+        if (variant.currentRevisionId == null || num(variant.currentRevisionId) !== Number(expectedRevisionId)) {
+          throw new WorkflowError("CONFLICT", "The variant has a newer revision than the one reviewed", {
+            currentRevisionId: numOrNull(variant.currentRevisionId),
+            expectedRevisionId,
+          });
+        }
+        // What the human saw is what gets published: every media file of the revision is uploaded.
+        const revision = await VariantRevisionModel.findOne({ where: { id: variant.currentRevisionId, variantId: variant.id }, transaction: t });
+        if (!revision) throw notFound("Revision");
+        const mediaIds = jsonArray(revision.mediaIds).map(Number);
+        try {
+          await assertMedia(num(publication.projectId), mediaIds, t);
+        } catch (e) {
+          if (e instanceof WorkflowError && e.code === "VALIDATION") {
+            throw validation("The revision references media that is not uploaded yet", { mediaIds });
+          }
+          throw e;
+        }
+        const now = clock();
+        variant.approvedRevisionId = num(variant.currentRevisionId);
+        variant.approvedAt = now;
+        variant.approvedByUserId = actor.userId;
+        variant.errorReason = null;
+        variant.needsHuman = false;
+        await cancelOpenTasks(t, num(variant.id), "superseded by approval");
+        if ((await publishModeOf(numOrNull(variant.accountId), t)) === "openpost") {
+          // OpenPost posts it itself: no agent publish task; approved → scheduled in the sender's queue.
+          await move(t, variant, "approved", actor, "approved", { comment: comment ?? null });
+          await queueForSender(t, variant, publication, actor);
+          return variant;
+        }
+        const task = await createPublishTask(t, actor, variant, publication, {
+          runAt: maxDate(now, variant.scheduledAt ?? publication.scheduledAt),
+        });
+        await move(t, variant, "approved", actor, "approved", { comment: comment ?? null, taskId: num(task.id) });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async requestChanges(actor, variantId, comment) {
+      assertHuman(actor);
+      const text = nonEmpty(comment, "comment");
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        assertCan(variant, "changes_requested", "user");
+        await cancelOpenTasks(t, num(variant.id), "superseded by change request");
+        const task = await insertTask(t, actor, {
+          projectId: num(publication.projectId),
+          type: "revise",
+          title: `Доработка: ${publication.name} — ${await accountName(numOrNull(variant.accountId), t)}`,
+          instructions: text,
+          publicationId: num(publication.id),
+          variantId: num(variant.id),
+          accountIds: variant.accountId == null ? [] : [num(variant.accountId)],
+          payload: { revisionId: numOrNull(variant.currentRevisionId), topicId: numOrNull(publication.rubricId) },
+        });
+        await move(t, variant, "changes_requested", actor, "changes_requested", { comment: text, taskId: num(task.id) });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async reject(actor, variantId, opts = {}) {
+      assertHuman(actor);
+      const comment = typeof opts.comment === "string" && opts.comment.trim() ? opts.comment.trim() : null;
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        assertCan(variant, "rejected", "user");
+        await cancelOpenTasks(t, num(variant.id), "variant rejected");
+        await move(t, variant, "rejected", actor, "rejected", { comment });
+        if (opts.redo) {
+          const task = await insertTask(t, actor, {
+            projectId: num(publication.projectId),
+            type: "generate",
+            title: `Заново: ${publication.name} — ${await accountName(numOrNull(variant.accountId), t)}`,
+            instructions: comment,
+            publicationId: num(publication.id),
+            variantId: num(variant.id),
+            accountIds: variant.accountId == null ? [] : [num(variant.accountId)],
+            payload: { redo: true, rejectedRevisionId: numOrNull(variant.currentRevisionId), topicId: numOrNull(publication.rubricId) },
+          });
+          await move(t, variant, "generating", actor, "redo_requested", { comment, taskId: num(task.id) });
+        }
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async revokeApproval(actor, variantId, comment) {
+      assertHuman(actor);
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        if (variant.status !== "approved" && variant.status !== "scheduled") throw invalidTransition(variant.status, "pending_review", "user");
+        const left = await leaveScheduled(t, actor, variant, publication, "approval revoked");
+        const cancelled = await cancelOpenTasks(t, num(variant.id), "approval revoked", ["publish"]);
+        variant.approvedRevisionId = null;
+        variant.approvedAt = null;
+        variant.approvedByUserId = null;
+        await move(t, variant, "pending_review", actor, "approval_revoked", {
+          comment: comment ?? null,
+          data: {
+            cancelledTaskIds: [...left.cancelledTaskIds, ...cancelled],
+            ...(left.unscheduleTaskId ? { unscheduleTaskId: left.unscheduleTaskId } : {}),
+          },
+        });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async addComment(actor, variantId, comment) {
+      assertActor(actor);
+      const text = nonEmpty(comment, "comment");
+      const event = await runTx(async (t) => {
+        const { variant } = await loadVariant(actor, variantId, t);
+        return journal(t, {
+          variantId: num(variant.id),
+          action: "commented",
+          from: variant.status,
+          to: variant.status,
+          actor,
+          revisionId: numOrNull(variant.currentRevisionId),
+          comment: text,
+        });
+      });
+      return toEventDTO(event) as ReviewEventDTO;
+    },
+
+    // ---- publish ----
+
+    async markPublished(actor, variantId, result: PublishResultInput, opts = {}) {
+      assertActor(actor);
+      const externalUrl = nonEmpty(result?.externalUrl, "externalUrl");
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        if (result.screenshotMediaId != null) await assertMedia(num(publication.projectId), [result.screenshotMediaId], t);
+        const actorType = actorFields(actor).actorType;
+        assertCan(variant, "published", actorType);
+        const now = clock();
+        const resultData = { externalUrl, screenshotMediaId: result.screenshotMediaId ?? null };
+        let taskId: number | null = null;
+        if (actor.type === "agent") {
+          // publishing: the publish task; scheduled (agent-queued on the platform): the verify task.
+          const task = await heldPublishTask(t, actor, variant, opts.taskId);
+          taskId = num(task.id);
+          await finishTask(t, actor, task, { status: "done", finishedAt: now, lockedUntil: null, result: resultData });
+        } else {
+          if (variant.status === "scheduled") assertNotSending(variant);
+          const open = await openTasksOf(t, num(variant.id), ["publish", "verify"]);
+          for (const task of open) {
+            await task.update({ status: "done", finishedAt: now, lockedUntil: null, result: { ...resultData, byUserId: actorFields(actor).userId } }, { transaction: t });
+            taskId = num(task.id);
+          }
+        }
+        const manual = variant.status !== "publishing" && variant.status !== "scheduled";
+        variant.externalUrl = externalUrl;
+        variant.screenshotMediaId = result.screenshotMediaId ?? null;
+        variant.publishedAt = result.publishedAt ?? now;
+        variant.errorReason = null;
+        variant.needsHuman = false;
+        await move(t, variant, "published", actor, manual ? "manual_published" : "published", { taskId, data: resultData });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async markScheduled(actor, variantId, input: ScheduledInput, opts) {
+      assertAgent(actor);
+      const scheduledFor = input?.scheduledFor instanceof Date ? input.scheduledFor : null;
+      if (!scheduledFor || Number.isNaN(scheduledFor.getTime())) throw validation("scheduledFor must be a date", { field: "scheduledFor" });
+      if (opts?.taskId == null) throw validation("taskId is required (the publish task you hold)", { field: "taskId" });
+      const externalUrl = typeof input.externalUrl === "string" && input.externalUrl.trim() ? input.externalUrl.trim() : null;
+      const note = typeof input.note === "string" && input.note.trim() ? input.note.trim() : null;
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        if (input.screenshotMediaId != null) await assertMedia(num(publication.projectId), [input.screenshotMediaId], t);
+        assertCan(variant, "scheduled", "agent");
+        const task = await heldPublishTask(t, actor, variant, opts.taskId);
+        const now = clock();
+        await finishTask(t, actor, task, {
+          status: "done",
+          finishedAt: now,
+          lockedUntil: null,
+          result: { scheduledFor: scheduledFor.toISOString(), externalUrl, screenshotMediaId: input.screenshotMediaId ?? null, note },
+        });
+        variant.platformScheduledAt = scheduledFor;
+        if (externalUrl) variant.externalUrl = externalUrl;
+        if (input.screenshotMediaId != null) variant.screenshotMediaId = input.screenshotMediaId;
+        variant.errorReason = null;
+        variant.needsHuman = false;
+        // Check after the platform's time (+ grace); a time already past is checked right away.
+        const runAt = scheduledFor.getTime() <= now.getTime() ? now : new Date(scheduledFor.getTime() + verifyGraceMs());
+        const verify = await insertTask(t, actor, {
+          projectId: num(publication.projectId),
+          type: "verify",
+          title: `Проверка: ${publication.name} — ${await accountName(numOrNull(variant.accountId), t)}`,
+          instructions:
+            `Проверьте, что пост вышел на площадке (был запланирован на ${scheduledFor.toISOString()}` +
+            `${externalUrl ? `, ${externalUrl}` : ""}). Вышел — openpost.publish.done со ссылкой на пост (и скриншотом); ` +
+            "не вышел — openpost.publish.failed с причиной.",
+          publicationId: num(publication.id),
+          variantId: num(variant.id),
+          accountIds: variant.accountId == null ? [] : [num(variant.accountId)],
+          payload: {
+            scheduledFor: scheduledFor.toISOString(),
+            externalUrl,
+            revisionId: numOrNull(variant.approvedRevisionId),
+            publishTaskId: num(task.id),
+          },
+          runAt,
+          assignedWorkerId: numOrNull(task.assignedWorkerId),
+        });
+        await move(t, variant, "scheduled", actor, "scheduled", {
+          taskId: num(task.id),
+          comment: note,
+          data: {
+            scheduledFor: scheduledFor.toISOString(),
+            externalUrl,
+            screenshotMediaId: input.screenshotMediaId ?? null,
+            verifyTaskId: num(verify.id),
+            verifyAt: runAt.toISOString(),
+          },
+        });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async markFailed(actor, variantId, reason, opts = {}) {
+      assertActor(actor);
+      const text = nonEmpty(reason, "reason");
+      const variant = await runTx(async (t) => {
+        const { variant } = await loadVariant(actor, variantId, t);
+        assertCan(variant, "failed", actorFields(actor).actorType);
+        const now = clock();
+        let taskId: number | null = null;
+        if (actor.type === "agent") {
+          const task = await heldPublishTask(t, actor, variant, opts.taskId);
+          taskId = num(task.id);
+          await finishTask(t, actor, task, { status: "failed", finishedAt: now, lockedUntil: null, lastError: text });
+        } else {
+          for (const task of await openTasksOf(t, num(variant.id), ["publish", "verify"])) {
+            await task.update({ status: "failed", finishedAt: now, lockedUntil: null, lastError: text }, { transaction: t });
+            taskId = num(task.id);
+          }
+        }
+        variant.errorReason = text;
+        variant.needsHuman = opts.needsHuman ?? true;
+        await move(t, variant, "failed", actor, "publish_failed", { comment: text, taskId, data: { needsHuman: variant.needsHuman } });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async retryPublish(actor, variantId, opts = {}) {
+      assertHuman(actor);
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        assertCan(variant, "publishing", "user");
+        if (opts.workerId != null) await assertWorkerFor(actor, opts.workerId, t);
+        await cancelOpenTasks(t, num(variant.id), "superseded by retry", ["publish"]);
+        if ((await publishModeOf(numOrNull(variant.accountId), t)) === "openpost") {
+          // OpenPost's sender retries now. failed → scheduled is not an edge of VARIANT_TRANSITIONS, so
+          // the retry goes failed → publishing (user) with no agent task: the sender also picks up
+          // `publishing` variants of openpost accounts that have no open publish task (./sender.ts).
+          const previousError = variant.errorReason;
+          variant.errorReason = null;
+          variant.needsHuman = false;
+          variant.platformScheduledAt = clock();
+          setSendMarker(variant, null);
+          await move(t, variant, "publishing", actor, "publish_started", {
+            data: { retry: true, previousError, sender: "openpost", scheduledFor: variant.platformScheduledAt.toISOString() },
+          });
+          return variant;
+        }
+        const task = await createPublishTask(t, actor, variant, publication, {
+          runAt: clock(),
+          assignedWorkerId: opts.workerId ?? null,
+          retry: true,
+        });
+        const previousError = variant.errorReason;
+        variant.errorReason = null;
+        variant.needsHuman = false;
+        await move(t, variant, "publishing", actor, "publish_started", {
+          taskId: num(task.id),
+          data: { retry: true, previousError, assignedWorkerId: opts.workerId ?? null },
+        });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async markPublishedManually(actor, variantId, result) {
+      assertHuman(actor);
+      const externalUrl = nonEmpty(result?.externalUrl, "externalUrl");
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        if (variant.status !== "approved" && variant.status !== "failed" && variant.status !== "scheduled") {
+          throw invalidTransition(variant.status, "published", "user");
+        }
+        if (variant.status === "scheduled") assertNotSending(variant);
+        if (result.screenshotMediaId != null) await assertMedia(num(publication.projectId), [result.screenshotMediaId], t);
+        const now = clock();
+        const cancelled = await cancelOpenTasks(t, num(variant.id), "published manually", ["publish", "verify"]);
+        setSendMarker(variant, null);
+        variant.externalUrl = externalUrl;
+        variant.screenshotMediaId = result.screenshotMediaId ?? null;
+        variant.publishedAt = result.publishedAt ?? now;
+        variant.errorReason = null;
+        variant.needsHuman = false;
+        await move(t, variant, "published", actor, "manual_published", {
+          data: { externalUrl, screenshotMediaId: variant.screenshotMediaId, cancelledTaskIds: cancelled },
+        });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async cancelVariant(actor, variantId, comment) {
+      assertHuman(actor);
+      const variant = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        assertCan(variant, "cancelled", "user");
+        const left = await leaveScheduled(t, actor, variant, publication, "variant cancelled");
+        const cancelled = await cancelOpenTasks(t, num(variant.id), "variant cancelled");
+        await move(t, variant, "cancelled", actor, "cancelled", {
+          comment: comment ?? null,
+          data: {
+            cancelledTaskIds: [...left.cancelledTaskIds, ...cancelled],
+            ...(left.unscheduleTaskId ? { unscheduleTaskId: left.unscheduleTaskId } : {}),
+          },
+        });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+  };
+
+  return service;
+}

@@ -1,0 +1,502 @@
+import { Op } from "sequelize";
+import { AccountModel } from "../../models/Account.js";
+import { AgentWorkerModel } from "../../models/AgentWorker.js";
+import { MediaFileModel } from "../../models/MediaFile.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
+import { PublicationModel } from "../../models/Publication.js";
+import { ReviewEventModel } from "../../models/ReviewEvent.js";
+import { RubricModel } from "../../models/Rubric.js";
+import { VariantRevisionModel } from "../../models/VariantRevision.js";
+import {
+  CONTENT_FORMATS,
+  TASK_STATUSES,
+  TASK_TYPES,
+  VARIANT_STATUSES,
+  type ReviewAction,
+} from "../../models/enums.js";
+import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
+import { notFound, type CreateTaskInput, type PublicationDTO, type RevisionDTO, type TaskContext, type TaskDTO, type UserActor, type VariantDTO } from "../../services/workflow/contracts.js";
+import { iso, num, numOrNull, toEventDTO, toRevisionDTO } from "../../services/workflow/dto.js";
+import { variantDTOsFor } from "../../services/workflow/WorkflowServiceImpl.js";
+import {
+  authed,
+  date,
+  defined,
+  id,
+  ids,
+  invalid,
+  listOf,
+  oneOf,
+  optId,
+  services,
+  str,
+  type Resolver,
+  type V2Context,
+} from "./context.js";
+import { accountDTO, topicDTO } from "./mappers.js";
+
+const wf = () => services().workflow;
+
+/** Per-request memo for lookups repeated by field resolvers (a publication shared by its variants). */
+function memo<T>(context: V2Context, key: string, load: () => Promise<T>): Promise<T> {
+  const ctx = context as V2Context & { __openpostV2Memo?: Map<string, Promise<unknown>> };
+  const cache = (ctx.__openpostV2Memo ??= new Map());
+  if (!cache.has(key)) cache.set(key, load());
+  return cache.get(key) as Promise<T>;
+}
+
+const publicationRow = (context: V2Context, publicationId: number) =>
+  memo(context, `pub:${publicationId}`, () => PublicationModel.findByPk(publicationId));
+
+function publicationInfo(row: PublicationModel) {
+  return {
+    id: num(row.id),
+    projectId: num(row.projectId),
+    name: row.name,
+    topicId: numOrNull(row.rubricId),
+    scheduledAt: iso(row.scheduledAt),
+  };
+}
+
+/** One variant through the service (access-checked via its publication). */
+async function variantById(actor: UserActor, variantId: number): Promise<VariantDTO> {
+  const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId"] });
+  if (!row) throw notFound("Variant");
+  let publication: PublicationDTO;
+  try {
+    publication = await wf().getPublication(actor, num(row.publicationId));
+  } catch {
+    throw notFound("Variant");
+  }
+  const variant = publication.variants.find((v) => v.id === variantId);
+  if (!variant) throw notFound("Variant");
+  return variant;
+}
+
+/** VariantDTOs for rows read directly (calendar), same shape as the service's. */
+const variantDTOsOf = (rows: PostVariantModel[]): Promise<VariantDTO[]> => variantDTOsFor(rows);
+
+function revisionInput(args: Record<string, unknown>) {
+  const content = str(args.content, "content");
+  if (content == null) throw invalid("content is required", { field: "content" });
+  return {
+    content,
+    title: str(args.title, "title", { max: 255, nullable: true }) ?? null,
+    mediaIds: ids(args.mediaIds, "mediaIds") ?? [],
+    note: str(args.note, "note", { nullable: true }) ?? null,
+  };
+}
+
+function page(args: { limit?: unknown; offset?: unknown }, def = 50, max = 500) {
+  const limit = Math.max(1, Math.min(Number(args.limit ?? def) || def, max));
+  const offset = Math.max(0, Number(args.offset ?? 0) || 0);
+  return { limit, offset };
+}
+
+const NOTIFICATION_KINDS = ["submitted", "publish_failed", "published", "manual_published"] as const satisfies readonly ReviewAction[];
+
+// ---- queries -------------------------------------------------------------------------------
+
+export const contentQueries: Record<string, Resolver> = {
+  tasks: authed(async (actor, args) => {
+    const f = (args.filter ?? {}) as Record<string, unknown>;
+    return wf().listTasks(actor, {
+      projectId: optId(f.projectId, "projectId") ?? undefined,
+      status: listOf(f.status, TASK_STATUSES, "status"),
+      type: listOf(f.type, TASK_TYPES, "type"),
+      workerId: optId(f.workerId, "workerId") ?? undefined,
+      limit: (f.limit as number | undefined) ?? undefined,
+      offset: (f.offset as number | undefined) ?? undefined,
+    });
+  }),
+
+  task: authed((actor, args) => wf().getTask(actor, id(args.id))),
+
+  reviewQueue: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await services().access.assertProject(actor, projectId);
+    const f = (args.filter ?? {}) as Record<string, unknown>;
+    const { limit, offset } = page(f, 100);
+    const { items, total } = await wf().listVariants(actor, {
+      projectId,
+      status: ["pending_review"],
+      accountId: optId(f.accountId, "accountId") ?? undefined,
+      limit,
+      offset,
+    });
+    const topicId = optId(f.topicId, "topicId");
+    const order: number[] = [];
+    const byPub = new Map<number, VariantDTO[]>();
+    // Longest waiting first: the service lists newest first.
+    for (const v of [...items].reverse()) {
+      if (!byPub.has(v.publicationId)) {
+        byPub.set(v.publicationId, []);
+        order.push(v.publicationId);
+      }
+      byPub.get(v.publicationId)!.push(v);
+    }
+    const groups = [];
+    for (const publicationId of order) {
+      const publication = await wf().getPublication(actor, publicationId);
+      if (topicId != null && publication.topicId !== topicId) continue;
+      groups.push({ publication, variants: byPub.get(publicationId)! });
+    }
+    return { groups, total };
+  }),
+
+  publication: authed((actor, args) => wf().getPublication(actor, id(args.id))),
+
+  publications: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await services().access.assertProject(actor, projectId);
+    const { limit, offset } = page(args, 50, 200);
+    const { rows, count } = await PublicationModel.findAndCountAll({
+      where: { projectId },
+      attributes: ["id"],
+      order: [["id", "DESC"]],
+      limit,
+      offset,
+    });
+    const items = [];
+    for (const row of rows) items.push(await wf().getPublication(actor, num(row.id)));
+    return { items, total: count };
+  }),
+
+  variant: authed((actor, args) => variantById(actor, id(args.id))),
+
+  variants: authed(async (actor, args) => {
+    const f = (args.filter ?? {}) as Record<string, unknown>;
+    const needsHuman = f.needsHuman;
+    return wf().listVariants(actor, {
+      projectId: optId(f.projectId, "projectId") ?? undefined,
+      status: listOf(f.status, VARIANT_STATUSES, "status"),
+      accountId: optId(f.accountId, "accountId") ?? undefined,
+      needsHuman: typeof needsHuman === "boolean" ? needsHuman : undefined,
+      limit: (f.limit as number | undefined) ?? undefined,
+      offset: (f.offset as number | undefined) ?? undefined,
+    });
+  }),
+
+  calendar: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await services().access.assertProject(actor, projectId);
+    const from = date(args.from, "from");
+    const to = date(args.to, "to");
+    if (!from || !to) throw invalid("from and to are required", { field: "from" });
+    if (to.getTime() <= from.getTime()) throw invalid("to must be after from", { field: "to" });
+    if (to.getTime() - from.getTime() > 400 * 24 * 3600 * 1000) throw invalid("Range is limited to 400 days", { field: "to" });
+    const range = { [Op.gte]: from, [Op.lt]: to };
+    const where: Record<string | symbol, unknown> = {
+      [Op.or]: [
+        { scheduledAt: range },
+        { publishedAt: range },
+        { scheduledAt: null, "$publication.scheduled_at$": range },
+        // Queued on the platform / in OpenPost's sender: shown at the time it goes out.
+        { status: "scheduled", platformScheduledAt: range },
+      ],
+    };
+    const status = listOf(args.status, VARIANT_STATUSES, "status");
+    if (status?.length) where.status = { [Op.in]: status };
+    const accountId = optId(args.accountId, "accountId");
+    if (accountId != null) where.accountId = accountId;
+    const rows = await PostVariantModel.findAll({
+      where,
+      include: [{ model: PublicationModel, as: "publication", attributes: [], where: { projectId }, required: true }],
+      order: [["id", "ASC"]],
+      limit: 2000,
+    });
+    return variantDTOsOf(rows);
+  }),
+
+  notifications: authed(async (actor, args) => {
+    const limit = Math.max(1, Math.min(Number(args.limit ?? 30) || 30, 200));
+    const since = date(args.since, "since");
+    const kinds = listOf(args.kinds, NOTIFICATION_KINDS, "kinds") ?? [...NOTIFICATION_KINDS];
+    let scope = await services().access.projectIdsFor(actor);
+    const projectId = optId(args.projectId, "projectId");
+    if (projectId != null) {
+      if (scope && !scope.includes(projectId)) return [];
+      scope = [projectId];
+    }
+    if (scope && !scope.length) return [];
+    const where: Record<string, unknown> = { action: { [Op.in]: kinds } };
+    if (since) where.createdAt = { [Op.gt]: since };
+    const rows = await ReviewEventModel.findAll({
+      where,
+      include: [
+        {
+          model: PostVariantModel,
+          as: "variant",
+          attributes: ["id", "accountId", "publicationId"],
+          required: true,
+          include: [
+            {
+              model: PublicationModel,
+              as: "publication",
+              attributes: ["id", "name", "projectId"],
+              required: true,
+              ...(scope ? { where: { projectId: { [Op.in]: scope } } } : {}),
+            },
+            { model: AccountModel, as: "account", attributes: ["id", "name", "socialNetwork"], required: false },
+          ],
+        },
+      ],
+      order: [["id", "DESC"]],
+      limit,
+    });
+    return rows.map((e) => {
+      const variant = e.variant!;
+      const publication = variant.publication!;
+      return {
+        id: num(e.id),
+        kind: e.action,
+        createdAt: iso(e.createdAt)!,
+        projectId: num(publication.projectId),
+        publicationId: num(publication.id),
+        publicationName: publication.name,
+        variantId: num(variant.id),
+        accountId: numOrNull(variant.accountId),
+        accountName: variant.account?.name ?? null,
+        socialNetwork: variant.account?.socialNetwork ?? null,
+        comment: e.comment ?? null,
+        actorType: e.actorType,
+      };
+    });
+  }),
+};
+
+// ---- mutations -----------------------------------------------------------------------------
+
+export const contentMutations: Record<string, Resolver> = {
+  createTask: authed(async (actor, args) => {
+    const input = (args.input ?? {}) as Record<string, unknown>;
+    const instructions = str(input.instructions, "instructions", { nullable: true }) ?? null;
+    let title = str(input.title, "title", { max: 255, nullable: true })?.trim() || "";
+    if (!title && instructions?.trim()) {
+      const line = instructions.trim().split("\n")[0];
+      title = line.length > 80 ? `${line.slice(0, 79)}…` : line;
+    }
+    if (!title) throw invalid("title or instructions is required", { field: "title" });
+    const publishAt = date(input.publishAt, "publishAt");
+    const references = input.references;
+    if (references != null && (!Array.isArray(references) || references.some((r) => typeof r !== "string"))) {
+      throw invalid("references must be a list of strings", { field: "references" });
+    }
+    const referenceMediaIds = ids(input.referenceMediaIds, "referenceMediaIds");
+    const payload: Record<string, unknown> = defined({
+      publishAt: publishAt ? publishAt.toISOString() : undefined,
+      references: (references as string[] | null | undefined)?.length ? references : undefined,
+      referenceMediaIds: referenceMediaIds?.length ? referenceMediaIds : undefined,
+    });
+    const task: CreateTaskInput = {
+      projectId: id(input.projectId, "projectId"),
+      type: oneOf(input.type, TASK_TYPES, "type") ?? "generate",
+      title,
+      instructions,
+      accountIds: ids(input.accountIds, "accountIds") ?? [],
+      topicId: optId(input.topicId, "topicId") ?? null,
+      formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
+      runAt: date(input.runAt, "runAt") ?? undefined,
+      assignedWorkerId: optId(input.assignedWorkerId, "assignedWorkerId") ?? null,
+      publicationId: optId(input.publicationId, "publicationId") ?? null,
+      variantId: optId(input.variantId, "variantId") ?? null,
+      payload,
+    };
+    return wf().createTask(actor, task);
+  }),
+
+  cancelTask: authed((actor, args) => wf().cancelTask(actor, id(args.id))),
+  reassignTask: authed((actor, args) => wf().reassignTask(actor, id(args.id), optId(args.workerId, "workerId") ?? null)),
+  completeTask: authed((actor, args) => {
+    const result = args.result;
+    if (result != null && (typeof result !== "object" || Array.isArray(result))) throw invalid("result must be an object", { field: "result" });
+    return wf().completeTask(actor, id(args.id), (result as Record<string, unknown> | null) ?? undefined);
+  }),
+
+  approveVariant: authed((actor, args) =>
+    wf().approve(actor, id(args.variantId, "variantId"), id(args.expectedRevisionId, "expectedRevisionId"), str(args.comment, "comment", { nullable: true }) ?? undefined),
+  ),
+  requestChanges: authed((actor, args) => {
+    const comment = str(args.comment, "comment")?.trim();
+    if (!comment) throw invalid("comment is required", { field: "comment" });
+    return wf().requestChanges(actor, id(args.variantId, "variantId"), comment);
+  }),
+  rejectVariant: authed((actor, args) =>
+    wf().reject(actor, id(args.variantId, "variantId"), {
+      comment: str(args.comment, "comment", { nullable: true }) ?? undefined,
+      redo: args.redo === true,
+    }),
+  ),
+  revokeApproval: authed((actor, args) =>
+    wf().revokeApproval(actor, id(args.variantId, "variantId"), str(args.comment, "comment", { nullable: true }) ?? undefined),
+  ),
+  submitVariant: authed((actor, args) =>
+    wf().submitForReview(actor, id(args.variantId, "variantId"), { comment: str(args.comment, "comment", { nullable: true }) ?? undefined }),
+  ),
+
+  saveVariantRevision: authed(async (actor, args) => {
+    const variantId = id(args.variantId, "variantId");
+    const revision = await wf().addRevision(actor, variantId, revisionInput(args));
+    let variant: VariantDTO;
+    if (args.approve === true) {
+      // «Сохранить и утвердить»: a draft / changes_requested variant goes through pending_review first.
+      const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "status"] });
+      if (row && row.status !== "pending_review") await wf().submitForReview(actor, variantId);
+      variant = await wf().approve(actor, variantId, revision.id);
+    } else {
+      variant = await variantById(actor, variantId);
+    }
+    return { revision, variant };
+  }),
+
+  addVariantComment: authed((actor, args) => {
+    const comment = str(args.comment, "comment")?.trim();
+    if (!comment) throw invalid("comment is required", { field: "comment" });
+    return wf().addComment(actor, id(args.variantId, "variantId"), comment);
+  }),
+
+  createPublication: authed((actor, args) => {
+    const input = (args.input ?? {}) as Record<string, unknown>;
+    const name = str(input.name, "name", { max: 255 })?.trim();
+    if (!name) throw invalid("name is required", { field: "name" });
+    if (!Array.isArray(input.variants) || !input.variants.length) throw invalid("variants are required", { field: "variants" });
+    return wf().createPublication(actor, {
+      projectId: id(input.projectId, "projectId"),
+      name,
+      topicId: optId(input.topicId, "topicId") ?? null,
+      scheduledAt: date(input.scheduledAt, "scheduledAt") ?? null,
+      submit: input.submit === true,
+      variants: (input.variants as Array<Record<string, unknown>>).map((v) => ({
+        accountId: id(v.accountId, "accountId"),
+        scheduledAt: date(v.scheduledAt, "scheduledAt") ?? null,
+        revision: revisionInput(v),
+      })),
+    });
+  }),
+
+  addVariant: authed((actor, args) =>
+    wf().addVariant(actor, id(args.publicationId, "publicationId"), id(args.accountId, "accountId"), revisionInput(args), {
+      submit: args.submit === true,
+    }),
+  ),
+
+  setVariantSchedule: authed((actor, args) =>
+    wf().setVariantSchedule(actor, id(args.variantId, "variantId"), date(args.scheduledAt, "scheduledAt") ?? null),
+  ),
+
+  retryPublish: authed((actor, args) =>
+    wf().retryPublish(actor, id(args.variantId, "variantId"), { workerId: optId(args.workerId, "workerId") ?? null }),
+  ),
+
+  markPublishedManually: authed((actor, args) => {
+    const externalUrl = str(args.externalUrl, "externalUrl")?.trim();
+    if (!externalUrl) throw invalid("externalUrl is required", { field: "externalUrl" });
+    return wf().markPublishedManually(actor, id(args.variantId, "variantId"), {
+      externalUrl,
+      screenshotMediaId: optId(args.screenshotMediaId, "screenshotMediaId") ?? null,
+      publishedAt: date(args.publishedAt, "publishedAt") ?? undefined,
+    });
+  }),
+
+  cancelVariant: authed((actor, args) =>
+    wf().cancelVariant(actor, id(args.variantId, "variantId"), str(args.comment, "comment", { nullable: true }) ?? undefined),
+  ),
+};
+
+// ---- type field resolvers ------------------------------------------------------------------
+
+async function accountOf(accountId: number | null) {
+  if (accountId == null) return null;
+  const row = await AccountModel.findByPk(accountId, { attributes: { exclude: ["credentials"] } });
+  return row ? accountDTO(row) : null;
+}
+
+async function mediaOf(mediaIds: number[], projectId?: number) {
+  if (!mediaIds.length) return [];
+  const rows = await MediaFileModel.findAll({
+    where: { id: { [Op.in]: mediaIds }, ...(projectId != null ? { projectId } : {}) },
+  });
+  const byId = new Map(rows.map((r) => [num(r.id), r]));
+  return mediaIds.map((m) => byId.get(m)).filter((r): r is MediaFileModel => !!r).map(toMediaDTO);
+}
+
+export const contentTypes: Record<string, Record<string, Resolver>> = {
+  Task: {
+    source: (t: TaskDTO) => (t.planId != null ? "plan" : ["revise", "publish", "verify", "unschedule"].includes(t.type) ? "auto" : "human"),
+    workerName: authed(async (_actor, _args, t: TaskDTO, context) => {
+      const workerId = t.workerId ?? t.assignedWorkerId;
+      if (workerId == null) return null;
+      const row = await memo(context, `worker:${workerId}`, () => AgentWorkerModel.findByPk(workerId, { attributes: ["id", "name"] }));
+      return row?.name ?? null;
+    }),
+  },
+
+  TaskContext: {
+    accounts: authed(async (_actor, _args, c: TaskContext) => {
+      const accountIds = c.accounts.map((a) => a.id);
+      if (!accountIds.length) return [];
+      const rows = await AccountModel.findAll({
+        where: { id: { [Op.in]: accountIds }, projectId: c.project.id },
+        attributes: { exclude: ["credentials"] },
+        order: [["id", "ASC"]],
+      });
+      return rows.map(accountDTO);
+    }),
+    publication: authed(async (actor, _args, c: TaskContext) => {
+      const publicationId = c.task.publicationId ?? c.variant?.publicationId ?? numOrNull(c.task.result?.publicationId);
+      return publicationId == null ? null : wf().getPublication(actor, publicationId);
+    }),
+    events: authed(async (_actor, _args, c: TaskContext) => {
+      const rows = await ReviewEventModel.findAll({ where: { taskId: c.task.id }, order: [["id", "ASC"]] });
+      return rows.map(toEventDTO);
+    }),
+  },
+
+  Publication: {
+    topic: authed(async (_actor, _args, p: PublicationDTO) => {
+      if (p.topicId == null) return null;
+      const row = await RubricModel.findOne({ where: { id: p.topicId, projectId: p.projectId } });
+      return row ? topicDTO(row) : null;
+    }),
+  },
+
+  Variant: {
+    publication: authed(async (_actor, _args, v: VariantDTO, context) => {
+      const row = await publicationRow(context, v.publicationId);
+      if (!row) throw notFound("Publication");
+      return publicationInfo(row);
+    }),
+    effectiveScheduledAt: authed(async (_actor, _args, v: VariantDTO, context) => {
+      if (v.scheduledAt) return v.scheduledAt;
+      const row = await publicationRow(context, v.publicationId);
+      return row ? iso(row.scheduledAt) : null;
+    }),
+    account: authed((_actor, _args, v: VariantDTO, context) =>
+      v.accountId == null ? null : memo(context, `account:${v.accountId}`, () => accountOf(v.accountId)),
+    ),
+    media: authed(async (_actor, _args, v: VariantDTO, context) => {
+      const row = await publicationRow(context, v.publicationId);
+      return mediaOf(v.mediaIds, row ? num(row.projectId) : undefined);
+    }),
+    currentRevision: authed(async (_actor, _args, v: VariantDTO) => {
+      if (v.currentRevisionId == null) return null;
+      const row = await VariantRevisionModel.findByPk(v.currentRevisionId);
+      return row ? toRevisionDTO(row) : null;
+    }),
+    screenshotUrl: (v: VariantDTO) => (v.screenshotMediaId == null ? null : mediaUrl(v.screenshotMediaId)),
+    waitingSince: authed(async (_actor, _args, v: VariantDTO) => {
+      if (v.status !== "pending_review") return null;
+      const row = await ReviewEventModel.findOne({
+        where: { variantId: v.id, toStatus: "pending_review" },
+        order: [["id", "DESC"]],
+      });
+      return row ? iso(row.createdAt) : null;
+    }),
+    revisions: authed((actor, _args, v: VariantDTO) => wf().listRevisions(actor, v.id)),
+    events: authed((actor, _args, v: VariantDTO) => wf().listEvents(actor, v.id)),
+  },
+
+  Revision: {
+    media: authed((_actor, _args, r: RevisionDTO) => mediaOf(r.mediaIds)),
+  },
+};

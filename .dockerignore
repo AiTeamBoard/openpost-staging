@@ -1,0 +1,22 @@
+.git
+.github
+.claude
+.vscode
+.playwright-mcp
+.tmp
+.env
+.env.*
+!.env.example
+node_modules
+**/node_modules
+# @nodeknit/* come from the GitHub npm registry in the image (see Dockerfile)
+local_modules
+**/dist
+data
+logs
+coverage
+*.log
+ai-notes
+# local symlinks to directories outside the repository
+adminizer
+docs

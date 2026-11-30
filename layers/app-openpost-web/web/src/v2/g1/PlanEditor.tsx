@@ -1,0 +1,516 @@
+/*
+ * Content plan form (UI-v2 §13): a form, never a node canvas. Frequency + time + weekday ticks turn
+ * into a cron on the server (PlanScheduleInput); «Свой cron» sends the cron itself.
+ */
+import * as React from "react";
+import { ArrowLeft, CalendarClock, ExternalLink, Loader2, Play, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/sonner";
+import { TaskStatusBadge, TaskTypeBadge } from "@/components/v2";
+import { cn } from "@/lib/utils";
+import { routes } from "@/v2/routes";
+import { formatShortDateTime } from "@/v2/format";
+import type { TaskStatus, TaskType } from "@/v2/types";
+import {
+  errorText,
+  gql,
+  PLAN_FIELDS,
+  readError,
+  TASK_FIELDS,
+  useGql,
+  type AccountGroupRow,
+  type PlanRow,
+  type PlanSchedule,
+  type TaskRow,
+  type TopicRow,
+} from "./api";
+import { AccountMultiSelect, ConfirmDialog, EmptyState, ErrorState, Field, FormatPicker, FormError, LoadingState } from "./ui";
+import { describeSchedule, formatRun, WEEKDAYS } from "./schedule";
+
+type Mode = "daily" | "weekly" | "monthly" | "custom";
+
+interface PlanDraft {
+  name: string;
+  isActive: boolean;
+  mode: Mode;
+  time: string;
+  weekdays: number[];
+  monthDay: number;
+  cron: string;
+  brief: string;
+  topicId: number | null;
+  accountIds: number[];
+  formats: string[];
+}
+
+function draftFrom(plan: PlanRow | null): PlanDraft {
+  const s = plan?.schedule ?? null;
+  return {
+    name: plan?.name ?? "",
+    isActive: plan?.isActive ?? true,
+    mode: plan ? (s ? s.frequency : "custom") : "weekly",
+    time: s?.time ?? "10:00",
+    weekdays: s?.weekdays?.length ? s.weekdays : [1],
+    monthDay: s?.monthDay ?? 1,
+    cron: plan?.cron ?? "0 10 * * 1",
+    brief: plan?.brief ?? "",
+    topicId: plan?.topicId ?? null,
+    accountIds: plan?.accountIds ?? [],
+    formats: plan?.formats ?? ["text", "image"],
+  };
+}
+
+function scheduleInput(d: PlanDraft): { frequency: string; time: string; weekdays?: number[]; monthDay?: number } | null {
+  if (d.mode === "custom") return null;
+  if (d.mode === "weekly") return { frequency: "weekly", time: d.time, weekdays: [...d.weekdays].sort((a, b) => a - b) };
+  if (d.mode === "monthly") return { frequency: "monthly", time: d.time, monthDay: d.monthDay };
+  return { frequency: "daily", time: d.time };
+}
+
+interface Preview {
+  cron: string;
+  schedule: PlanSchedule | null;
+  nextRuns: string[];
+}
+
+/** Live «Ближайшие запуски» through previewCron (debounced). */
+function useCronPreview(projectId: number, draft: PlanDraft) {
+  const [preview, setPreview] = React.useState<Preview | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
+  const [loading, setLoading] = React.useState(false);
+  const schedule = scheduleInput(draft);
+  const key = JSON.stringify(schedule ?? { cron: draft.cron.trim() });
+  React.useEffect(() => {
+    const vars = schedule ? { projectId, schedule } : { projectId, cron: draft.cron.trim() };
+    if (!schedule && !draft.cron.trim()) {
+      setPreview(null);
+      setError(null);
+      return;
+    }
+    if (schedule && draft.mode === "weekly" && draft.weekdays.length === 0) {
+      setPreview(null);
+      setError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    const t = setTimeout(() => {
+      gql<{ previewCron: Preview }>(
+        `query G1PreviewCron($projectId: Int!, $cron: String, $schedule: PlanScheduleInput) {
+          previewCron(projectId: $projectId, cron: $cron, schedule: $schedule, count: 3) { cron schedule { frequency time weekdays monthDay } nextRuns }
+        }`,
+        vars,
+      )
+        .then((r) => {
+          if (cancelled) return;
+          setPreview(r.previewCron);
+          setError(null);
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setPreview(null);
+          setError(e);
+        })
+        .finally(() => !cancelled && setLoading(false));
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // `key` covers schedule/cron changes.
+  }, [projectId, key]);
+  return { preview, error, loading };
+}
+
+// ---- run history -------------------------------------------------------------------------
+
+function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: number; planId: number; reloadKey: number; timezone: string }) {
+  const { data, error, loading, reload } = useGql<{ contentPlan: { runs: TaskRow[] } | null }>(
+    `query G1PlanRuns($id: Int!) { contentPlan(id: $id) { runs(limit: 50) { ${TASK_FIELDS} } } }`,
+    { id: planId },
+    [planId, reloadKey],
+  );
+  if (loading && !data) return <LoadingState label="Загружаем историю…" />;
+  if (error && !data) return <ErrorState error={error} onRetry={reload} />;
+  const runs = data?.contentPlan?.runs ?? [];
+  if (runs.length === 0) {
+    return <EmptyState icon={CalendarClock} title="Запусков ещё не было" description="Каждый запуск плана создаёт задание агенту. Они появятся здесь." />;
+  }
+  return (
+    <div className="overflow-x-auto rounded-xl border bg-card">
+      <table className="w-full text-sm">
+        <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+          <tr>
+            <th scope="col" className="px-3 py-2 font-medium">Запуск</th>
+            <th scope="col" className="px-3 py-2 font-medium">Задание</th>
+            <th scope="col" className="px-3 py-2 font-medium">Статус</th>
+            <th scope="col" className="px-3 py-2 font-medium">Агент</th>
+            <th scope="col" className="px-3 py-2 font-medium">Итог</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {runs.map((t) => (
+            <tr key={t.id} className="align-top">
+              <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatRun(t.createdAt, timezone)}</td>
+              <td className="px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <TaskTypeBadge type={t.type as TaskType} size="sm" iconOnly />
+                  <a href={routes.task(projectId, t.id)} className="font-medium text-sky-700 hover:underline">
+                    #{t.id} {t.title}
+                  </a>
+                </div>
+              </td>
+              <td className="px-3 py-2">
+                <TaskStatusBadge status={t.status as TaskStatus} size="sm" />
+              </td>
+              <td className="px-3 py-2 text-muted-foreground">{t.workerName ?? "—"}</td>
+              <td className="px-3 py-2">
+                {t.lastError ? (
+                  <span className="text-red-700">{t.lastError}</span>
+                ) : t.publicationId ? (
+                  <a href={routes.publication(projectId, t.publicationId)} className="inline-flex items-center gap-1 text-sky-700 hover:underline">
+                    Публикация #{t.publicationId} <ExternalLink className="h-3 w-3" aria-hidden />
+                  </a>
+                ) : t.finishedAt ? (
+                  <span className="text-muted-foreground">завершено {formatShortDateTime(t.finishedAt)}</span>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ---- editor ------------------------------------------------------------------------------
+
+export interface PlanEditorProps {
+  projectId: number;
+  timezone: string;
+  /** null = new plan. */
+  plan: PlanRow | null;
+  groups: AccountGroupRow[];
+  topics: TopicRow[];
+  initialTab?: "form" | "runs";
+  onBack: () => void;
+  onSaved: (plan: PlanRow, created: boolean) => void;
+  onDeleted: () => void;
+}
+
+export function PlanEditor({ projectId, timezone, plan, groups, topics, initialTab = "form", onBack, onSaved, onDeleted }: PlanEditorProps) {
+  const [draft, setDraft] = React.useState<PlanDraft>(() => draftFrom(plan));
+  const [busy, setBusy] = React.useState(false);
+  const [running, setRunning] = React.useState(false);
+  const [error, setError] = React.useState<unknown>(null);
+  const [tab, setTab] = React.useState<string>(plan ? initialTab : "form");
+  const [runsKey, setRunsKey] = React.useState(0);
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const { preview, error: previewError, loading: previewLoading } = useCronPreview(projectId, draft);
+
+  React.useEffect(() => setDraft(draftFrom(plan)), [plan]);
+
+  const set = <K extends keyof PlanDraft>(k: K, v: PlanDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const badField = error ? readError(error).field : null;
+
+  const setMode = (mode: Mode) =>
+    setDraft((d) => {
+      if (mode === "custom") return { ...d, mode, cron: preview?.cron ?? d.cron };
+      if (d.mode === "custom" && preview?.schedule) {
+        const s = preview.schedule;
+        return { ...d, mode, time: s.time, weekdays: s.weekdays?.length ? s.weekdays : d.weekdays, monthDay: s.monthDay ?? d.monthDay };
+      }
+      return { ...d, mode };
+    });
+
+  const setTopic = (value: string) => {
+    const topicId = value === "none" ? null : Number(value);
+    const topic = topics.find((t) => t.id === topicId);
+    setDraft((d) => ({ ...d, topicId, formats: topic && topic.formats.length && d.formats.length === 0 ? topic.formats : d.formats }));
+  };
+
+  const toggleDay = (day: number, on: boolean) =>
+    setDraft((d) => ({ ...d, weekdays: on ? [...d.weekdays.filter((x) => x !== day), day] : d.weekdays.filter((x) => x !== day) }));
+
+  const valid =
+    draft.name.trim() &&
+    draft.brief.trim() &&
+    (draft.mode === "custom" ? draft.cron.trim() : /^\d{1,2}:\d{2}$/.test(draft.time)) &&
+    (draft.mode !== "weekly" || draft.weekdays.length > 0);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valid) return;
+    setBusy(true);
+    setError(null);
+    const schedule = scheduleInput(draft);
+    const input = {
+      name: draft.name.trim(),
+      isActive: draft.isActive,
+      brief: draft.brief.trim(),
+      topicId: draft.topicId,
+      accountIds: draft.accountIds,
+      formats: draft.formats,
+      ...(schedule ? { schedule } : { cron: draft.cron.trim() }),
+    };
+    try {
+      if (plan) {
+        const r = await gql<{ updateContentPlan: PlanRow }>(
+          `mutation G1UpdatePlan($id: Int!, $input: ContentPlanInput!) { updateContentPlan(id: $id, input: $input) { ${PLAN_FIELDS} } }`,
+          { id: plan.id, input },
+        );
+        toast.success("План сохранён");
+        onSaved(r.updateContentPlan, false);
+      } else {
+        const r = await gql<{ createContentPlan: PlanRow }>(
+          `mutation G1CreatePlan($projectId: Int!, $input: ContentPlanInput!) { createContentPlan(projectId: $projectId, input: $input) { ${PLAN_FIELDS} } }`,
+          { projectId, input },
+        );
+        toast.success("План создан");
+        onSaved(r.createContentPlan, true);
+      }
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runNow = async () => {
+    if (!plan) return;
+    setRunning(true);
+    try {
+      const r = await gql<{ runPlanNow: { taskId: number } }>(`mutation G1RunPlan($id: Int!) { runPlanNow(id: $id) { taskId ranAt } }`, { id: plan.id });
+      toast.success(`Создано задание #${r.runPlanNow.taskId}`, {
+        action: { label: "Открыть", onClick: () => window.location.assign(routes.task(projectId, r.runPlanNow.taskId)) },
+      });
+      setRunsKey((k) => k + 1);
+      setTab("runs");
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const nextRuns = preview?.nextRuns ?? [];
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={onBack}>
+          <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden /> Все планы
+        </Button>
+        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{plan ? plan.name : "Новый контент-план"}</h2>
+        {plan && (
+          <>
+            <Button variant="outline" size="sm" onClick={runNow} disabled={running}>
+              {running ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Play className="mr-1.5 h-4 w-4" aria-hidden />}
+              Запустить сейчас
+            </Button>
+            <Button variant="ghost" size="sm" className="text-red-700 hover:text-red-700" onClick={() => setConfirmDelete(true)}>
+              <Trash2 className="mr-1.5 h-4 w-4" aria-hidden /> Удалить
+            </Button>
+          </>
+        )}
+      </div>
+
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList>
+          <TabsTrigger value="form">Настройки</TabsTrigger>
+          <TabsTrigger value="runs" disabled={!plan}>
+            История запусков
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="form">
+          <form onSubmit={save} className="space-y-6 rounded-xl border bg-card p-4 md:p-6">
+            <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
+              <Field label="Название" htmlFor="plan-name">
+                <Input id="plan-name" value={draft.name} onChange={(e) => set("name", e.target.value)} required placeholder="Блог: экспертная статья" aria-invalid={badField === "name" || undefined} />
+              </Field>
+              <div className="flex h-10 items-center gap-2">
+                <Switch id="plan-active" checked={draft.isActive} onCheckedChange={(v) => set("isActive", v)} />
+                <Label htmlFor="plan-active">Активен</Label>
+              </div>
+            </div>
+
+            <fieldset className="space-y-4">
+              <legend className="mb-2 text-sm font-semibold">Расписание</legend>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Частота" htmlFor="plan-frequency">
+                  <Select value={draft.mode} onValueChange={(v) => setMode(v as Mode)}>
+                    <SelectTrigger id="plan-frequency">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="daily">Каждый день</SelectItem>
+                      <SelectItem value="weekly">Каждую неделю</SelectItem>
+                      <SelectItem value="monthly">Каждый месяц</SelectItem>
+                      <SelectItem value="custom">Свой cron (для опытных)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                {draft.mode !== "custom" ? (
+                  <Field label="Время" htmlFor="plan-time" hint={`Таймзона проекта: ${timezone}`}>
+                    <Input id="plan-time" type="time" value={draft.time} onChange={(e) => set("time", e.target.value)} required aria-invalid={badField === "time" || undefined} />
+                  </Field>
+                ) : (
+                  <Field
+                    label="Cron"
+                    htmlFor="plan-cron"
+                    hint={
+                      <>
+                        5 полей: минута, час, день месяца, месяц, день недели (0 = вс). Пример: <code>0 10 * * 1,4</code>. Таймзона: {timezone}.
+                      </>
+                    }
+                  >
+                    <Input id="plan-cron" value={draft.cron} onChange={(e) => set("cron", e.target.value)} className="font-mono" required aria-invalid={badField === "cron" || !!previewError || undefined} />
+                  </Field>
+                )}
+              </div>
+
+              {draft.mode === "weekly" && (
+                <div className="space-y-1.5">
+                  <span className="text-sm font-medium" id="plan-days-label">
+                    Дни
+                  </span>
+                  <div role="group" aria-labelledby="plan-days-label" className="flex flex-wrap gap-x-4 gap-y-2">
+                    {WEEKDAYS.map((d) => (
+                      <label key={d.value} htmlFor={`plan-day-${d.value}`} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                        <Checkbox id={`plan-day-${d.value}`} checked={draft.weekdays.includes(d.value)} onCheckedChange={(c) => toggleDay(d.value, c === true)} />
+                        {d.short}
+                      </label>
+                    ))}
+                  </div>
+                  {draft.weekdays.length === 0 && <p className="text-xs text-red-700">Отметьте хотя бы один день</p>}
+                </div>
+              )}
+
+              {draft.mode === "monthly" && (
+                <Field label="Число месяца" htmlFor="plan-monthday" hint="Если в месяце нет такого числа (31-е), запуск пропускается." className="max-w-[12rem]">
+                  <Input
+                    id="plan-monthday"
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={draft.monthDay}
+                    onChange={(e) => set("monthDay", Math.min(31, Math.max(1, Number(e.target.value) || 1)))}
+                  />
+                </Field>
+              )}
+
+              <div className="rounded-lg bg-muted/50 px-3 py-2 text-sm" aria-live="polite">
+                <span className="font-medium">Ближайшие запуски: </span>
+                {previewLoading && !preview ? (
+                  <span className="text-muted-foreground">считаем…</span>
+                ) : previewError ? (
+                  <span className="text-red-700">{readError(previewError).message}</span>
+                ) : nextRuns.length ? (
+                  <span className="tabular-nums">{nextRuns.map((r) => formatRun(r, timezone)).join(" · ")}</span>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
+                {preview && (
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {describeSchedule(preview.schedule, preview.cron)}
+                    {draft.mode !== "custom" && <> · cron: <code>{preview.cron}</code></>}
+                  </span>
+                )}
+              </div>
+            </fieldset>
+
+            <fieldset className="space-y-4">
+              <legend className="mb-2 text-sm font-semibold">Что делать агенту</legend>
+              <Field label="Тема" htmlFor="plan-topic" hint={topics.length === 0 ? "В проекте нет тем: их можно завести в разделе «Темы»." : undefined}>
+                <Select value={draft.topicId === null ? "none" : String(draft.topicId)} onValueChange={setTopic}>
+                  <SelectTrigger id="plan-topic" className="sm:max-w-sm" aria-invalid={badField === "topicId" || undefined}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Без темы</SelectItem>
+                    {topics.map((t) => (
+                      <SelectItem key={t.id} value={String(t.id)}>
+                        <span className="flex items-center gap-2">
+                          <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color ?? "#94A3B8" }} />
+                          {t.name}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Задание агенту" htmlFor="plan-brief" hint="Это текст задания, которое план будет создавать при каждом запуске.">
+                <Textarea
+                  id="plan-brief"
+                  rows={5}
+                  value={draft.brief}
+                  onChange={(e) => set("brief", e.target.value)}
+                  required
+                  placeholder="Напиши статью 5–8 тыс. знаков на тему недели, 2 фото…"
+                  aria-invalid={badField === "brief" || undefined}
+                />
+              </Field>
+              <Field label="Площадки">
+                <div className={cn(badField === "accountIds" && "rounded-md ring-1 ring-red-500")}>
+                  <AccountMultiSelect
+                    groups={groups}
+                    value={draft.accountIds}
+                    onChange={(v) => set("accountIds", v)}
+                    emptyHint={
+                      <>
+                        В проекте нет площадок. <a href={routes.accounts(projectId)} className="text-sky-700 hover:underline">Добавить площадки</a>
+                      </>
+                    }
+                  />
+                </div>
+              </Field>
+              <Field label="Форматы">
+                <FormatPicker idPrefix="plan-format" value={draft.formats} onChange={(v) => set("formats", v)} />
+              </Field>
+            </fieldset>
+
+            <FormError error={error} />
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+              {!plan && <span className="mr-auto text-xs text-muted-foreground">«Запустить сейчас» станет доступно после сохранения.</span>}
+              <Button type="button" variant="outline" onClick={onBack} disabled={busy}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={busy || !valid}>
+                {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />}
+                Сохранить
+              </Button>
+            </div>
+          </form>
+        </TabsContent>
+
+        <TabsContent value="runs">{plan && <RunHistory projectId={projectId} planId={plan.id} reloadKey={runsKey} timezone={timezone} />}</TabsContent>
+      </Tabs>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={`Удалить план «${plan?.name ?? ""}»?`}
+        description={<p>План перестанет создавать задания. Уже созданные задания останутся.</p>}
+        confirmLabel="Удалить"
+        destructive
+        onConfirm={async () => {
+          if (!plan) return;
+          await gql(`mutation G1DeletePlan($id: Int!) { deleteContentPlan(id: $id) }`, { id: plan.id });
+          toast.success("План удалён");
+          onDeleted();
+        }}
+      />
+    </div>
+  );
+}

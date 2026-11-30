@@ -1,0 +1,416 @@
+/*
+ * Screen 7 «Согласование» (UI-v2 §7): variants in pending_review grouped by publication, longest
+ * waiting first. Select a row → quick preview + ApprovalBar (A / R hotkeys, → next). No bulk approve:
+ * every decision is about the one selected variant.
+ */
+import * as React from "react";
+import { Bot, ExternalLink, User } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { toast } from "@/components/ui/sonner";
+import { ApprovalBar, MediaThumb, NetworkIcon, PostPreviewPanel } from "@/components/v2";
+import { formatAgo, formatLongDateTime } from "@/v2/format";
+import { checkLimits, networkMeta, plainText } from "@/v2/networks";
+import { routes } from "@/v2/routes";
+import { toPreviewMedia, type PreviewMode } from "@/v2/types";
+import type { V2ServerProps } from "@/v2/V2Page";
+import {
+  CONFLICT_MESSAGE,
+  errorCode,
+  errorMessage,
+  fetchProjectRefs,
+  fetchReviewQueue,
+  fetchWorkers,
+  mutations,
+  numParam,
+  type GAccount,
+  type GQueueGroup,
+  type GTopic,
+  type GVariant,
+} from "./api";
+import { G2Page, useReloadShell } from "./G2Page";
+import { EmptyState, ErrorState, LoadingState, NativeSelect, networkOf, previewAccount, previewMediaList } from "./ui";
+
+interface Row {
+  variant: GVariant;
+  group: GQueueGroup;
+}
+
+export function ReviewQueuePage({ server }: { server: V2ServerProps }) {
+  return (
+    <G2Page server={server} section="review" title="Согласование">
+      {server.projectId ? <ReviewQueue server={server} projectId={server.projectId} /> : <ErrorState message="Проект не найден" />}
+    </G2Page>
+  );
+}
+
+function setUrlFilters(accountId: number | null, topicId: number | null) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (accountId) url.searchParams.set("account", String(accountId));
+  else url.searchParams.delete("account");
+  if (topicId) url.searchParams.set("topic", String(topicId));
+  else url.searchParams.delete("topic");
+  window.history.replaceState(window.history.state, "", url.toString());
+}
+
+function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: number }) {
+  const reloadShell = useReloadShell();
+  const [accountId, setAccountId] = React.useState<number | null>(numParam(server.query.account));
+  const [topicId, setTopicId] = React.useState<number | null>(numParam(server.query.topic));
+  const [groups, setGroups] = React.useState<GQueueGroup[] | null>(null);
+  const [total, setTotal] = React.useState(0);
+  const [error, setError] = React.useState<string | null>(null);
+  const [accounts, setAccounts] = React.useState<GAccount[]>([]);
+  const [topics, setTopics] = React.useState<GTopic[]>([]);
+  const [workerNames, setWorkerNames] = React.useState<Record<number, string>>({});
+  const [selectedId, setSelectedId] = React.useState<number | null>(null);
+  const [mode, setMode] = React.useState<PreviewMode>("mobile");
+  const listRef = React.useRef<HTMLOListElement>(null);
+
+  const rows: Row[] = React.useMemo(() => (groups ?? []).flatMap((group) => group.variants.map((variant) => ({ variant, group }))), [groups]);
+
+  const load = React.useCallback(
+    async (keepIndex?: number) => {
+      try {
+        const q = await fetchReviewQueue(projectId, { accountId, topicId });
+        setGroups(q.groups);
+        setTotal(q.total);
+        setError(null);
+        const flat = q.groups.flatMap((g) => g.variants);
+        setSelectedId((cur) => {
+          if (keepIndex !== undefined) return flat[Math.min(keepIndex, flat.length - 1)]?.id ?? null;
+          return flat.some((v) => v.id === cur) ? cur : flat[0]?.id ?? null;
+        });
+      } catch (e) {
+        setError(errorMessage(e));
+      }
+    },
+    [projectId, accountId, topicId],
+  );
+
+  React.useEffect(() => {
+    setUrlFilters(accountId, topicId);
+    void load();
+  }, [load, accountId, topicId]);
+
+  React.useEffect(() => {
+    fetchProjectRefs(projectId)
+      .then((r) => {
+        setAccounts(r.accounts);
+        setTopics(r.topics);
+      })
+      .catch(() => undefined);
+    fetchWorkers()
+      .then((ws) => setWorkerNames(Object.fromEntries(ws.map((w) => [w.id, w.name]))))
+      .catch(() => undefined);
+  }, [projectId]);
+
+  const index = rows.findIndex((r) => r.variant.id === selectedId);
+  const selected = index >= 0 ? rows[index] : null;
+
+  const select = React.useCallback(
+    (i: number) => {
+      const r = rows[i];
+      if (!r) return;
+      setSelectedId(r.variant.id);
+      listRef.current?.querySelector<HTMLElement>(`[data-variant="${r.variant.id}"]`)?.scrollIntoView({ block: "nearest" });
+    },
+    [rows],
+  );
+
+  // → / ↓ / J next, ← / ↑ / K previous, Enter opens the editor. A / R come from ApprovalBar.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      if (document.querySelector("[role=dialog]")) return;
+      const key = e.key.toLowerCase();
+      if (key === "arrowright" || key === "arrowdown" || key === "j" || key === "о") {
+        e.preventDefault();
+        select(Math.min(index + 1, rows.length - 1));
+      } else if (key === "arrowleft" || key === "arrowup" || key === "k" || key === "л") {
+        e.preventDefault();
+        select(Math.max(index - 1, 0));
+      } else if (key === "enter" && selected) {
+        e.preventDefault();
+        window.location.assign(editorHref(projectId, selected.variant));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [index, rows.length, select, selected, projectId]);
+
+  /** Decision → reload queue, keep the cursor position (= next variant), refresh shell counters. */
+  const decide = async (fn: () => Promise<unknown>, success: string) => {
+    const at = index;
+    try {
+      await fn();
+    } catch (e) {
+      if (errorCode(e) === "CONFLICT") {
+        toast.error(CONFLICT_MESSAGE);
+        await load();
+        reloadShell();
+        throw new Error(CONFLICT_MESSAGE);
+      }
+      // The variant may have been decided elsewhere: refresh so the queue is honest.
+      void load();
+      throw new Error(errorMessage(e));
+    }
+    toast.success(success);
+    await load(at);
+    reloadShell();
+  };
+
+  const filters = (
+    <div className="flex flex-wrap items-center gap-2">
+      <NativeSelect aria-label="Площадка" value={accountId ?? ""} onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : null)}>
+        <option value="">Все площадки</option>
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name} · {networkMeta(a.socialNetwork).label}
+          </option>
+        ))}
+      </NativeSelect>
+      <NativeSelect aria-label="Тема" value={topicId ?? ""} onChange={(e) => setTopicId(e.target.value ? Number(e.target.value) : null)}>
+        <option value="">Все темы</option>
+        {topics.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+          </option>
+        ))}
+      </NativeSelect>
+      <span className="text-sm text-muted-foreground">
+        {groups ? `Показано ${rows.length} из ${total}` : ""}
+      </span>
+      <span className="ml-auto hidden text-xs text-muted-foreground md:inline">
+        <kbd className="rounded border px-1">A</kbd> утвердить · <kbd className="rounded border px-1">R</kbd> на доработку ·{" "}
+        <kbd className="rounded border px-1">→</kbd> следующий · <kbd className="rounded border px-1">Enter</kbd> открыть
+      </span>
+    </div>
+  );
+
+  if (error && !groups) return <ErrorState message={error} onRetry={() => void load()} />;
+  if (!groups) return <LoadingState label="Загружаем очередь…" />;
+
+  return (
+    <div className="space-y-4">
+      {filters}
+      {rows.length === 0 ? (
+        <EmptyState title={accountId || topicId ? "По этим фильтрам ничего не ждёт решения" : "Всё согласовано"}>
+          {accountId || topicId ? "Сбросьте фильтры, чтобы увидеть всю очередь." : "Новые варианты появятся здесь, когда агент отправит их на согласование."}
+        </EmptyState>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+          <ol ref={listRef} aria-label="Ждут согласования" className="space-y-4">
+            {groups.map((g) => (
+              <li key={g.publication.id} className="overflow-hidden rounded-xl border bg-card">
+                <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
+                  <a href={g.variants[0] ? editorHref(projectId, g.variants[0]) : routes.publication(projectId, g.publication.id)} className="font-medium hover:underline">
+                    {g.publication.name}
+                  </a>
+                  {g.publication.topic && (
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                      <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: g.publication.topic.color ?? "#94a3b8" }} />
+                      {g.publication.topic.name}
+                    </span>
+                  )}
+                  <span className="ml-auto text-xs text-muted-foreground">#{g.publication.id}</span>
+                </div>
+                <ul>
+                  {g.variants.map((v) => (
+                    <QueueRow
+                      key={v.id}
+                      variant={v}
+                      topic={g.publication.topic}
+                      selected={v.id === selectedId}
+                      now={server.now}
+                      workerNames={workerNames}
+                      onSelect={() => setSelectedId(v.id)}
+                      href={editorHref(projectId, v)}
+                    />
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ol>
+
+          {selected && (
+            <div className="lg:sticky lg:top-0 lg:self-start">
+              <QuickReview
+                key={selected.variant.id}
+                row={selected}
+                projectId={projectId}
+                mode={mode}
+                setMode={setMode}
+                position={`${index + 1} из ${rows.length}`}
+                decide={decide}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function editorHref(projectId: number, v: GVariant): string {
+  return `${routes.publication(projectId, v.publicationId, v.id)}&from=review`;
+}
+
+function QueueRow({
+  variant,
+  topic,
+  selected,
+  now,
+  workerNames,
+  onSelect,
+  href,
+}: {
+  variant: GVariant;
+  topic: GTopic | null;
+  selected: boolean;
+  now: string;
+  workerNames: Record<number, string>;
+  onSelect: () => void;
+  href: string;
+}) {
+  const network = networkOf(variant);
+  const rev = variant.currentRevision;
+  const media = rev?.media ?? variant.media;
+  const text = plainText(rev?.content ?? variant.content);
+  const issues = checkLimits(network, { content: text, title: rev?.title, media: media.map(toPreviewMedia) });
+  const errors = issues.filter((i) => i.level === "error").length;
+  const author =
+    rev?.authorType === "agent"
+      ? (rev.authorWorkerId !== null && workerNames[rev.authorWorkerId]) || "агент"
+      : rev?.authorType === "user"
+        ? "человек"
+        : "система";
+  const AuthorIcon = rev?.authorType === "agent" ? Bot : User;
+
+  return (
+    <li data-variant={variant.id} className="border-b last:border-b-0">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.key === " ") {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+        className={cn(
+          "flex cursor-pointer items-center gap-3 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          selected ? "bg-primary/5 ring-1 ring-inset ring-primary" : "hover:bg-accent/50",
+        )}
+      >
+        <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-md border bg-muted">
+          {media[0] ? (
+            <MediaThumb media={toPreviewMedia(media[0])} showPlay={false} className="h-full w-full" />
+          ) : (
+            <p className="line-clamp-4 p-1 text-[8px] leading-tight text-muted-foreground">{text}</p>
+          )}
+          <NetworkIcon network={network} size="xs" className="absolute bottom-0.5 right-0.5 rounded-full ring-1 ring-white" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 text-sm">
+            <span className="font-medium">{variant.account?.name ?? networkMeta(network).label}</span>
+            {topic && <span className="text-xs text-muted-foreground">{topic.name}</span>}
+            {errors > 0 && (
+              <span className="rounded bg-red-50 px-1 text-[11px] text-red-700" title={issues.map((i) => i.message).join("\n")}>
+                ⚠ лимиты
+              </span>
+            )}
+          </div>
+          <p className="truncate text-xs text-muted-foreground">{rev?.title || text.slice(0, 140) || "Без текста"}</p>
+          <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+            <span>ревизия {variant.currentRevisionNumber ?? "—"}</span>
+            <span className="inline-flex items-center gap-0.5">
+              <AuthorIcon className="h-3 w-3" aria-hidden />
+              {author}
+            </span>
+            <span title={formatLongDateTime(variant.waitingSince)}>ждёт {formatAgo(variant.waitingSince, now).replace(" назад", "")}</span>
+          </div>
+        </div>
+        <a
+          href={href}
+          onClick={(e) => e.stopPropagation()}
+          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          title="Открыть в редакторе"
+          aria-label="Открыть в редакторе"
+        >
+          <ExternalLink className="h-4 w-4" />
+        </a>
+      </div>
+    </li>
+  );
+}
+
+function QuickReview({
+  row,
+  projectId,
+  mode,
+  setMode,
+  position,
+  decide,
+}: {
+  row: Row;
+  projectId: number;
+  mode: PreviewMode;
+  setMode: (m: PreviewMode) => void;
+  position: string;
+  decide: (fn: () => Promise<unknown>, success: string) => Promise<void>;
+}) {
+  const v = row.variant;
+  const network = networkOf(v);
+  const name = v.account?.name ?? networkMeta(network).label;
+  const rev = v.currentRevision;
+  const mediaById = Object.fromEntries([...(rev?.media ?? []), ...v.media].map((m) => [m.id, m]));
+  const mediaIds = rev?.mediaIds ?? v.mediaIds;
+
+  return (
+    <section aria-label={`Предпросмотр: ${name}`} className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
+        <NetworkIcon network={network} size="sm" decorative />
+        <span className="font-medium">{name}</span>
+        <span className="truncate text-muted-foreground">· {row.group.publication.name}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{position}</span>
+        <a href={editorHref(projectId, v)} className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline">
+          Открыть в редакторе <ExternalLink className="h-3 w-3" aria-hidden />
+        </a>
+      </div>
+      <div className="max-h-[calc(100vh-260px)] overflow-auto bg-muted/30 p-3">
+        <PostPreviewPanel
+          network={network}
+          content={rev?.content ?? v.content}
+          title={rev?.title}
+          media={previewMediaList(mediaIds, mediaById)}
+          account={previewAccount(v.account, name)}
+          date={v.effectiveScheduledAt}
+          mode={mode}
+          onModeChange={setMode}
+        />
+      </div>
+      <ApprovalBar
+        key={`${v.id}-${v.currentRevisionId}`}
+        variant={{
+          id: v.id,
+          status: v.status,
+          currentRevisionId: v.currentRevisionId,
+          currentRevisionNumber: v.currentRevisionNumber,
+          scheduledAt: v.effectiveScheduledAt,
+        }}
+        networkLabel={name}
+        hotkeys
+        onApprove={({ variantId, expectedRevisionId }) => decide(() => mutations.approve(variantId, expectedRevisionId), `${name}: утверждено`)}
+        onRequestChanges={({ variantId, comment }) => decide(() => mutations.requestChanges(variantId, comment), `${name}: отправлено на доработку`)}
+        onReject={({ variantId, comment, redo }) =>
+          decide(() => mutations.reject(variantId, comment, redo), redo ? `${name}: отклонено, агент сделает заново` : `${name}: отклонено`)
+        }
+      />
+    </section>
+  );
+}

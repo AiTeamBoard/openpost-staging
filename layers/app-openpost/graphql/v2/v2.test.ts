@@ -1,0 +1,613 @@
+import { createHash, randomBytes } from "node:crypto";
+import { createRequire } from "node:module";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { GraphQLSchema, graphql as GraphqlFn } from "graphql";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTestDb } from "../../test/db.js";
+import { AccountModel } from "../../models/Account.js";
+import { AgentTaskModel } from "../../models/AgentTask.js";
+import { AgentWorkerModel } from "../../models/AgentWorker.js";
+import { ContentPlanModel } from "../../models/ContentPlan.js";
+import { createLocalDiskStorage, createMediaService } from "../../services/media/index.js";
+import { resetServices, setServices } from "../../services/registry.js";
+import { createPlanScheduler } from "../../services/scheduler/PlanSchedulerImpl.js";
+import { createProjectAccess } from "../../services/workflow/access.js";
+import type { AgentActor, WorkerKeys } from "../../services/workflow/contracts.js";
+import { createWorkflowService } from "../../services/workflow/WorkflowServiceImpl.js";
+import type { V2Context } from "./context.js";
+import { OPENPOST_V2_GRAPHQL_TYPES, OPENPOST_V2_QUERIES, buildV2Resolvers } from "./index.js";
+
+// @graphql-tools loads graphql through require(); use that same instance (one realm), as Apollo does.
+const require = createRequire(import.meta.url);
+const { makeExecutableSchema } = require("@graphql-tools/schema") as typeof import("@graphql-tools/schema");
+const { graphql } = require("graphql") as { graphql: typeof GraphqlFn };
+
+let db: Awaited<ReturnType<typeof createTestDb>>;
+let schema: GraphQLSchema;
+let mediaRoot: string;
+
+/** WorkerKeys is agent D's; this fake keeps the contract: plaintext once, only hash + prefix stored. */
+function fakeWorkerKeys(): WorkerKeys {
+  const newKey = () => `opw_${randomBytes(32).toString("base64url")}`;
+  const hash = (key: string) => createHash("sha256").update(key).digest("hex");
+  return {
+    async issue(actor, input) {
+      const key = newKey();
+      const row = await AgentWorkerModel.create({
+        ownerId: actor.type === "user" ? actor.userId : actor.ownerId,
+        name: input.name,
+        keyHash: hash(key),
+        keyPrefix: key.slice(0, 12),
+        status: "active",
+        allowedProjectIds: input.allowedProjectIds ?? [],
+      } as never);
+      return { workerId: Number(row.id), key };
+    },
+    async rotate(_actor, workerId) {
+      const key = newKey();
+      await AgentWorkerModel.update({ keyHash: hash(key), keyPrefix: key.slice(0, 12) }, { where: { id: workerId } });
+      return { key };
+    },
+    async setStatus(_actor, workerId, status) {
+      await AgentWorkerModel.update({ status }, { where: { id: workerId } });
+    },
+    async resolve() {
+      return null;
+    },
+  };
+}
+
+/** Same assembly as app-graphql: custom types (with `extend type`) before the root types. */
+function buildSchema(): GraphQLSchema {
+  const typeDefs = ["scalar JSON", ...OPENPOST_V2_GRAPHQL_TYPES, "type Query { _health: String }", "type Mutation { _dummy: String }"].join("\n");
+  return makeExecutableSchema({ typeDefs, resolvers: buildV2Resolvers() as never });
+}
+
+function ctx(userId: number | null): V2Context {
+  const UserAP = {
+    async findByPk(pk: number) {
+      const [rows] = (await db.sequelize.query("SELECT is_administrator FROM userap WHERE id = ?", { replacements: [pk] })) as [
+        Array<{ is_administrator: number }>,
+        unknown,
+      ];
+      return rows[0] ? { isAdministrator: !!rows[0].is_administrator } : null;
+    },
+  };
+  return {
+    req: {
+      headers: {},
+      cookies: {},
+      user: userId == null ? null : { id: String(userId), email: "", name: "", timezone: "UTC", language: "ru" },
+      appManager: { sequelize: { models: { UserAP } } },
+    } as unknown as V2Context["req"],
+  };
+}
+
+async function gql(userId: number | null, source: string, variableValues: Record<string, unknown> = {}) {
+  return graphql({ schema, source, variableValues, contextValue: ctx(userId) });
+}
+
+/** Runs an operation and returns data, failing the test on errors. */
+async function ok(userId: number | null, source: string, variables: Record<string, unknown> = {}): Promise<any> {
+  const res = await gql(userId, source, variables);
+  if (res.errors?.length) throw new Error(`GraphQL errors: ${res.errors.map((e) => `${e.extensions?.code}: ${e.message}`).join("; ")}`);
+  return res.data;
+}
+
+async function errCode(userId: number | null, source: string, variables: Record<string, unknown> = {}) {
+  const res = await gql(userId, source, variables);
+  expect(res.errors?.length, "expected an error").toBeTruthy();
+  return res.errors![0].extensions?.code;
+}
+
+async function world() {
+  const userId = await db.fixtures.user();
+  const project = await db.fixtures.project(userId);
+  const projectId = Number(project.id);
+  const vk = await AccountModel.create({ projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: { token: "SECRET-VK" } } as never);
+  const tg = await AccountModel.create({ projectId, name: "TG", socialNetwork: "telegram", category: "social", credentials: { token: "SECRET-TG" } } as never);
+  const worker = await AgentWorkerModel.create({ ownerId: userId, name: "bot", keyPrefix: "opw_x", keyHash: randomBytes(16).toString("hex") } as never);
+  const agent: AgentActor = { type: "agent", workerId: Number(worker.id), ownerId: userId, allowedProjectIds: [] };
+  return { userId, projectId, vkId: Number(vk.id), tgId: Number(tg.id), agent };
+}
+
+async function agentPublication(w: Awaited<ReturnType<typeof world>>) {
+  return createWorkflowService().createPublication(w.agent, {
+    projectId: w.projectId,
+    name: "Летнее меню",
+    submit: true,
+    variants: [
+      { accountId: w.vkId, revision: { content: "VK v1" } },
+      { accountId: w.tgId, revision: { content: "TG v1" } },
+    ],
+  });
+}
+
+beforeAll(async () => {
+  db = await createTestDb();
+  mediaRoot = mkdtempSync(join(tmpdir(), "openpost-v2-gql-"));
+  const access = createProjectAccess();
+  const workflow = createWorkflowService({ access });
+  const storage = createLocalDiskStorage(mediaRoot);
+  setServices({
+    access,
+    workflow,
+    storage,
+    media: createMediaService({ storage, access }),
+    scheduler: createPlanScheduler({ workflow: () => workflow, access: () => access, log: { info() {}, warn() {}, error() {} } }),
+    workerKeys: fakeWorkerKeys(),
+  });
+  schema = buildSchema();
+});
+
+afterAll(async () => {
+  resetServices();
+  await db.close();
+  rmSync(mediaRoot, { recursive: true, force: true });
+});
+
+const VARIANT_FIELDS = `id status currentRevisionId currentRevisionNumber approvedRevisionId openTaskId account { id name } publication { id name }`;
+
+describe("auth", () => {
+  it("rejects unauthenticated calls with UNAUTHENTICATED", async () => {
+    const w = await world();
+    expect(await errCode(null, `{ projects { id } }`)).toBe("UNAUTHENTICATED");
+    expect(await errCode(null, `query($id: Int!) { project(id: $id) { id } }`, { id: w.projectId })).toBe("UNAUTHENTICATED");
+    expect(await errCode(null, `mutation { createProject(input: { name: "x" }) { id } }`)).toBe("UNAUTHENTICATED");
+    expect(await errCode(null, `{ workers { id } }`)).toBe("UNAUTHENTICATED");
+  });
+
+  it("a user cannot see or change another owner's project", async () => {
+    const a = await world();
+    const pub = await agentPublication(a);
+    const stranger = await db.fixtures.user();
+
+    const list = await ok(stranger, `{ projects { id } }`);
+    expect(list.projects.map((p: { id: number }) => p.id)).not.toContain(a.projectId);
+    expect(await errCode(stranger, `query($id: Int!) { project(id: $id) { id } }`, { id: a.projectId })).toBe("NOT_FOUND");
+    expect(
+      await errCode(stranger, `mutation($id: Int!) { updateProject(id: $id, input: { name: "pwned" }) { id } }`, { id: a.projectId }),
+    ).toBe("NOT_FOUND");
+    expect(await errCode(stranger, `mutation($id: Int!) { deleteProject(id: $id) }`, { id: a.projectId })).toBe("NOT_FOUND");
+    expect(await errCode(stranger, `query($p: Int!) { accounts(projectId: $p) { id } }`, { p: a.projectId })).toBe("NOT_FOUND");
+    expect(
+      await errCode(stranger, `mutation($p: Int!) { createAccount(projectId: $p, input: { name: "x", socialNetwork: "vk" }) { id } }`, {
+        p: a.projectId,
+      }),
+    ).toBe("NOT_FOUND");
+    const v = pub.variants[0];
+    expect(
+      await errCode(stranger, `mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { id } }`, {
+        v: v.id,
+        r: v.currentRevisionId,
+      }),
+    ).toBe("NOT_FOUND");
+    expect(await errCode(stranger, `query($id: Int!) { publication(id: $id) { id } }`, { id: pub.id })).toBe("NOT_FOUND");
+
+    const stillMine = await ok(a.userId, `query($id: Int!) { project(id: $id) { name } }`, { id: a.projectId });
+    expect(stillMine.project.name).toBe("Test project");
+  });
+
+  it("an admin sees every project", async () => {
+    const a = await world();
+    const admin = await db.fixtures.user({ isAdmin: true });
+    const data = await ok(admin, `{ projects { id } }`);
+    expect(data.projects.map((p: { id: number }) => p.id)).toContain(a.projectId);
+  });
+});
+
+describe("projects, accounts, topics", () => {
+  it("project CRUD with counters", async () => {
+    const userId = await db.fixtures.user();
+    const created = await ok(
+      userId,
+      `mutation { createProject(input: { name: "Кофейня", timezone: "Europe/Moscow", description: "d", agentPrompt: "p" }) { id ownerId timezone agentPrompt counters { tasksOpen pendingReview needsHelp publishedLast7d } } }`,
+    );
+    expect(created.createProject).toMatchObject({ ownerId: userId, timezone: "Europe/Moscow", agentPrompt: "p" });
+    expect(created.createProject.counters).toEqual({ tasksOpen: 0, pendingReview: 0, needsHelp: 0, publishedLast7d: 0 });
+    expect(await errCode(userId, `mutation { createProject(input: { name: "x", timezone: "Mars/Base" }) { id } }`)).toBe("VALIDATION");
+
+    const w = await world();
+    await agentPublication(w);
+    const data = await ok(w.userId, `query($id: Int!) { project(id: $id) { networks counters { pendingReview tasksOpen } } }`, { id: w.projectId });
+    expect(data.project.counters.pendingReview).toBe(2);
+    expect(data.project.networks).toEqual(["vk", "telegram"]);
+  });
+
+  it("never exposes account credentials", async () => {
+    const w = await world();
+    // The schema has no such field…
+    const fields = await ok(w.userId, `{ __type(name: "Account") { fields { name } } }`);
+    expect(fields.__type.fields.map((f: { name: string }) => f.name)).not.toContain("credentials");
+    // …and the resolvers never return it (even to a client asking for every field).
+    const raw = (await OPENPOST_V2_QUERIES.accounts(undefined, { projectId: w.projectId }, ctx(w.userId))) as object[];
+    expect(raw.length).toBe(2);
+    for (const a of raw) expect(a).not.toHaveProperty("credentials");
+    expect(JSON.stringify(raw)).not.toContain("SECRET");
+    const groups = await OPENPOST_V2_QUERIES.accountGroups(undefined, { projectId: w.projectId }, ctx(w.userId));
+    expect(JSON.stringify(groups)).not.toContain("SECRET");
+
+    const created = await ok(
+      w.userId,
+      `mutation($p: Int!) { createAccount(projectId: $p, input: { name: "2GIS", socialNetwork: "twogis", url: "https://2gis.ru/x", cadence: "once" }) { id category url isActive failedCount lastPublishedAt } }`,
+      { p: w.projectId },
+    );
+    expect(created.createAccount).toMatchObject({ category: "listing", isActive: true, failedCount: 0, lastPublishedAt: null });
+    const grouped = await ok(w.userId, `query($p: Int!) { accountGroups(projectId: $p) { category accounts { name } } }`, { p: w.projectId });
+    expect(grouped.accountGroups.map((g: { category: string }) => g.category)).toEqual(["listing", "social", "blog"]);
+    expect(grouped.accountGroups[0].accounts).toEqual([{ name: "2GIS" }]);
+    const row = await AccountModel.findByPk(created.createAccount.id);
+    expect(row!.credentials).toEqual({});
+  });
+
+  it("topics CRUD", async () => {
+    const w = await world();
+    const t = await ok(
+      w.userId,
+      `mutation($p: Int!) { createTopic(projectId: $p, input: { name: "Анонс", prompt: "Анонсируй", expectedOutput: "пост", formats: ["text", "image"] }) { id formats } }`,
+      { p: w.projectId },
+    );
+    expect(t.createTopic.formats).toEqual(["text", "image"]);
+    expect(
+      await errCode(w.userId, `mutation($id: Int!) { updateTopic(id: $id, input: { formats: ["hologram"] }) { id } }`, { id: t.createTopic.id }),
+    ).toBe("VALIDATION");
+    await ok(w.userId, `mutation($id: Int!) { updateTopic(id: $id, input: { name: "Акция" }) { id } }`, { id: t.createTopic.id });
+    const list = await ok(w.userId, `query($p: Int!) { topics(projectId: $p) { name } }`, { p: w.projectId });
+    expect(list.topics).toEqual([{ name: "Акция" }]);
+    expect(await ok(w.userId, `mutation($id: Int!) { deleteTopic(id: $id) }`, { id: t.createTopic.id })).toEqual({ deleteTopic: true });
+  });
+});
+
+describe("content plans", () => {
+  it("schedule round-trip, nextRuns, reschedule, runs", async () => {
+    const w = await world();
+    const created = await ok(
+      w.userId,
+      `mutation($p: Int!, $a: [Int!]) {
+        createContentPlan(projectId: $p, input: {
+          name: "Блог", brief: "Статья недели", accountIds: $a, formats: ["text"],
+          schedule: { frequency: "weekly", time: "10:00", weekdays: [1, 3] }
+        }) { id cron schedule { frequency time weekdays monthDay } nextRuns nextRunAt accounts { id } }
+      }`,
+      { p: w.projectId, a: [w.vkId] },
+    );
+    const plan = created.createContentPlan;
+    expect(plan.cron).toBe("0 10 * * 1,3");
+    expect(plan.schedule).toEqual({ frequency: "weekly", time: "10:00", weekdays: [1, 3], monthDay: null });
+    expect(plan.nextRuns).toHaveLength(3);
+    expect(plan.nextRunAt).toBe(plan.nextRuns[0]); // scheduler.reschedule ran
+    expect(plan.accounts).toEqual([{ id: w.vkId }]);
+
+    const custom = await ok(w.userId, `mutation($id: Int!) { updateContentPlan(id: $id, input: { cron: "*/30 9-18 * * 1-5" }) { cron schedule { frequency } } }`, {
+      id: plan.id,
+    });
+    expect(custom.updateContentPlan).toEqual({ cron: "*/30 9-18 * * 1-5", schedule: null });
+
+    const monthly = await ok(
+      w.userId,
+      `mutation($id: Int!) { updateContentPlan(id: $id, input: { schedule: { frequency: "monthly", time: "08:05", monthDay: 15 } }) { cron schedule { frequency time monthDay } } }`,
+      { id: plan.id },
+    );
+    expect(monthly.updateContentPlan).toEqual({ cron: "5 8 15 * *", schedule: { frequency: "monthly", time: "08:05", monthDay: 15 } });
+
+    const preview = await ok(w.userId, `query($p: Int!) { previewCron(projectId: $p, schedule: { frequency: "daily", time: "07:30" }) { cron nextRuns } }`, {
+      p: w.projectId,
+    });
+    expect(preview.previewCron.cron).toBe("30 7 * * *");
+    expect(preview.previewCron.nextRuns).toHaveLength(3);
+
+    expect(
+      await errCode(w.userId, `mutation($id: Int!) { updateContentPlan(id: $id, input: { cron: "0 10 * * 1", schedule: { frequency: "daily", time: "10:00" } }) { id } }`, {
+        id: plan.id,
+      }),
+    ).toBe("VALIDATION");
+    expect(await errCode(w.userId, `mutation($id: Int!) { updateContentPlan(id: $id, input: { cron: "nope" }) { id } }`, { id: plan.id })).toBe("VALIDATION");
+
+    // accounts and topic must belong to the project
+    const other = await world();
+    expect(
+      await errCode(w.userId, `mutation($id: Int!, $a: [Int!]) { updateContentPlan(id: $id, input: { accountIds: $a }) { id } }`, {
+        id: plan.id,
+        a: [other.vkId],
+      }),
+    ).toBe("VALIDATION");
+
+    const run = await ok(w.userId, `mutation($id: Int!) { runPlanNow(id: $id) { taskId task { type planId source } } }`, { id: plan.id });
+    expect(run.runPlanNow.task).toEqual({ type: "generate", planId: plan.id, source: "plan" });
+    const history = await ok(w.userId, `query($id: Int!) { contentPlan(id: $id) { lastRunAt runs { id } } }`, { id: plan.id });
+    expect(history.contentPlan.runs).toEqual([{ id: run.runPlanNow.taskId }]);
+    expect(history.contentPlan.lastRunAt).toBeTruthy();
+
+    await ok(w.userId, `mutation($id: Int!) { updateContentPlan(id: $id, input: { isActive: false }) { id } }`, { id: plan.id });
+    expect((await ContentPlanModel.findByPk(plan.id))!.nextRunAt).toBeNull();
+  });
+});
+
+describe("tasks", () => {
+  it("createTask, list, get, cancel", async () => {
+    const w = await world();
+    const created = await ok(
+      w.userId,
+      `mutation($p: Int!, $a: [Int!]) { createTask(input: { projectId: $p, instructions: "Расскажи про летнее меню\\nс фото", accountIds: $a, formats: ["text", "image"], publishAt: "2030-01-01T10:00:00Z", references: ["https://x"] }) { id type title status source payload } }`,
+      { p: w.projectId, a: [w.vkId, w.tgId] },
+    );
+    const task = created.createTask;
+    expect(task).toMatchObject({ type: "generate", title: "Расскажи про летнее меню", status: "pending", source: "human" });
+    expect(task.payload).toMatchObject({ publishAt: "2030-01-01T10:00:00.000Z", references: ["https://x"], formats: ["text", "image"] });
+
+    const list = await ok(w.userId, `query($p: Int!) { tasks(filter: { projectId: $p, status: ["pending"] }) { total items { id } } }`, { p: w.projectId });
+    expect(list.tasks.total).toBe(1);
+    const card = await ok(w.userId, `query($id: Int!) { task(id: $id) { task { id } project { id } accounts { name } publication { id } events { id } } }`, {
+      id: task.id,
+    });
+    expect(card.task.accounts.map((a: { name: string }) => a.name)).toEqual(["VK", "TG"]);
+    expect(card.task.publication).toBeNull();
+    const cancelled = await ok(w.userId, `mutation($id: Int!) { cancelTask(id: $id) { status } }`, { id: task.id });
+    expect(cancelled.cancelTask.status).toBe("cancelled");
+  });
+});
+
+describe("review", () => {
+  it("approve as user works (per variant) and creates the publish task", async () => {
+    const w = await world();
+    const pub = await agentPublication(w);
+
+    const queue = await ok(w.userId, `query($p: Int!) { reviewQueue(projectId: $p) { total groups { publication { id rollup } variants { ${VARIANT_FIELDS} waitingSince currentRevision { content } } } } }`, {
+      p: w.projectId,
+    });
+    expect(queue.reviewQueue.total).toBe(2);
+    expect(queue.reviewQueue.groups).toHaveLength(1);
+    const [vk, tg] = queue.reviewQueue.groups[0].variants;
+    expect(vk.waitingSince).toBeTruthy();
+
+    const approved = await ok(w.userId, `mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r, comment: "ok") { ${VARIANT_FIELDS} } }`, {
+      v: vk.id,
+      r: vk.currentRevisionId,
+    });
+    expect(approved.approveVariant).toMatchObject({ status: "approved", approvedRevisionId: vk.currentRevisionId });
+    const publishTask = await AgentTaskModel.findByPk(approved.approveVariant.openTaskId);
+    expect(publishTask!.type).toBe("publish");
+
+    // Other platform is untouched; a stale revision id is a CONFLICT.
+    const changes = await ok(w.userId, `mutation($v: Int!) { requestChanges(variantId: $v, comment: "короче") { status } }`, { v: tg.id });
+    expect(changes.requestChanges.status).toBe("changes_requested");
+    expect(await errCode(w.userId, `mutation($v: Int!) { requestChanges(variantId: $v, comment: "  ") { status } }`, { v: tg.id })).toBe("VALIDATION");
+
+    const full = await ok(w.userId, `query($id: Int!) { publication(id: $id) { rollup variants { id status revisions { number } events { action } } } }`, { id: pub.id });
+    const vkFull = full.publication.variants.find((v: { id: number }) => v.id === vk.id);
+    expect(vkFull.events.map((e: { action: string }) => e.action)).toContain("approved");
+
+    const revoked = await ok(w.userId, `mutation($v: Int!) { revokeApproval(variantId: $v) { status } }`, { v: vk.id });
+    expect(revoked.revokeApproval.status).toBe("pending_review");
+    expect(
+      await errCode(w.userId, `mutation($v: Int!) { approveVariant(variantId: $v, expectedRevisionId: 999999) { id } }`, { v: vk.id }),
+    ).toBe("CONFLICT");
+  });
+
+  it("saveVariantRevision approve=true approves the new revision", async () => {
+    const w = await world();
+    const pub = await agentPublication(w);
+    const v = pub.variants[0];
+    const saved = await ok(
+      w.userId,
+      `mutation($v: Int!) { saveVariantRevision(variantId: $v, content: "Правка человека", approve: true) { revision { id number authorType authorUserId } variant { status approvedRevisionId currentRevisionId } } }`,
+      { v: v.id },
+    );
+    const { revision, variant } = saved.saveVariantRevision;
+    expect(revision).toMatchObject({ number: 2, authorType: "user", authorUserId: w.userId });
+    expect(variant).toEqual({ status: "approved", approvedRevisionId: revision.id, currentRevisionId: revision.id });
+
+    // «Сохранить» only: a new revision, still waiting for a decision.
+    const other = pub.variants[1];
+    const kept = await ok(w.userId, `mutation($v: Int!) { saveVariantRevision(variantId: $v, content: "v2") { variant { status approvedRevisionId } } }`, {
+      v: other.id,
+    });
+    expect(kept.saveVariantRevision.variant).toEqual({ status: "pending_review", approvedRevisionId: null });
+  });
+
+  it("manual post: createPublication as draft, then «Сохранить и утвердить»", async () => {
+    const w = await world();
+    const created = await ok(
+      w.userId,
+      `mutation($p: Int!, $a: Int!) { createPublication(input: { projectId: $p, name: "Ручной", variants: [{ accountId: $a, content: "Текст", scheduledAt: "2031-05-01T09:00:00Z" }] }) { id rollup variants { id status } } }`,
+      { p: w.projectId, a: w.vkId },
+    );
+    expect(created.createPublication.rollup).toBe("draft");
+    const vId = created.createPublication.variants[0].id;
+    const saved = await ok(w.userId, `mutation($v: Int!) { saveVariantRevision(variantId: $v, content: "Текст 2", approve: true) { variant { status } } }`, {
+      v: vId,
+    });
+    expect(saved.saveVariantRevision.variant.status).toBe("approved");
+
+    const added = await ok(w.userId, `mutation($p: Int!, $a: Int!) { addVariant(publicationId: $p, accountId: $a, content: "TG", submit: true) { status account { name } } }`, {
+      p: created.createPublication.id,
+      a: w.tgId,
+    });
+    expect(added.addVariant).toEqual({ status: "pending_review", account: { name: "TG" } });
+
+    const cal = await ok(
+      w.userId,
+      `query($p: Int!) { calendar(projectId: $p, from: "2031-04-01T00:00:00Z", to: "2031-06-01T00:00:00Z") { id effectiveScheduledAt } }`,
+      { p: w.projectId },
+    );
+    expect(cal.calendar).toEqual([{ id: vId, effectiveScheduledAt: "2031-05-01T09:00:00.000Z" }]);
+
+    // A variant without its own time falls back to the publication's.
+    const viaPub = await ok(
+      w.userId,
+      `mutation($p: Int!, $a: Int!) { createPublication(input: { projectId: $p, name: "По публикации", scheduledAt: "2031-07-10T12:00:00Z", variants: [{ accountId: $a, content: "x" }] }) { variants { id } } }`,
+      { p: w.projectId, a: w.tgId },
+    );
+    const july = await ok(
+      w.userId,
+      `query($p: Int!) { calendar(projectId: $p, from: "2031-07-01T00:00:00Z", to: "2031-08-01T00:00:00Z") { id scheduledAt effectiveScheduledAt } }`,
+      { p: w.projectId },
+    );
+    expect(july.calendar).toEqual([
+      { id: viaPub.createPublication.variants[0].id, scheduledAt: null, effectiveScheduledAt: "2031-07-10T12:00:00.000Z" },
+    ]);
+  });
+});
+
+describe("registry and notifications", () => {
+  it("lists variants, marks published manually, notifies", async () => {
+    const w = await world();
+    const pub = await agentPublication(w);
+    const v = pub.variants[0];
+    await ok(w.userId, `mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { id } }`, { v: v.id, r: v.currentRevisionId });
+    const done = await ok(
+      w.userId,
+      `mutation($v: Int!) { markPublishedManually(variantId: $v, externalUrl: "https://vk.com/wall1", publishedAt: "2026-11-30T10:00:00Z") { status externalUrl publishedAt screenshotUrl } }`,
+      { v: v.id },
+    );
+    expect(done.markPublishedManually).toMatchObject({ status: "published", externalUrl: "https://vk.com/wall1", screenshotUrl: null });
+
+    const reg = await ok(w.userId, `query($p: Int!) { variants(filter: { projectId: $p, status: ["published"] }) { total items { id externalUrl publication { name } } } }`, {
+      p: w.projectId,
+    });
+    expect(reg.variants.total).toBe(1);
+    expect(reg.variants.items[0]).toMatchObject({ id: v.id, publication: { name: "Летнее меню" } });
+
+    const bell = await ok(w.userId, `query($p: Int!) { notifications(projectId: $p) { kind variantId accountName publicationName } }`, { p: w.projectId });
+    const kinds = bell.notifications.map((n: { kind: string }) => n.kind);
+    expect(kinds).toContain("submitted");
+    expect(kinds).toContain("manual_published");
+    expect(bell.notifications[0]).toMatchObject({ kind: "manual_published", variantId: v.id, accountName: "VK", publicationName: "Летнее меню" });
+
+    const stranger = await db.fixtures.user();
+    const none = await ok(stranger, `{ notifications { id } }`);
+    expect(none.notifications).toEqual([]);
+  });
+});
+
+describe("workers", () => {
+  it("issueWorkerKey returns the key once; lists never contain the hash", async () => {
+    const w = await world();
+    const issued = await ok(
+      w.userId,
+      `mutation($p: [Int!]) { issueWorkerKey(name: "agent-01", allowedProjectIds: $p) { key header mcpUrl worker { id name keyPrefix status allowedProjectIds connection openTaskCount } } }`,
+      { p: [w.projectId] },
+    );
+    const { key, worker } = issued.issueWorkerKey;
+    expect(key).toMatch(/^opw_/);
+    expect(issued.issueWorkerKey.header).toBe(`Authorization: Bearer ${key}`);
+    expect(worker).toMatchObject({ name: "agent-01", keyPrefix: key.slice(0, 12), status: "active", allowedProjectIds: [w.projectId], connection: "never", openTaskCount: 0 });
+
+    const fields = await ok(w.userId, `{ __type(name: "Worker") { fields { name } } }`);
+    expect(fields.__type.fields.map((f: { name: string }) => f.name)).not.toContain("keyHash");
+    const raw = (await OPENPOST_V2_QUERIES.workers(undefined, {}, ctx(w.userId))) as object[];
+    expect(raw.some((r) => (r as { id: number }).id === worker.id)).toBe(true);
+    const hash = createHash("sha256").update(key).digest("hex");
+    expect(JSON.stringify(raw)).not.toContain(hash);
+    for (const r of raw) expect(r).not.toHaveProperty("keyHash");
+    expect(JSON.stringify(raw)).not.toContain(key);
+
+    const rotated = await ok(w.userId, `mutation($id: Int!) { rotateWorkerKey(id: $id) { key worker { keyPrefix } } }`, { id: worker.id });
+    expect(rotated.rotateWorkerKey.key).not.toBe(key);
+    const paused = await ok(w.userId, `mutation($id: Int!) { setWorkerStatus(id: $id, status: "paused") { status } }`, { id: worker.id });
+    expect(paused.setWorkerStatus.status).toBe("paused");
+
+    const stranger = await db.fixtures.user();
+    expect(await errCode(stranger, `mutation($id: Int!) { rotateWorkerKey(id: $id) { key } }`, { id: worker.id })).toBe("NOT_FOUND");
+    const theirs = await ok(stranger, `{ workers { id } }`);
+    expect(theirs.workers).toEqual([]);
+  });
+});
+
+describe("media", () => {
+  it("lists project media and gives upload hints", async () => {
+    const w = await world();
+    const info = await ok(w.userId, `query($p: Int!) { mediaUploadInfo(projectId: $p) { url method allowedMimeTypes } media(projectId: $p) { total items { id } } }`, {
+      p: w.projectId,
+    });
+    expect(info.mediaUploadInfo.url).toBe(`/api/media/upload?projectId=${w.projectId}`);
+    expect(info.mediaUploadInfo.allowedMimeTypes).toContain("image/png");
+    expect(info.media).toEqual({ total: 0, items: [] });
+  });
+});
+
+describe("v3: publish modes, OpenPost's Telegram sender, scheduled variants", () => {
+  /** Stubs global fetch with a minimal Bot API for the sender's check. */
+  function stubTelegram(memberStatus = "administrator") {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      const method = String(url).split("/").pop();
+      const body =
+        method === "getMe" ? { ok: true, result: { id: 7, username: "coffee_bot" } }
+        : method === "getChat" ? { ok: true, result: { id: -1001, type: "channel", title: "Кофейня" } }
+        : method === "getChatMember" ? { ok: true, result: { status: memberStatus } }
+        : { ok: false, error_code: 404, description: "Not Found" };
+      return new Response(JSON.stringify(body), { status: body.ok ? 200 : 404 });
+    }) as typeof fetch;
+    return () => void (globalThis.fetch = original);
+  }
+
+  it("publishMode on accounts: openpost only for telegram", async () => {
+    const w = await world();
+    expect(await errCode(w.userId, `mutation($id: Int!) { updateAccount(id: $id, input: { publishMode: "openpost" }) { id } }`, { id: w.vkId })).toBe("VALIDATION");
+    expect(await errCode(w.userId, `mutation($id: Int!) { updateAccount(id: $id, input: { publishMode: "robot" }) { id } }`, { id: w.tgId })).toBe("VALIDATION");
+    const data = await ok(w.userId, `mutation($id: Int!) { updateAccount(id: $id, input: { publishMode: "openpost" }) { id publishMode senderConfigured } }`, { id: w.tgId });
+    expect(data.updateAccount).toEqual({ id: w.tgId, publishMode: "openpost", senderConfigured: false });
+    expect(
+      await errCode(w.userId, `mutation($p: Int!) { createAccount(projectId: $p, input: { name: "D", socialNetwork: "dzen", publishMode: "openpost" }) { id } }`, {
+        p: w.projectId,
+      }),
+    ).toBe("VALIDATION");
+  });
+
+  it("setTelegramSender stores the bot only after a successful check; checkSender; clearSender", async () => {
+    const w = await world();
+    const SET = `mutation($a: Int!) { setTelegramSender(accountId: $a, botToken: "1:tok", chatId: "@coffee") { ok label error } }`;
+    const restore = stubTelegram("member");
+    try {
+      const failed = await ok(w.userId, SET, { a: w.tgId });
+      expect(failed.setTelegramSender.ok).toBe(false);
+      expect(failed.setTelegramSender.error).toContain("администратором");
+      expect((await AccountModel.findByPk(w.tgId))!.credentials).toEqual({ token: "SECRET-TG" });
+    } finally {
+      restore();
+    }
+    const restore2 = stubTelegram();
+    try {
+      const good = await ok(w.userId, SET, { a: w.tgId });
+      expect(good.setTelegramSender).toEqual({ ok: true, label: "@coffee_bot → Кофейня", error: null });
+      expect((await AccountModel.findByPk(w.tgId))!.credentials).toEqual({ token: "SECRET-TG", botToken: "1:tok", chatId: "@coffee" });
+      const checked = await ok(w.userId, `query($a: Int!) { checkSender(accountId: $a) { ok label } account(id: $a) { senderConfigured } }`, { a: w.tgId });
+      expect(checked).toEqual({ checkSender: { ok: true, label: "@coffee_bot → Кофейня" }, account: { senderConfigured: true } });
+    } finally {
+      restore2();
+    }
+    expect(await errCode(w.userId, SET, { a: w.vkId })).toBe("VALIDATION");
+    const stranger = await db.fixtures.user();
+    expect(await errCode(stranger, SET, { a: w.tgId })).toBe("NOT_FOUND");
+
+    const cleared = await ok(w.userId, `mutation($a: Int!) { clearSender(accountId: $a) { senderConfigured } }`, { a: w.tgId });
+    expect(cleared.clearSender.senderConfigured).toBe(false);
+    expect((await AccountModel.findByPk(w.tgId))!.credentials).toEqual({ token: "SECRET-TG" });
+    const after = await ok(w.userId, `query($a: Int!) { checkSender(accountId: $a) { ok error } }`, { a: w.tgId });
+    expect(after.checkSender.ok).toBe(false);
+  });
+
+  it("approving an openpost variant → scheduled; in the calendar by platformScheduledAt; mode switch blocked while in flight", async () => {
+    const w = await world();
+    await AccountModel.update({ publishMode: "openpost" }, { where: { id: w.tgId } });
+    const pub = await agentPublication(w);
+    const tg = pub.variants.find((v) => v.accountId === w.tgId)!;
+    const data = await ok(
+      w.userId,
+      `mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status publishMode platformScheduledAt openTaskId } }`,
+      { v: tg.id, r: tg.currentRevisionId },
+    );
+    expect(data.approveVariant).toMatchObject({ status: "scheduled", publishMode: "openpost", openTaskId: null });
+    const at = Date.parse(data.approveVariant.platformScheduledAt);
+    const cal = await ok(w.userId, `query($p: Int!, $f: String!, $t: String!) { calendar(projectId: $p, from: $f, to: $t) { id status platformScheduledAt } }`, {
+      p: w.projectId,
+      f: new Date(at - 60_000).toISOString(),
+      t: new Date(at + 60_000).toISOString(),
+    });
+    expect(cal.calendar.map((v: { id: number }) => v.id)).toContain(tg.id);
+    expect(await errCode(w.userId, `mutation($id: Int!) { updateAccount(id: $id, input: { publishMode: "agent" }) { id } }`, { id: w.tgId })).toBe("CONFLICT");
+  });
+});

@@ -1,0 +1,247 @@
+/*
+ * Front-end mirror of the v2 enums and workflow DTOs.
+ *
+ * Source of truth: layers/app-openpost/models/enums.ts and
+ * layers/app-openpost/services/workflow/contracts.ts. The web bundle does not import backend code
+ * (separate tsconfig, Vite root), so the shapes are copied here. Keep them in sync by hand; once the
+ * GraphQL v2 schema lands, these should match what the queries return.
+ */
+
+// ---- enums (copied from models/enums.ts) -------------------------------------------------
+
+export const SOCIAL_NETWORKS = [
+  "telegram",
+  "vk",
+  "twitter",
+  "facebook",
+  "webhook",
+  "ok",
+  "max",
+  "dzen",
+  "vc",
+  "pikabu",
+  "teletype",
+  "youtube",
+  "instagram",
+  "tiktok",
+  "yandex_maps",
+  "twogis",
+  "google_business",
+  "zoon",
+  "website",
+  "other",
+] as const;
+export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
+
+export const ACCOUNT_CATEGORIES = ["listing", "social", "blog"] as const;
+export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number];
+
+/** Who publishes to an account: the agent, or OpenPost's own sender (Telegram bot for now). */
+export const ACCOUNT_PUBLISH_MODES = ["agent", "openpost"] as const;
+export type AccountPublishMode = (typeof ACCOUNT_PUBLISH_MODES)[number];
+
+export const VARIANT_STATUSES = [
+  "draft",
+  "generating",
+  "pending_review",
+  "changes_requested",
+  "approved",
+  "rejected",
+  "publishing",
+  "scheduled", // queued on the platform (agent) or in OpenPost's sender; awaits verification
+  "published",
+  "failed",
+  "cancelled",
+] as const;
+export type VariantStatus = (typeof VARIANT_STATUSES)[number];
+
+/** verify: check a platform-scheduled post went out; unschedule: remove it from the platform queue. */
+export const TASK_TYPES = ["generate", "revise", "publish", "update_listing", "verify", "unschedule"] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+export const TASK_STATUSES = ["pending", "claimed", "done", "failed", "cancelled"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const WORKER_STATUSES = ["active", "paused", "revoked"] as const;
+export type WorkerStatus = (typeof WORKER_STATUSES)[number];
+
+export const ACTOR_TYPES = ["user", "agent", "system"] as const;
+export type ActorType = (typeof ACTOR_TYPES)[number];
+
+export const REVIEW_ACTIONS = [
+  "created",
+  "revision_added",
+  "submitted",
+  "approved",
+  "changes_requested",
+  "rejected",
+  "approval_revoked",
+  "redo_requested",
+  "publish_started",
+  "published",
+  "publish_failed",
+  "manual_published",
+  "reassigned",
+  "cancelled",
+  "commented",
+  "generation_started",
+  "publish_returned",
+  "generation_returned",
+  "scheduled",
+  "unschedule_requested",
+] as const;
+export type ReviewAction = (typeof REVIEW_ACTIONS)[number];
+
+export const MEDIA_KINDS = ["image", "video", "other"] as const;
+export type MediaKind = (typeof MEDIA_KINDS)[number];
+
+export const CONTENT_FORMATS = ["text", "image", "video", "carousel", "article", "story"] as const;
+export type ContentFormat = (typeof CONTENT_FORMATS)[number];
+
+export type PublicationRollup =
+  | "draft"
+  | "in_progress"
+  | "approved"
+  | "partially_published"
+  | "published"
+  | "needs_help"
+  | "rejected";
+
+// ---- DTOs (copied from services/workflow/contracts.ts) -----------------------------------
+
+export interface VariantDTO {
+  id: number;
+  publicationId: number;
+  accountId: number | null;
+  status: VariantStatus;
+  content: string;
+  mediaIds: number[];
+  scheduledAt: string | null;
+  currentRevisionId: number | null;
+  currentRevisionNumber: number | null;
+  approvedRevisionId: number | null;
+  approvedAt: string | null;
+  approvedByUserId: number | null;
+  externalUrl: string | null;
+  screenshotMediaId: number | null;
+  publishedAt: string | null;
+  /** When the post is queued to go out on the platform (status `scheduled`). */
+  platformScheduledAt: string | null;
+  /** Who publishes this variant: the account's publish mode. */
+  publishMode: AccountPublishMode;
+  errorReason: string | null;
+  needsHuman: boolean;
+  openTaskId: number | null;
+}
+
+export interface RevisionDTO {
+  id: number;
+  variantId: number;
+  number: number;
+  content: string;
+  title: string | null;
+  mediaIds: number[];
+  authorType: ActorType;
+  authorUserId: number | null;
+  authorWorkerId: number | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface ReviewEventDTO {
+  id: number;
+  variantId: number;
+  revisionId: number | null;
+  action: ReviewAction;
+  fromStatus: VariantStatus | null;
+  toStatus: VariantStatus | null;
+  comment: string | null;
+  actorType: ActorType;
+  userId: number | null;
+  workerId: number | null;
+  taskId: number | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface PublicationDTO {
+  id: number;
+  projectId: number;
+  name: string;
+  topicId: number | null;
+  scheduledAt: string | null;
+  rollup: PublicationRollup;
+  variants: VariantDTO[];
+}
+
+export interface TaskDTO {
+  id: number;
+  projectId: number;
+  type: TaskType;
+  status: TaskStatus;
+  title: string;
+  instructions: string | null;
+  planId: number | null;
+  publicationId: number | null;
+  variantId: number | null;
+  accountIds: number[];
+  payload: Record<string, unknown>;
+  runAt: string;
+  workerId: number | null;
+  assignedWorkerId: number | null;
+  claimedAt: string | null;
+  lockedUntil: string | null;
+  attempt: number;
+  maxAttempts: number;
+  result: Record<string, unknown> | null;
+  lastError: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface MediaDTO {
+  id: number;
+  projectId: number;
+  variantId: number | null;
+  name: string;
+  kind: string;
+  source: string;
+  mimeType: string;
+  size: number;
+  status: string;
+  url: string;
+  previewUrl: string | null;
+  generationPrompt: string | null;
+  createdAt: string;
+}
+
+// ---- UI-only shapes ----------------------------------------------------------------------
+
+/** A media item as the previews need it (resolved from mediaIds → MediaDTO). */
+export interface PreviewMedia {
+  id?: number;
+  url: string;
+  kind: MediaKind;
+  /** Poster for videos / thumbnail for images. */
+  previewUrl?: string | null;
+  name?: string;
+}
+
+/** The account (площадка) a preview is rendered for. Listing fields are only used by listing cards. */
+export interface PreviewAccount {
+  name: string;
+  avatarUrl?: string | null;
+  url?: string | null;
+  /** Listing cards (2ГИС, Яндекс Карты, Google): address and opening hours. */
+  address?: string | null;
+  hours?: string | null;
+  rating?: number | null;
+}
+
+export type PreviewMode = "mobile" | "desktop";
+
+/** Maps a MediaDTO to the preview shape. */
+export function toPreviewMedia(m: MediaDTO): PreviewMedia {
+  const kind: MediaKind = m.kind === "image" || m.kind === "video" ? m.kind : "other";
+  return { id: m.id, url: m.url, kind, previewUrl: m.previewUrl, name: m.name };
+}

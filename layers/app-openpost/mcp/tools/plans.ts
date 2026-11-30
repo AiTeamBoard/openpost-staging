@@ -1,0 +1,238 @@
+import type { IMcpTool } from "@nodeknit/app-mcp";
+import { Op } from "sequelize";
+import { AccountModel } from "../../models/Account.js";
+import { ContentPlanModel } from "../../models/ContentPlan.js";
+import { ProjectModel } from "../../models/Project.js";
+import { RubricModel } from "../../models/Rubric.js";
+import { CONTENT_FORMATS } from "../../models/enums.js";
+import { toIdArray } from "../../services/workerKeys.js";
+import { WorkflowError, notFound, type Actor } from "../../services/workflow/contracts.js";
+import { assertProject, projectScope } from "../access.js";
+import {
+  bool,
+  defineTool,
+  defined,
+  enumList,
+  idSchema,
+  int,
+  intList,
+  invalid,
+  iso,
+  paging,
+  pagingSchema,
+  service,
+  str,
+  stringArray,
+  type Params,
+} from "../util.js";
+
+/**
+ * Content plans: a cron (in the project's timezone) + a brief + platforms. On each tick the
+ * scheduler creates a `generate` task with a snapshot of the plan (services/scheduler).
+ */
+
+const GROUP = "openpost.plans";
+const GROUP_DESCRIPTION =
+  "Content plans: recurring briefs. A cron in the project's timezone creates a `generate` task with the brief, " +
+  "topic and target accounts. runNow creates one immediately.";
+
+export function planDTO(row: ContentPlanModel) {
+  return {
+    id: Number(row.id),
+    projectId: Number(row.projectId),
+    name: row.name,
+    isActive: Boolean(row.isActive),
+    cron: row.cron,
+    brief: row.brief,
+    topicId: row.topicId === null || row.topicId === undefined ? null : Number(row.topicId),
+    accountIds: toIdArray(row.accountIds),
+    formats: stringArray(row.formats),
+    lastRunAt: iso(row.lastRunAt),
+    nextRunAt: iso(row.nextRunAt),
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  };
+}
+
+async function loadPlan(actor: Actor, id: number): Promise<ContentPlanModel> {
+  const row = await ContentPlanModel.findByPk(id);
+  if (!row) throw notFound("Plan");
+  await assertProject(actor, Number(row.projectId));
+  return row;
+}
+
+/** Next fire times; a bad cron → VALIDATION (whatever the scheduler threw). */
+function previewCron(cron: string, timezone: string): string[] {
+  try {
+    return service("scheduler").preview(cron, timezone, 3);
+  } catch (error) {
+    if (error instanceof WorkflowError) throw error;
+    throw invalid(`cron '${cron}' is invalid: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** accountIds and topicId must belong to the plan's project. */
+async function assertReferences(projectId: number, accountIds: number[] | undefined, topicId: number | null | undefined) {
+  if (accountIds?.length) {
+    const rows = await AccountModel.findAll({
+      where: { id: { [Op.in]: accountIds }, projectId },
+      attributes: ["id"],
+    });
+    const found = new Set(rows.map((row) => Number(row.id)));
+    const foreign = accountIds.filter((id) => !found.has(id));
+    if (foreign.length) throw invalid(`accountIds not in project ${projectId}: ${foreign.join(", ")}`);
+  }
+  if (topicId) {
+    const topic = await RubricModel.findOne({ where: { id: topicId, projectId }, attributes: ["id"] });
+    if (!topic) throw invalid(`topicId ${topicId} is not a topic of project ${projectId}`);
+  }
+}
+
+const fieldsSchema = {
+  name: { type: "string", maxLength: 255, description: "Plan name, e.g. `Blog: expert article`, `VK: weekly announcements`." },
+  cron: {
+    type: "string",
+    description: "5-field cron (minute hour day-of-month month day-of-week), evaluated in the project's timezone. `0 10 * * 1` = Mondays 10:00.",
+    example: "0 10 * * 1",
+  },
+  brief: { type: "string", description: "The task for each run: what to make, about what, which media are needed." },
+  topicId: { type: ["integer", "null"], minimum: 1, description: "Topic (openpost.topics) of the same project, or null." },
+  accountIds: {
+    type: "array",
+    items: { type: "integer", minimum: 1 },
+    description: "Accounts (platforms) of the same project to make posts for. Replaces the whole list on update.",
+  },
+  formats: {
+    type: "array",
+    items: { type: "string", enum: [...CONTENT_FORMATS] },
+    description: "Expected content formats.",
+  },
+  isActive: { type: "boolean", description: "Inactive plans do not run on schedule (runNow still works)." },
+};
+
+function fieldsOf(p: Params) {
+  return defined({
+    name: str(p, "name", { max: 255 }) ?? undefined,
+    cron: str(p, "cron", { max: 128 }) ?? undefined,
+    brief: str(p, "brief") ?? undefined,
+    topicId: int(p, "topicId", { nullable: true }),
+    accountIds: intList(p, "accountIds"),
+    formats: enumList(p, "formats", CONTENT_FORMATS),
+    isActive: bool(p, "isActive"),
+  });
+}
+
+async function timezoneOf(projectId: number): Promise<string> {
+  const project = await ProjectModel.findByPk(projectId, { attributes: ["id", "timezone"] });
+  if (!project) throw notFound("Project");
+  return project.timezone || "UTC";
+}
+
+export const plansTools: IMcpTool[] = [
+  defineTool({
+    name: "openpost.plans.list",
+    group: GROUP,
+    groupDescription: GROUP_DESCRIPTION,
+    description: "List content plans of one project, or of every project you can access (with lastRunAt/nextRunAt).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { ...idSchema("Project"), description: "Only this project's plans. Omit for all accessible projects." },
+        ...pagingSchema,
+      },
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const { limit, offset } = paging(p);
+      const where = await projectScope(actor, int(p, "projectId"));
+      const { rows, count } = await ContentPlanModel.findAndCountAll({ where, order: [["id", "ASC"]], limit, offset });
+      return { items: rows.map(planDTO), total: count };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.plans.create",
+    group: GROUP,
+    description: "Create a content plan. Returns the plan and its next 3 run times. A bad cron is rejected.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: idSchema("Project"), ...fieldsSchema },
+      required: ["projectId", "name", "cron", "brief"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const projectId = int(p, "projectId", { required: true });
+      await assertProject(actor, projectId);
+      const fields = fieldsOf(p);
+      if (!fields.name) throw invalid("name is required");
+      if (!fields.cron) throw invalid("cron is required");
+      if (!fields.brief) throw invalid("brief is required");
+      const nextRuns = previewCron(fields.cron, await timezoneOf(projectId));
+      await assertReferences(projectId, fields.accountIds, fields.topicId);
+
+      const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
+      await service("scheduler").reschedule(Number(row.id));
+      await row.reload();
+      return { ...planDTO(row), nextRuns };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.plans.update",
+    group: GROUP,
+    description: "Update a content plan. Only the fields given change; arrays replace the whole list. Returns the next 3 run times.",
+    inputSchema: {
+      type: "object",
+      properties: { id: idSchema("Plan"), ...fieldsSchema },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const row = await loadPlan(actor, int(p, "id", { required: true }));
+      const projectId = Number(row.projectId);
+      const fields = fieldsOf(p);
+      if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
+      const nextRuns = previewCron(fields.cron ?? row.cron, await timezoneOf(projectId));
+      await assertReferences(projectId, fields.accountIds, fields.topicId);
+
+      await row.update(fields);
+      await service("scheduler").reschedule(Number(row.id));
+      await row.reload();
+      return { ...planDTO(row), nextRuns };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.plans.delete",
+    group: GROUP,
+    description: "Delete a content plan. Tasks it already created stay.",
+    inputSchema: {
+      type: "object",
+      properties: { id: idSchema("Plan") },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const row = await loadPlan(actor, int(p, "id", { required: true }));
+      const id = Number(row.id);
+      await row.destroy();
+      return { deleted: true, id };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.plans.runNow",
+    group: GROUP,
+    description: "Run a plan now: creates its `generate` task immediately (the schedule is unchanged). Returns the task id.",
+    inputSchema: {
+      type: "object",
+      properties: { id: idSchema("Plan") },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const row = await loadPlan(actor, int(p, "id", { required: true }));
+      return service("scheduler").runNow(actor, Number(row.id));
+    },
+  }),
+];

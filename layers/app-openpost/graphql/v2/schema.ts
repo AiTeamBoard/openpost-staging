@@ -1,0 +1,638 @@
+/**
+ * OpenPost v2 GraphQL schema (UI, user session only). Ids are Int, dates are ISO-8601 strings,
+ * statuses are strings (values in models/enums.ts). Every operation requires a signed-in user;
+ * errors carry `extensions.code`: UNAUTHENTICATED | NOT_FOUND | FORBIDDEN | INVALID_TRANSITION |
+ * VALIDATION | CONFLICT | LEASE_LOST | INTERNAL_SERVER_ERROR.
+ *
+ * Operations are declared with `extend type Query/Mutation` (app-graphql's customQueries cannot
+ * take arguments), their resolvers come in OPENPOST_V2_RESOLVERS (a customResolvers entry).
+ */
+export const OPENPOST_V2_SDL = /* GraphQL */ `
+# ---- projects ---------------------------------------------------------------------------------
+
+type ProjectCounters {
+  "Tasks pending or claimed by an agent."
+  tasksOpen: Int!
+  "Variants in pending_review."
+  pendingReview: Int!
+  "Variants in failed (publish error, «Требуют помощи»)."
+  needsHelp: Int!
+  "Variants published in the last 7 days."
+  publishedLast7d: Int!
+}
+
+type Project {
+  id: Int!
+  name: String!
+  description: String
+  "Main brief for the agent: tone, audience, what not to do."
+  agentPrompt: String
+  timezone: String!
+  "Telegram chat ids for notifications (settings.notify.telegramChatIds); empty = the owner's Telegram."
+  notifyTelegramChatIds: [String!]!
+  ownerId: Int
+  createdAt: String!
+  updatedAt: String!
+  counters: ProjectCounters!
+  "Distinct socialNetwork values of the project's accounts (icons on the project card)."
+  networks: [String!]!
+  "Earliest nextRunAt among active content plans."
+  nextPlanRunAt: String
+}
+
+input ProjectInput {
+  name: String
+  description: String
+  agentPrompt: String
+  "IANA timezone, e.g. Europe/Moscow."
+  timezone: String
+  "Replaces settings.notify.telegramChatIds (numeric ids or @channel names)."
+  notifyTelegramChatIds: [String!]
+}
+
+# ---- accounts (площадки) ----------------------------------------------------------------------
+
+"A platform of the project. Credentials are never exposed."
+type Account {
+  id: Int!
+  projectId: Int!
+  name: String!
+  "telegram | vk | ok | max | dzen | vc | pikabu | teletype | youtube | instagram | tiktok | yandex_maps | twogis | google_business | zoon | website | twitter | facebook | webhook | other"
+  socialNetwork: String!
+  "listing | social | blog"
+  category: String!
+  url: String
+  postingDescription: String
+  cadence: String
+  isActive: Boolean!
+  "agent (the agent posts / queues it on the platform) | openpost (OpenPost posts itself via the platform API — Telegram bot)"
+  publishMode: String!
+  "publishMode=openpost: the sender's credentials (bot token + chat id) are stored. They are never returned."
+  senderConfigured: Boolean!
+  createdAt: String!
+  updatedAt: String!
+  lastPublishedAt: String
+  "Variants of this account currently in failed."
+  failedCount: Int!
+}
+
+type AccountGroup {
+  category: String!
+  accounts: [Account!]!
+}
+
+input AccountInput {
+  name: String
+  socialNetwork: String
+  "Defaults from socialNetwork on create (maps/2GIS… → listing, Dzen/VC… → blog, else social)."
+  category: String
+  url: String
+  postingDescription: String
+  cadence: String
+  isActive: Boolean
+  "agent | openpost. openpost only for networks OpenPost can post to itself (telegram); else VALIDATION."
+  publishMode: String
+}
+
+"Result of checking OpenPost's sender credentials against the platform (e.g. Telegram getMe + getChat)."
+type SenderCheck {
+  ok: Boolean!
+  "e.g. «@my_bot → Кофейня»"
+  label: String
+  "Why it does not work, in Russian (e.g. «бот не добавлен в канал администратором»)."
+  error: String
+}
+
+# ---- topics (темы, RubricModel) ---------------------------------------------------------------
+
+type Topic {
+  id: Int!
+  projectId: Int!
+  name: String!
+  color: String
+  prompt: String
+  expectedOutput: String
+  "text | image | video | carousel | article | story"
+  formats: [String!]!
+  createdAt: String!
+  updatedAt: String!
+}
+
+input TopicInput {
+  name: String
+  color: String
+  prompt: String
+  expectedOutput: String
+  formats: [String!]
+}
+
+# ---- content plans ----------------------------------------------------------------------------
+
+"The UI form of a cron. weekdays: 1=Mon..7=Sun."
+type PlanSchedule {
+  "daily | weekly | monthly"
+  frequency: String!
+  "HH:MM, project timezone"
+  time: String!
+  weekdays: [Int!]
+  monthDay: Int
+}
+
+input PlanScheduleInput {
+  frequency: String!
+  time: String!
+  weekdays: [Int!]
+  monthDay: Int
+}
+
+type ContentPlan {
+  id: Int!
+  projectId: Int!
+  name: String!
+  isActive: Boolean!
+  cron: String!
+  "null when the cron is not a simple daily/weekly/monthly one («свой cron»)."
+  schedule: PlanSchedule
+  brief: String!
+  topicId: Int
+  topic: Topic
+  accountIds: [Int!]!
+  accounts: [Account!]!
+  formats: [String!]!
+  lastRunAt: String
+  nextRunAt: String
+  "Next 3 fire times (ISO), project timezone applied. Empty when the cron is invalid."
+  nextRuns: [String!]!
+  "Run history: tasks created by this plan, newest first."
+  runs(limit: Int = 20): [Task!]!
+  createdAt: String!
+  updatedAt: String!
+}
+
+"Either cron or schedule (not both) on create; on update either may be given to change it."
+input ContentPlanInput {
+  name: String
+  isActive: Boolean
+  cron: String
+  schedule: PlanScheduleInput
+  brief: String
+  topicId: Int
+  accountIds: [Int!]
+  formats: [String!]
+}
+
+type CronPreview {
+  cron: String!
+  schedule: PlanSchedule
+  nextRuns: [String!]!
+}
+
+type PlanRunResult {
+  planId: Int!
+  taskId: Int!
+  ranAt: String!
+  task: Task
+}
+
+# ---- tasks (задания) --------------------------------------------------------------------------
+
+type Task {
+  id: Int!
+  projectId: Int!
+  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform)"
+  type: String!
+  "pending | claimed | done | failed | cancelled"
+  status: String!
+  title: String!
+  instructions: String
+  planId: Int
+  publicationId: Int
+  variantId: Int
+  accountIds: [Int!]!
+  payload: JSON
+  runAt: String!
+  workerId: Int
+  assignedWorkerId: Int
+  "Name of the worker holding (or assigned to) the task."
+  workerName: String
+  claimedAt: String
+  lockedUntil: String
+  attempt: Int!
+  maxAttempts: Int!
+  result: JSON
+  lastError: String
+  createdAt: String!
+  finishedAt: String
+  "plan (from a content plan) | auto (revise/publish/verify/unschedule created by a decision) | human"
+  source: String!
+}
+
+type TaskPage {
+  items: [Task!]!
+  total: Int!
+}
+
+input TaskFilterInput {
+  projectId: Int
+  status: [String!]
+  type: [String!]
+  workerId: Int
+  limit: Int
+  offset: Int
+}
+
+type TaskProject {
+  id: Int!
+  name: String!
+  description: String
+  agentPrompt: String
+  timezone: String!
+}
+
+type TaskTopic {
+  id: Int!
+  name: String!
+  prompt: String
+  expectedOutput: String
+  formats: [String!]!
+}
+
+"Task card: the task with everything the agent gets for it."
+type TaskContext {
+  task: Task!
+  project: TaskProject!
+  topic: TaskTopic
+  accounts: [Account!]!
+  variant: Variant
+  currentRevision: Revision
+  lastFeedback: String
+  "Result publication (generate: the one created for the task; revise/publish: the variant's)."
+  publication: Publication
+  "Journal entries written while working on this task."
+  events: [ReviewEvent!]!
+}
+
+"«Новое задание». type defaults to generate; title defaults to the start of instructions."
+input CreateTaskInput {
+  projectId: Int!
+  type: String
+  title: String
+  instructions: String
+  accountIds: [Int!]
+  topicId: Int
+  formats: [String!]
+  "When the task may be taken (default now)."
+  runAt: String
+  "Desired publish time («Когда опубликовать»); null = as soon as possible. Stored in payload.publishAt."
+  publishAt: String
+  assignedWorkerId: Int
+  publicationId: Int
+  variantId: Int
+  "Reference links; stored in payload.references."
+  references: [String!]
+  "Reference media (uploaded via POST /api/media/upload); stored in payload.referenceMediaIds."
+  referenceMediaIds: [Int!]
+}
+
+# ---- content: publications, variants, revisions, journal --------------------------------------
+
+type Revision {
+  id: Int!
+  variantId: Int!
+  number: Int!
+  content: String!
+  title: String
+  mediaIds: [Int!]!
+  media: [Media!]!
+  "user | agent | system"
+  authorType: String!
+  authorUserId: Int
+  authorWorkerId: Int
+  note: String
+  createdAt: String!
+}
+
+type ReviewEvent {
+  id: Int!
+  variantId: Int!
+  revisionId: Int
+  "created | revision_added | submitted | approved | changes_requested | rejected | approval_revoked | redo_requested | publish_started | published | publish_failed | manual_published | reassigned | cancelled | commented | generation_started | publish_returned | generation_returned | scheduled | unschedule_requested"
+  action: String!
+  fromStatus: String
+  toStatus: String
+  comment: String
+  actorType: String!
+  userId: Int
+  workerId: Int
+  taskId: Int
+  data: JSON
+  createdAt: String!
+}
+
+type PublicationInfo {
+  id: Int!
+  projectId: Int!
+  name: String!
+  topicId: Int
+  scheduledAt: String
+}
+
+"The post for one platform; approved and published on its own."
+type Variant {
+  id: Int!
+  publicationId: Int!
+  publication: PublicationInfo!
+  accountId: Int
+  account: Account
+  "draft | generating | pending_review | changes_requested | approved | rejected | publishing | scheduled | published | failed | cancelled"
+  status: String!
+  content: String!
+  mediaIds: [Int!]!
+  media: [Media!]!
+  scheduledAt: String
+  "scheduledAt, else the publication's scheduledAt."
+  effectiveScheduledAt: String
+  currentRevisionId: Int
+  currentRevisionNumber: Int
+  currentRevision: Revision
+  approvedRevisionId: Int
+  approvedAt: String
+  approvedByUserId: Int
+  externalUrl: String
+  screenshotMediaId: Int
+  screenshotUrl: String
+  publishedAt: String
+  "status scheduled: when it goes out — queued by the agent on the platform's own delayed posting, or in OpenPost's sender."
+  platformScheduledAt: String
+  "agent | openpost — who publishes it (the account's publishMode)."
+  publishMode: String!
+  errorReason: String
+  needsHuman: Boolean!
+  openTaskId: Int
+  "When the variant last entered pending_review (queue waiting time)."
+  waitingSince: String
+  "Oldest first."
+  revisions: [Revision!]!
+  "Journal, oldest first."
+  events: [ReviewEvent!]!
+}
+
+type VariantPage {
+  items: [Variant!]!
+  total: Int!
+}
+
+input VariantFilterInput {
+  "Omit for all accessible projects."
+  projectId: Int
+  status: [String!]
+  accountId: Int
+  needsHuman: Boolean
+  limit: Int
+  offset: Int
+}
+
+type Publication {
+  id: Int!
+  projectId: Int!
+  name: String!
+  topicId: Int
+  topic: Topic
+  scheduledAt: String
+  "draft | in_progress | approved (all live variants approved/publishing/scheduled) | partially_published | published | needs_help | rejected"
+  rollup: String!
+  variants: [Variant!]!
+}
+
+type PublicationPage {
+  items: [Publication!]!
+  total: Int!
+}
+
+input ReviewQueueFilterInput {
+  accountId: Int
+  topicId: Int
+  limit: Int
+  offset: Int
+}
+
+type ReviewQueueGroup {
+  publication: Publication!
+  "Only this publication's variants in pending_review."
+  variants: [Variant!]!
+}
+
+type ReviewQueue {
+  groups: [ReviewQueueGroup!]!
+  "Pending variants in the project (before the topic filter)."
+  total: Int!
+}
+
+type SaveRevisionResult {
+  revision: Revision!
+  variant: Variant!
+}
+
+input PublicationVariantInput {
+  accountId: Int!
+  scheduledAt: String
+  content: String!
+  title: String
+  mediaIds: [Int!]
+}
+
+"Manual post. submit=true → variants go to pending_review, else draft."
+input CreatePublicationInput {
+  projectId: Int!
+  name: String!
+  topicId: Int
+  scheduledAt: String
+  submit: Boolean
+  variants: [PublicationVariantInput!]!
+}
+
+# ---- media ------------------------------------------------------------------------------------
+
+type Media {
+  id: Int!
+  projectId: Int!
+  variantId: Int
+  name: String!
+  "image | video | other"
+  kind: String!
+  "agent | user"
+  source: String!
+  mimeType: String!
+  size: Int!
+  status: String!
+  "GET /media/<id> (cookie auth)."
+  url: String!
+  previewUrl: String
+  generationPrompt: String
+  createdAt: String!
+}
+
+type MediaPage {
+  items: [Media!]!
+  total: Int!
+}
+
+"How to upload: POST the raw bytes to url with Content-Type = the file's MIME; the response is a Media JSON."
+type MediaUploadInfo {
+  url: String!
+  method: String!
+  maxImageBytes: Float!
+  maxVideoBytes: Float!
+  allowedMimeTypes: [String!]!
+}
+
+# ---- workers (агенты) -------------------------------------------------------------------------
+
+type Worker {
+  id: Int!
+  name: String!
+  "First characters of the key, for display."
+  keyPrefix: String!
+  "active | paused | revoked"
+  status: String!
+  "Empty = all of the owner's projects."
+  allowedProjectIds: [Int!]!
+  lastSeenAt: String
+  "online (seen in the last 5 min) | offline | never"
+  connection: String!
+  "Tasks the worker holds now (claimed)."
+  openTaskCount: Int!
+  ownerId: Int
+  createdAt: String!
+}
+
+"The plaintext key is shown once."
+type IssuedWorkerKey {
+  worker: Worker!
+  key: String!
+  "Example header: Authorization: Bearer opw_…"
+  header: String!
+  mcpUrl: String!
+}
+
+# ---- notifications (колокольчик) --------------------------------------------------------------
+
+type Notification {
+  "ReviewEvent id."
+  id: Int!
+  "submitted | publish_failed | published | manual_published"
+  kind: String!
+  createdAt: String!
+  projectId: Int!
+  publicationId: Int!
+  publicationName: String!
+  variantId: Int!
+  accountId: Int
+  accountName: String
+  socialNetwork: String
+  comment: String
+  actorType: String!
+}
+
+extend type Query {
+  "Accessible projects with counters (admin: all)."
+  projects: [Project!]!
+  project(id: Int!): Project
+
+  accounts(projectId: Int!, category: String): [Account!]!
+  "Accounts grouped by category: listing, social, blog (always three groups)."
+  accountGroups(projectId: Int!): [AccountGroup!]!
+  account(id: Int!): Account
+
+  topics(projectId: Int!): [Topic!]!
+
+  contentPlans(projectId: Int!): [ContentPlan!]!
+  contentPlan(id: Int!): ContentPlan
+  "Live hint for the plan form: give cron or schedule."
+  previewCron(projectId: Int!, cron: String, schedule: PlanScheduleInput, count: Int = 3): CronPreview!
+
+  tasks(filter: TaskFilterInput): TaskPage!
+  task(id: Int!): TaskContext!
+
+  "Variants waiting for a decision, grouped by publication."
+  reviewQueue(projectId: Int!, filter: ReviewQueueFilterInput): ReviewQueue!
+  publication(id: Int!): Publication!
+  "Publications of a project, newest first (content board)."
+  publications(projectId: Int!, limit: Int, offset: Int): PublicationPage!
+  variant(id: Int!): Variant!
+  "Results registry (публикация × площадка)."
+  variants(filter: VariantFilterInput): VariantPage!
+  "Variants whose effective scheduledAt, publishedAt or (status scheduled) platformScheduledAt falls in [from, to)."
+  calendar(projectId: Int!, from: String!, to: String!, accountId: Int, status: [String!]): [Variant!]!
+
+  media(projectId: Int!, kind: String, limit: Int, offset: Int): MediaPage!
+  mediaUploadInfo(projectId: Int!): MediaUploadInfo!
+
+  "The user's workers (admin: all)."
+  workers: [Worker!]!
+
+  "Checks the stored sender credentials of a publishMode=openpost account against the platform."
+  checkSender(accountId: Int!): SenderCheck!
+
+  "Latest submitted / publish_failed / published events across accessible projects, newest first."
+  notifications(limit: Int = 30, since: String, projectId: Int, kinds: [String!]): [Notification!]!
+}
+
+extend type Mutation {
+  createProject(input: ProjectInput!): Project!
+  updateProject(id: Int!, input: ProjectInput!): Project!
+  "Deletes the project and everything in it."
+  deleteProject(id: Int!): Boolean!
+
+  createAccount(projectId: Int!, input: AccountInput!): Account!
+  updateAccount(id: Int!, input: AccountInput!): Account!
+  deleteAccount(id: Int!): Boolean!
+  "Telegram account: checks the bot (getMe + getChat + admin rights) and stores {botToken, chatId} only when the check passes."
+  setTelegramSender(accountId: Int!, botToken: String!, chatId: String!): SenderCheck!
+  "Removes the stored sender credentials (publishMode stays; sending fails until set again)."
+  clearSender(accountId: Int!): Account!
+
+  createTopic(projectId: Int!, input: TopicInput!): Topic!
+  updateTopic(id: Int!, input: TopicInput!): Topic!
+  deleteTopic(id: Int!): Boolean!
+
+  createContentPlan(projectId: Int!, input: ContentPlanInput!): ContentPlan!
+  updateContentPlan(id: Int!, input: ContentPlanInput!): ContentPlan!
+  deleteContentPlan(id: Int!): Boolean!
+  runPlanNow(id: Int!): PlanRunResult!
+
+  createTask(input: CreateTaskInput!): Task!
+  cancelTask(id: Int!): Task!
+  "workerId null = anyone may take it."
+  reassignTask(id: Int!, workerId: Int): Task!
+  completeTask(id: Int!, result: JSON): Task!
+
+  approveVariant(variantId: Int!, expectedRevisionId: Int!, comment: String): Variant!
+  requestChanges(variantId: Int!, comment: String!): Variant!
+  "redo=true → a new generate task for this platform («Сделать заново»)."
+  rejectVariant(variantId: Int!, comment: String, redo: Boolean): Variant!
+  revokeApproval(variantId: Int!, comment: String): Variant!
+  "«Отправить на согласование» (draft/changes_requested → pending_review)."
+  submitVariant(variantId: Int!, comment: String): Variant!
+  "«Сохранить» (approve=false) / «Сохранить и утвердить» (approve=true): a new revision by the user, then approval of exactly that revision."
+  saveVariantRevision(variantId: Int!, content: String!, title: String, mediaIds: [Int!], note: String, approve: Boolean): SaveRevisionResult!
+  addVariantComment(variantId: Int!, comment: String!): ReviewEvent!
+  createPublication(input: CreatePublicationInput!): Publication!
+  addVariant(publicationId: Int!, accountId: Int!, content: String!, title: String, mediaIds: [Int!], submit: Boolean): Variant!
+  setVariantSchedule(variantId: Int!, scheduledAt: String): Variant!
+
+  "«Повторить» / «Передать другому агенту» (workerId)."
+  retryPublish(variantId: Int!, workerId: Int): Variant!
+  "«Опубликовал вручную»."
+  markPublishedManually(variantId: Int!, externalUrl: String!, screenshotMediaId: Int, publishedAt: String): Variant!
+  cancelVariant(variantId: Int!, comment: String): Variant!
+
+  deleteMedia(id: Int!): Boolean!
+
+  issueWorkerKey(name: String!, allowedProjectIds: [Int!]): IssuedWorkerKey!
+  rotateWorkerKey(id: Int!): IssuedWorkerKey!
+  setWorkerStatus(id: Int!, status: String!): Worker!
+}
+`;
+
+export const OPENPOST_V2_GRAPHQL_TYPES: string[] = [OPENPOST_V2_SDL];

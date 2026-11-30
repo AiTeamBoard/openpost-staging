@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "index.ts",
+    "config/**/*.ts",
+    "devtools/**/*.ts",
+    "layers/**/*.ts",
+    "local_modules/**/*.ts",
+    "local_modules/**/*.tsx"
+  ]
+}

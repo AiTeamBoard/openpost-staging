@@ -1,0 +1,49 @@
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
+import type { ActorType } from "./enums.js";
+import { PostVariantModel } from "./PostVariant.js";
+
+/** Immutable version of a variant's content. Never updated after insert. */
+@Table({ tableName: "variant_revisions", timestamps: true, updatedAt: false, underscored: true })
+export class VariantRevisionModel extends Model {
+  @PrimaryKey
+  @AutoIncrement
+  @Column(DataType.BIGINT)
+  declare id: number;
+
+  @ForeignKey(() => PostVariantModel)
+  @Column({ type: DataType.BIGINT, allowNull: false, field: "variant_id" })
+  declare variantId: number;
+
+  /** 1, 2, 3… per variant. */
+  @Column({ type: DataType.INTEGER, allowNull: false })
+  declare number: number;
+
+  @Column({ type: DataType.TEXT, allowNull: false })
+  declare content: string;
+
+  /** Optional title (blogs, YouTube). */
+  @Column({ type: DataType.STRING(512), allowNull: true })
+  declare title: string | null;
+
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "media_ids" })
+  declare mediaIds: number[];
+
+  @Column({ type: DataType.STRING(16), allowNull: false, field: "author_type" })
+  declare authorType: ActorType;
+
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "author_user_id" })
+  declare authorUserId: number | null;
+
+  @Column({ type: DataType.BIGINT, allowNull: true, field: "author_worker_id" })
+  declare authorWorkerId: number | null;
+
+  /** Agent's note on what changed. */
+  @Column({ type: DataType.TEXT, allowNull: true })
+  declare note: string | null;
+
+  @BelongsTo(() => PostVariantModel, { foreignKey: "variantId", as: "variant" })
+  declare variant?: PostVariantModel;
+
+  declare createdAt: Date;
+}

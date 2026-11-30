@@ -1,0 +1,150 @@
+import type { IMcpTool } from "@nodeknit/app-mcp";
+import { VARIANT_STATUSES } from "../../models/enums.js";
+import type { Actor, PublicationDTO, VariantFilter } from "../../services/workflow/contracts.js";
+import { bool, defineTool, enumList, idSchema, int, paging, pagingSchema, service, type Params } from "../util.js";
+
+/** Read-only overview of posts across projects, plus the workflow guide for agents. */
+
+const GROUP = "openpost.overview";
+const GROUP_DESCRIPTION =
+  "Read-only overview: which posts exist, in which status, which need a human. Does not change anything.";
+
+const filterSchema = {
+  projectId: { ...idSchema("Project"), description: "Only this project. Omit for all accessible projects." },
+  status: {
+    type: "array",
+    items: { type: "string", enum: [...VARIANT_STATUSES] },
+    description: "Variant statuses to include, e.g. [\"changes_requested\"] or [\"failed\"].",
+  },
+  accountId: { ...idSchema("Account"), description: "Only variants for this account (platform)." },
+  needsHuman: { type: "boolean", description: "true → only posts flagged \"needs help\"." },
+  ...pagingSchema,
+};
+
+function filterOf(p: Params): VariantFilter {
+  const { limit, offset } = paging(p);
+  return {
+    projectId: int(p, "projectId") ?? undefined,
+    status: enumList(p, "status", VARIANT_STATUSES),
+    accountId: int(p, "accountId") ?? undefined,
+    needsHuman: bool(p, "needsHuman"),
+    limit,
+    offset,
+  };
+}
+
+async function publicationsOf(actor: Actor, publicationIds: number[]): Promise<PublicationDTO[]> {
+  const workflow = service("workflow");
+  return Promise.all(publicationIds.map((id) => workflow.getPublication(actor, id)));
+}
+
+export const WORKFLOW_GUIDE = `# OpenPost: how an agent works
+
+You write social-media posts; **humans approve them**; you publish what they approved.
+
+## Words
+- **Publication** — one idea. It has a **variant** per platform account (VK, Telegram, Dzen…).
+- **Variant** — the post for one platform. Each edit is a new immutable **revision** (#1, #2…).
+- **Task** — a unit of your work: \`generate\`, \`revise\`, \`publish\`, \`update_listing\`, \`verify\`, \`unschedule\`.
+- **Publish mode** of an account: \`agent\` — you publish; \`openpost\` — OpenPost posts itself (a Telegram bot in the channel). You never get publish/verify tasks for \`openpost\` accounts.
+
+## Variant statuses
+| status | meaning | your move |
+|---|---|---|
+| draft | created, not submitted | write / submit |
+| generating | a task of yours is open on it | write a revision, submit |
+| pending_review | waiting for a human | wait |
+| changes_requested | human wants changes (comment) | you get a \`revise\` task |
+| approved | **a human approved this revision** | wait for the \`publish\` task |
+| rejected | dropped | nothing |
+| publishing | you hold its publish task | publish, then \`publish.done\` / \`publish.scheduled\` / \`publish.failed\` |
+| scheduled | queued for \`platformScheduledAt\`: by you on the platform's delayed posting, or in OpenPost's sender | wait for the \`verify\` task; never edit it |
+| published | live, link recorded | — |
+| failed | publishing failed (\`needsHuman\`) | a human decides (retry → new publish task) |
+| cancelled | cancelled by a human | — |
+
+## Rules
+1. **Approval is human-only.** No MCP tool approves, rejects or revokes, for any key. Each platform variant is approved separately.
+2. **Any new revision resets approval** (approved → pending_review). Never publish anything but the approved \`currentRevision\` of a publish task.
+3. **A claim is a lease** (TASK_LEASE_SECONDS, 15 min by default). Call \`openpost.tasks.heartbeat\` before \`lockedUntil\` while you work. On \`LEASE_LOST\` stop: the task went back to the queue or to someone else. Can't do it → \`tasks.release\`; broken → \`tasks.fail\`.
+4. Follow \`project.agentPrompt\`, the topic's \`prompt\`/\`expectedOutput\` and each account's \`postingDescription\`.
+5. A **scheduled** post is frozen: a new revision from you is \`CONFLICT\` ("ask the human"). Only a human takes it back (you then get an \`unschedule\` task).
+6. Errors start with a code: \`NOT_FOUND\`, \`FORBIDDEN\`, \`VALIDATION\`, \`CONFLICT\`, \`INVALID_TRANSITION\`, \`LEASE_LOST\`.
+
+## The loop
+1. \`openpost.tasks.claim\` (optionally \`types\`, \`projectId\`). \`null\` → nothing to do, poll later.
+2. Read the context: task.instructions, project, topic, accounts, variant/currentRevision/lastFeedback.
+3. Do the task:
+   - **generate** → (media) → \`openpost.content.publications.create\` { taskId, name, variants: [{ accountId, content, mediaIds }] } (submit defaults to true) → \`openpost.tasks.complete\` { taskId, result }.
+     If the task has \`publicationId\`: \`content.variants.add\`. If it has \`variantId\` (redo): \`content.variants.upsert\` { submit: true }.
+   - **revise** → read \`lastFeedback\` → \`openpost.content.variants.upsert\` { variantId, taskId, content, submit: true } (closes the task). Questions → \`openpost.review.feedback\`.
+   - **publish** → post \`currentRevision\` on the platform yourself (account \`url\`) → screenshot → \`openpost.publish.done\` { variantId, taskId, externalUrl, screenshotMediaId } or \`openpost.publish.failed\` { variantId, taskId, reason, needsHuman }.
+     Should it go out later (variant \`scheduledAt\`) and the platform has its own delayed posting (e.g. VK «отложенная запись»)? Queue it there → \`openpost.publish.scheduled\` { variantId, taskId, scheduledFor, externalUrl?, screenshotMediaId?, note? }. The post becomes \`scheduled\` and you get a \`verify\` task after scheduledFor + VERIFY_GRACE_MINUTES.
+   - **verify** → check that the queued post went out (task.payload.scheduledFor / externalUrl) → \`openpost.publish.done\` { variantId, taskId, externalUrl } or \`openpost.publish.failed\`. Claiming it does not change the status (stays \`scheduled\`); releasing it leaves it \`scheduled\`.
+   - **unschedule** → the human revoked/cancelled a post you queued: delete it from the platform's delayed posts (task.payload.platformScheduledAt / externalUrl) → \`openpost.tasks.complete\` { taskId, result }.
+   - **update_listing** → update the listing card text as asked → upsert + submit like revise.
+4. Back to 1.
+
+## Uploading media (never in JSON)
+1. \`openpost.content.media.uploadSlot\` { projectId, name, mimeType, size } → { mediaId, uploadUrl, maxBytes, expiresAt }.
+2. HTTP \`PUT <OpenPost host><uploadUrl>\` with headers \`Authorization: Bearer <your key>\` and \`Content-Type: <mimeType>\`, raw bytes as body:
+   \`curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" --data-binary @img.png https://<host>/api/agent/v1/uploads/<mediaId>\`
+3. Use \`mediaId\` in \`mediaIds\` (publications.create, variants.upsert, media.attach) or as \`screenshotMediaId\`.
+One PUT per slot; the slot expires in an hour. Reuse existing files via \`openpost.content.media.list\`.
+
+## Overview
+\`openpost.overview.publications.list\` / \`variants.list\` (filter by status, needsHuman); \`openpost.content.variants.history\` for revisions and the review journal.
+`;
+
+export const overviewTools: IMcpTool[] = [
+  defineTool({
+    name: "openpost.overview.publications.list",
+    group: GROUP,
+    groupDescription: GROUP_DESCRIPTION,
+    description:
+      "Publications whose variants match the filters (newest variants first), each with all its variants and " +
+      "`matchingVariantIds`. Paging (`limit`/`offset`, `total`) counts matching variants. E.g. status " +
+      "[\"pending_review\"] = what waits for a human; needsHuman: true = publishing problems.",
+    inputSchema: { type: "object", properties: filterSchema, additionalProperties: false },
+    async handler(p, actor) {
+      const { items, total } = await service("workflow").listVariants(actor, filterOf(p));
+      const matching = new Map<number, number[]>();
+      for (const variant of items) {
+        const ids = matching.get(variant.publicationId) ?? [];
+        ids.push(variant.id);
+        matching.set(variant.publicationId, ids);
+      }
+      const publications = await publicationsOf(actor, [...matching.keys()]);
+      return {
+        items: publications.map((publication) => ({ ...publication, matchingVariantIds: matching.get(publication.id) ?? [] })),
+        total,
+      };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.overview.variants.list",
+    group: GROUP,
+    description:
+      "Variants (one post per platform) matching the filters, newest first: status, current revision, open task, " +
+      "published link, error reason.",
+    inputSchema: { type: "object", properties: filterSchema, additionalProperties: false },
+    async handler(p, actor) {
+      return service("workflow").listVariants(actor, filterOf(p));
+    },
+  }),
+
+  defineTool({
+    name: "openpost.help.workflow",
+    group: "openpost.help",
+    groupDescription: "How to work with OpenPost as an agent. Read `openpost.help.workflow` first.",
+    description:
+      "Concise Markdown guide to the whole agent workflow: statuses, task types, the claim → write → submit → complete " +
+      "loop, human-only approval, leases/heartbeat, media upload via HTTP PUT, publishing, platform scheduling (verify / " +
+      "unschedule tasks) and accounts OpenPost publishes itself (publishMode openpost). Read it before your first task.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    async handler() {
+      return { format: "markdown", guide: WORKFLOW_GUIDE };
+    },
+  }),
+];

@@ -1,0 +1,124 @@
+/* Task helpers shared by the task list/board (4) and the task card (6). */
+import * as React from "react";
+import { Bot, CalendarClock, Hand, User, Zap } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { NetworkIcon } from "@/components/v2";
+import { formatAgo, isPast } from "@/v2/format";
+import { routes } from "@/v2/routes";
+import { gql, TASK_FIELDS, type GAccount, type GTask } from "./api";
+import { SOURCE_LABELS } from "./ui";
+
+export const CANCEL_TASK = `mutation G3CancelTask($id: Int!) { cancelTask(id: $id) { ${TASK_FIELDS} } }`;
+export const REASSIGN_TASK = `mutation G3ReassignTask($id: Int!, $workerId: Int) { reassignTask(id: $id, workerId: $workerId) { ${TASK_FIELDS} } }`;
+export const COMPLETE_TASK = `mutation G3CompleteTask($id: Int!, $result: JSON) { completeTask(id: $id, result: $result) { ${TASK_FIELDS} } }`;
+export const CREATE_TASK = `mutation G3CreateTask($input: CreateTaskInput!) { createTask(input: $input) { ${TASK_FIELDS} } }`;
+const RETRY_PUBLISH = `mutation G3TaskRetryPublish($variantId: Int!) { retryPublish(variantId: $variantId) { id openTaskId } }`;
+
+const SOURCE_ICONS = { plan: CalendarClock, auto: Zap, human: User } as const;
+
+export function SourceBadge({ source, className }: { source: string; className?: string }) {
+  const Icon = SOURCE_ICONS[source as keyof typeof SOURCE_ICONS] ?? Hand;
+  return (
+    <span className={cn("inline-flex items-center gap-1 text-xs text-muted-foreground", className)} title={`Источник: ${SOURCE_LABELS[source] ?? source}`}>
+      <Icon className="h-3.5 w-3.5" aria-hidden />
+      {SOURCE_LABELS[source] ?? source}
+    </span>
+  );
+}
+
+export function AccountIcons({ ids, accounts, max = 5 }: { ids: number[]; accounts: Map<number, GAccount>; max?: number }) {
+  if (!ids.length) return <span className="text-xs text-muted-foreground">все площадки</span>;
+  const shown = ids.slice(0, max);
+  return (
+    <span className="inline-flex items-center gap-1">
+      {shown.map((id) => {
+        const a = accounts.get(id);
+        return a ? (
+          <span key={id} title={a.name}>
+            <NetworkIcon network={a.socialNetwork} size="xs" decorative />
+            <span className="sr-only">{a.name}</span>
+          </span>
+        ) : (
+          <span key={id} className="text-xs text-muted-foreground">
+            #{id}
+          </span>
+        );
+      })}
+      {ids.length > max && <span className="text-xs text-muted-foreground">+{ids.length - max}</span>}
+    </span>
+  );
+}
+
+export function WorkerLabel({ task, className }: { task: GTask; className?: string }) {
+  if (!task.workerName && task.assignedWorkerId == null) return <span className={cn("text-xs text-muted-foreground", className)}>любой агент</span>;
+  return (
+    <span className={cn("inline-flex items-center gap-1 text-xs", className)}>
+      <Bot className="h-3.5 w-3.5" aria-hidden />
+      {task.workerName ?? `#${task.workerId ?? task.assignedWorkerId}`}
+      {task.status === "pending" && task.assignedWorkerId != null && <span className="text-muted-foreground">(назначен)</span>}
+    </span>
+  );
+}
+
+/** A claimed task whose lease ran out: the agent went silent («аренда зависла»). */
+export function isLeaseStale(task: GTask, now: string | Date): boolean {
+  return task.status === "claimed" && !!task.lockedUntil && isPast(task.lockedUntil, now);
+}
+
+export function taskAge(task: GTask, now: string | Date): string {
+  return formatAgo(task.finishedAt ?? task.claimedAt ?? task.createdAt, now);
+}
+
+export function taskHref(task: Pick<GTask, "projectId" | "id">): string {
+  return routes.task(task.projectId, task.id);
+}
+
+/**
+ * v3 workflow tasks (verify: check a platform-scheduled post went out; unschedule: remove it from
+ * the platform). The workflow creates them; a human does not re-create them via createTask.
+ */
+export const WORKFLOW_TASK_TYPES: ReadonlySet<string> = new Set(["verify", "unschedule"]);
+
+export function canRetryTask(task: Pick<GTask, "type" | "status">): boolean {
+  return (task.status === "failed" || task.status === "cancelled") && !WORKFLOW_TASK_TYPES.has(task.type);
+}
+
+/** What the agent does for a workflow task, in plain Russian. */
+export const WORKFLOW_TASK_TEXT: Record<string, string> = {
+  verify: "Проверить, что запланированный пост вышел на площадке, и прислать ссылку (или сообщить об ошибке).",
+  unschedule: "Удалить пост из отложенных на площадке: публикацию отменили или отозвали утверждение.",
+};
+
+/**
+ * «Повторить» a failed/cancelled task. There is no retryTask mutation: publish → retryPublish on its
+ * variant (when the variant is in failed); everything else → a new task with the same inputs.
+ * Returns the href to go to.
+ */
+export async function retryTask(task: GTask): Promise<string> {
+  if (task.type === "publish" && task.variantId != null) {
+    const r = await gql<{ retryPublish: { id: number; openTaskId: number | null } }>(RETRY_PUBLISH, { variantId: task.variantId });
+    return r.retryPublish.openTaskId ? routes.task(task.projectId, r.retryPublish.openTaskId) : routes.tasks(task.projectId);
+  }
+  const p = (task.payload ?? {}) as Record<string, unknown>;
+  const input: Record<string, unknown> = {
+    projectId: task.projectId,
+    type: task.type,
+    title: task.title,
+    instructions: task.instructions,
+    accountIds: task.accountIds,
+    topicId: typeof p.topicId === "number" ? p.topicId : null,
+    formats: Array.isArray(p.formats) ? p.formats : null,
+    publishAt: typeof p.publishAt === "string" && !isPast(p.publishAt) ? p.publishAt : null,
+    references: Array.isArray(p.references) ? p.references : null,
+    referenceMediaIds: Array.isArray(p.referenceMediaIds) ? p.referenceMediaIds : null,
+    assignedWorkerId: task.assignedWorkerId,
+    publicationId: task.publicationId,
+    variantId: task.variantId,
+  };
+  const r = await gql<{ createTask: GTask }>(CREATE_TASK, { input });
+  return routes.task(task.projectId, r.createTask.id);
+}
+
+export function useAccountsMap(accounts: GAccount[] | undefined | null) {
+  return React.useMemo(() => new Map((accounts ?? []).map((a) => [a.id, a])), [accounts]);
+}

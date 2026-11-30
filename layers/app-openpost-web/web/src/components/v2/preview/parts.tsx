@@ -1,0 +1,257 @@
+import * as React from "react";
+import { AlertTriangle, CircleAlert, ImageOff, Play } from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { PreviewMedia, PreviewMode } from "@/v2/types";
+import { countChars, type LimitIssue } from "@/v2/networks";
+import { colorFromString, initials } from "@/v2/format";
+
+// ---- frame -------------------------------------------------------------------------------
+
+export interface PreviewFrameProps {
+  mode: PreviewMode;
+  /** Accessible name, e.g. «Предпросмотр: ВКонтакте». */
+  label: string;
+  className?: string;
+  /** Background around the post (Telegram chat wallpaper, feed grey). */
+  surfaceClassName?: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+}
+
+/** Fixed-width device-ish frame: 360px for mobile, up to 600px for desktop. */
+export function PreviewFrame({ mode, label, className, surfaceClassName, children, footer }: PreviewFrameProps) {
+  return (
+    <figure
+      aria-label={label}
+      className={cn("mx-auto flex w-full flex-col gap-2", mode === "mobile" ? "max-w-[360px]" : "max-w-[600px]", className)}
+    >
+      <div
+        className={cn(
+          "overflow-hidden border shadow-sm",
+          mode === "mobile" ? "rounded-[1.75rem] border-[6px] border-slate-800" : "rounded-xl",
+          surfaceClassName ?? "bg-slate-100",
+        )}
+      >
+        <div className={cn(mode === "mobile" ? "p-2" : "p-3")}>{children}</div>
+      </div>
+      {footer && <figcaption>{footer}</figcaption>}
+    </figure>
+  );
+}
+
+// ---- account header ----------------------------------------------------------------------
+
+export function AccountAvatar({ name, avatarUrl, size = 36 }: { name: string; avatarUrl?: string | null; size?: number }) {
+  if (avatarUrl) {
+    return <img src={avatarUrl} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />;
+  }
+  return (
+    <span
+      aria-hidden
+      className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white"
+      style={{ width: size, height: size, backgroundColor: colorFromString(name), fontSize: size * 0.36 }}
+    >
+      {initials(name)}
+    </span>
+  );
+}
+
+// ---- text --------------------------------------------------------------------------------
+
+export interface ExpandableTextProps {
+  text: string;
+  /** Fold point in characters; the rest hides behind «Показать полностью». */
+  foldAt?: number;
+  /** Hard limit; characters past it are highlighted as «не поместится». */
+  limit?: number | null;
+  moreLabel?: string;
+  className?: string;
+  linkClassName?: string;
+}
+
+/** Post text with the platform's fold and an over-limit highlight. Plain text only (no HTML). */
+export function ExpandableText({
+  text,
+  foldAt,
+  limit,
+  moreLabel = "Показать полностью",
+  className,
+  linkClassName,
+}: ExpandableTextProps) {
+  const [expanded, setExpanded] = React.useState(false);
+  const chars = React.useMemo(() => Array.from(text), [text]);
+  const foldable = !!foldAt && chars.length > foldAt + 20;
+  const folded = foldable && !expanded;
+
+  let body: React.ReactNode;
+  if (folded) {
+    // Cut at a word boundary near foldAt.
+    let cut = chars.slice(0, foldAt).join("");
+    const lastSpace = cut.lastIndexOf(" ");
+    if (lastSpace > foldAt! * 0.7) cut = cut.slice(0, lastSpace);
+    body = <>{cut.trimEnd()}… </>;
+  } else if (limit && chars.length > limit) {
+    body = (
+      <>
+        {chars.slice(0, limit).join("")}
+        <mark
+          className="rounded-sm bg-red-100 text-red-800 line-through decoration-red-400"
+          title={`Не поместится: лимит ${limit} символов`}
+        >
+          {chars.slice(limit).join("")}
+        </mark>
+      </>
+    );
+  } else {
+    body = text;
+  }
+
+  return (
+    <div className={cn("whitespace-pre-wrap break-words", className)}>
+      {body}
+      {foldable && (
+        <button
+          type="button"
+          className={cn("font-medium hover:underline focus-visible:underline focus-visible:outline-none", linkClassName ?? "text-sky-700")}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? " Свернуть" : moreLabel}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ---- media -------------------------------------------------------------------------------
+
+export function MediaThumb({
+  media,
+  className,
+  showPlay = true,
+  index,
+}: {
+  media: PreviewMedia;
+  className?: string;
+  showPlay?: boolean;
+  index?: number;
+}) {
+  const src = media.kind === "video" ? media.previewUrl : media.previewUrl || media.url;
+  const alt = media.name || (media.kind === "video" ? `Видео${index !== undefined ? ` ${index + 1}` : ""}` : `Фото${index !== undefined ? ` ${index + 1}` : ""}`);
+  return (
+    <div className={cn("relative overflow-hidden bg-slate-200", className)}>
+      {src ? (
+        <img src={src} alt={alt} loading="lazy" className="h-full w-full object-cover" />
+      ) : (
+        <div role="img" aria-label={alt} className="flex h-full w-full items-center justify-center text-slate-500">
+          {media.kind === "video" ? <Play className="h-6 w-6" aria-hidden /> : <ImageOff className="h-6 w-6" aria-hidden />}
+        </div>
+      )}
+      {media.kind === "video" && showPlay && src && (
+        <span aria-hidden className="absolute inset-0 flex items-center justify-center">
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white">
+            <Play className="h-5 w-5 translate-x-px fill-current" />
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Photo grid like feeds do it: 1 = full width, 2 = halves, 3 = big + 2, 4+ = 2×2 with «+N».
+ * `max` caps how many tiles are drawn (the rest go into «+N»).
+ */
+export function MediaGrid({ media, max = 4, className, rounded = "rounded-lg" }: { media: PreviewMedia[]; max?: number; className?: string; rounded?: string }) {
+  if (media.length === 0) return null;
+  const shown = media.slice(0, Math.min(max, 4));
+  const rest = media.length - shown.length;
+
+  if (shown.length === 1) {
+    return (
+      <div className={cn("overflow-hidden", rounded, className)}>
+        <MediaThumb media={shown[0]} index={0} className="aspect-[4/3] w-full" />
+      </div>
+    );
+  }
+  if (shown.length === 3) {
+    return (
+      <div className={cn("grid grid-cols-2 grid-rows-2 gap-0.5 overflow-hidden", rounded, className)}>
+        <MediaThumb media={shown[0]} index={0} className="row-span-2 aspect-[3/4] h-full" />
+        <MediaThumb media={shown[1]} index={1} className="aspect-[3/2]" />
+        <MediaThumb media={shown[2]} index={2} className="aspect-[3/2]" />
+      </div>
+    );
+  }
+  return (
+    <div className={cn("grid grid-cols-2 gap-0.5 overflow-hidden", rounded, className)}>
+      {shown.map((m, i) => (
+        <div key={m.id ?? i} className="relative">
+          <MediaThumb media={m} index={i} className={cn(shown.length === 2 ? "aspect-[3/4]" : "aspect-square", "w-full")} />
+          {rest > 0 && i === shown.length - 1 && (
+            <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-lg font-semibold text-white">
+              +{rest}
+              <span className="sr-only"> ещё</span>
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---- counter & warnings ------------------------------------------------------------------
+
+export interface CharCounterProps {
+  text: string;
+  limit: number | null;
+  label?: string;
+  className?: string;
+}
+
+/** «312 / 16384», red when over. */
+export function CharCounter({ text, limit, label = "Символов", className }: CharCounterProps) {
+  const count = countChars(text);
+  const over = limit !== null && count > limit;
+  const near = limit !== null && !over && count > limit * 0.9;
+  return (
+    <span
+      className={cn(
+        "tabular-nums text-xs",
+        over ? "font-semibold text-red-700" : near ? "text-amber-700" : "text-muted-foreground",
+        className,
+      )}
+      aria-label={`${label}: ${count}${limit !== null ? ` из ${limit}` : ""}${over ? ", превышен лимит" : ""}`}
+    >
+      {count}
+      {limit !== null && <> / {limit}</>}
+    </span>
+  );
+}
+
+export function LimitWarnings({ issues, className }: { issues: LimitIssue[]; className?: string }) {
+  if (issues.length === 0) return null;
+  return (
+    <ul className={cn("space-y-1", className)} aria-live="polite">
+      {issues.map((issue) => (
+        <li
+          key={issue.code}
+          className={cn(
+            "flex items-start gap-1.5 rounded-md px-2 py-1 text-xs",
+            issue.level === "error" ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900",
+          )}
+        >
+          {issue.level === "error" ? (
+            <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+          ) : (
+            <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+          )}
+          <span>
+            <span className="sr-only">{issue.level === "error" ? "Ошибка: " : "Предупреждение: "}</span>
+            {issue.message}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}

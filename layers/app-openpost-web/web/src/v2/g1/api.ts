@@ -1,0 +1,259 @@
+/*
+ * G1 data helpers: GraphQL v2 calls, readable errors (extensions.code), a tiny query hook and the
+ * shapes the G1 screens read. Schema: layers/app-openpost/graphql/v2/schema.ts.
+ */
+import * as React from "react";
+import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
+
+export const gql = graphqlRequest;
+
+// ---- errors ------------------------------------------------------------------------------
+
+const CODE_LABELS: Record<string, string> = {
+  UNAUTHENTICATED: "Сессия истекла, войдите заново",
+  NOT_FOUND: "Не найдено",
+  FORBIDDEN: "Нет доступа",
+  VALIDATION: "Проверьте поля",
+  CONFLICT: "Конфликт: данные уже изменились",
+  INVALID_TRANSITION: "Это действие сейчас недоступно",
+  LEASE_LOST: "Задание уже у другого агента",
+  INTERNAL_SERVER_ERROR: "Ошибка сервера",
+};
+
+export interface ReadableError {
+  /** Russian headline from the code. */
+  title: string;
+  /** Server message (English, technical). */
+  message: string;
+  code: string | null;
+  /** extensions.details.field, when the server names the bad field. */
+  field: string | null;
+}
+
+interface ErrorItemWithExtensions {
+  message: string;
+  extensions?: { code?: string; details?: { field?: string } };
+}
+
+export function readError(error: unknown): ReadableError {
+  if (error instanceof GraphQLClientError) {
+    const first = (error.errors?.[0] ?? null) as ErrorItemWithExtensions | null;
+    const code = first?.extensions?.code ?? (error.status === 401 ? "UNAUTHENTICATED" : null);
+    const field = first?.extensions?.details?.field ?? null;
+    return {
+      title: (code && CODE_LABELS[code]) || "Запрос не выполнен",
+      message: first?.message ?? error.message,
+      code,
+      field,
+    };
+  }
+  if (error instanceof TypeError) {
+    return { title: "Нет связи с сервером", message: error.message, code: null, field: null };
+  }
+  return { title: "Ошибка", message: error instanceof Error ? error.message : String(error), code: null, field: null };
+}
+
+/** One line for toasts: «Проверьте поля: name is required (VALIDATION)». */
+export function errorText(error: unknown): string {
+  const e = readError(error);
+  return `${e.title}: ${e.message}${e.code ? ` (${e.code})` : ""}`;
+}
+
+// ---- query hook --------------------------------------------------------------------------
+
+export interface QueryState<T> {
+  data: T | null;
+  error: unknown;
+  loading: boolean;
+  reload: () => Promise<void>;
+  setData: React.Dispatch<React.SetStateAction<T | null>>;
+}
+
+/** Runs `query` on mount and when `deps` change; keeps the previous data while reloading. */
+export function useGql<T>(query: string, variables: Record<string, unknown> | undefined, deps: React.DependencyList): QueryState<T> {
+  const [data, setData] = React.useState<T | null>(null);
+  const [error, setError] = React.useState<unknown>(null);
+  const [loading, setLoading] = React.useState(true);
+  const seq = React.useRef(0);
+  const varsRef = React.useRef(variables);
+  varsRef.current = variables;
+
+  const reload = React.useCallback(async () => {
+    const n = ++seq.current;
+    setLoading(true);
+    try {
+      const result = await gql<T>(query, varsRef.current);
+      if (n === seq.current) {
+        setData(result);
+        setError(null);
+      }
+    } catch (e) {
+      if (n === seq.current) setError(e);
+    } finally {
+      if (n === seq.current) setLoading(false);
+    }
+    // `deps` are the caller's: they say when `variables` changed.
+  }, [query, ...deps]);
+
+  React.useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  return { data, error, loading, reload, setData };
+}
+
+// ---- shapes ------------------------------------------------------------------------------
+
+export interface ProjectCounters {
+  tasksOpen: number;
+  pendingReview: number;
+  needsHelp: number;
+  publishedLast7d: number;
+}
+
+export interface ProjectRow {
+  id: number;
+  name: string;
+  description: string | null;
+  agentPrompt: string | null;
+  timezone: string;
+  notifyTelegramChatIds: string[];
+  createdAt: string;
+  updatedAt: string;
+  counters: ProjectCounters;
+  networks: string[];
+  nextPlanRunAt: string | null;
+}
+
+export const PROJECT_FIELDS = `id name description agentPrompt timezone notifyTelegramChatIds createdAt updatedAt
+  counters { tasksOpen pendingReview needsHelp publishedLast7d } networks nextPlanRunAt`;
+
+export interface ProjectInput {
+  name?: string;
+  description?: string | null;
+  agentPrompt?: string | null;
+  timezone?: string;
+  notifyTelegramChatIds?: string[];
+}
+
+export interface AccountRow {
+  id: number;
+  projectId: number;
+  name: string;
+  socialNetwork: string;
+  category: string;
+  url: string | null;
+  postingDescription: string | null;
+  cadence: string | null;
+  isActive: boolean;
+  lastPublishedAt: string | null;
+  failedCount: number;
+  /** v3: "agent" | "openpost" (OpenPost's own sender). */
+  publishMode: string;
+  /** v3: a sender (Telegram bot) is stored for the account. The token itself is never returned. */
+  senderConfigured: boolean;
+}
+
+export const ACCOUNT_FIELDS = `id projectId name socialNetwork category url postingDescription cadence isActive lastPublishedAt failedCount
+  publishMode senderConfigured`;
+
+export interface AccountGroupRow {
+  category: string;
+  accounts: AccountRow[];
+}
+
+export interface TopicRow {
+  id: number;
+  projectId: number;
+  name: string;
+  color: string | null;
+  prompt: string | null;
+  expectedOutput: string | null;
+  formats: string[];
+}
+
+export const TOPIC_FIELDS = `id projectId name color prompt expectedOutput formats`;
+
+export interface PlanSchedule {
+  frequency: "daily" | "weekly" | "monthly";
+  time: string;
+  weekdays: number[] | null;
+  monthDay: number | null;
+}
+
+export interface TaskRow {
+  id: number;
+  type: string;
+  status: string;
+  title: string;
+  createdAt: string;
+  finishedAt: string | null;
+  lastError: string | null;
+  workerName: string | null;
+  publicationId: number | null;
+}
+
+export const TASK_FIELDS = `id type status title createdAt finishedAt lastError workerName publicationId`;
+
+export interface PlanRow {
+  id: number;
+  projectId: number;
+  name: string;
+  isActive: boolean;
+  cron: string;
+  schedule: PlanSchedule | null;
+  brief: string;
+  topicId: number | null;
+  topic: { id: number; name: string; color: string | null } | null;
+  accountIds: number[];
+  accounts: Array<{ id: number; name: string; socialNetwork: string }>;
+  formats: string[];
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  nextRuns: string[];
+}
+
+export const PLAN_FIELDS = `id projectId name isActive cron schedule { frequency time weekdays monthDay } brief topicId
+  topic { id name color } accountIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
+
+export interface WorkerRow {
+  id: number;
+  name: string;
+  keyPrefix: string;
+  status: "active" | "paused" | "revoked";
+  allowedProjectIds: number[];
+  lastSeenAt: string | null;
+  connection: "online" | "offline" | "never";
+  openTaskCount: number;
+  createdAt: string;
+}
+
+export const WORKER_FIELDS = `id name keyPrefix status allowedProjectIds lastSeenAt connection openTaskCount createdAt`;
+
+export interface IssuedKey {
+  worker: WorkerRow;
+  key: string;
+  header: string;
+  mcpUrl: string;
+}
+
+// ---- labels ------------------------------------------------------------------------------
+
+export const FORMAT_LABELS: Record<string, string> = {
+  text: "Текст",
+  image: "Картинка",
+  video: "Видео",
+  carousel: "Карусель",
+  article: "Статья",
+  story: "Сторис",
+};
+
+export function formatLabel(format: string): string {
+  return FORMAT_LABELS[format] ?? format;
+}
+
+/** Empty string → null (optional text fields). */
+export function blankToNull(value: string): string | null {
+  const v = value.trim();
+  return v ? v : null;
+}

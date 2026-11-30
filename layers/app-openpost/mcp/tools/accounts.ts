@@ -1,0 +1,175 @@
+import type { IMcpTool } from "@nodeknit/app-mcp";
+import { AccountModel } from "../../models/Account.js";
+import { ContentPlanModel } from "../../models/ContentPlan.js";
+import { ProjectModel } from "../../models/Project.js";
+import { ACCOUNT_CATEGORIES, SOCIAL_NETWORKS } from "../../models/enums.js";
+import { toIdArray } from "../../services/workerKeys.js";
+import { notFound, type Actor } from "../../services/workflow/contracts.js";
+import { assertProject, projectScope } from "../access.js";
+import { bool, defineTool, defined, idSchema, int, invalid, iso, oneOf, paging, pagingSchema, str, type Params } from "../util.js";
+
+/**
+ * Accounts = the project's platforms (a VK group, a Dzen blog, a 2GIS card…). We keep only the link
+ * and what to post there; the agent keeps the logins. `credentials` (a v1 column) is never read
+ * nor returned here.
+ */
+
+const GROUP = "openpost.accounts";
+const GROUP_DESCRIPTION =
+  "Accounts: the project's platforms (listing card, social network, blog) — link, what is posted, cadence. " +
+  "OpenPost stores no logins: you sign in to the platform yourself.";
+
+/** Explicit whitelist: `credentials` is never part of it. */
+export function accountDTO(row: AccountModel) {
+  return {
+    id: Number(row.id),
+    projectId: Number(row.projectId),
+    name: row.name,
+    socialNetwork: row.socialNetwork,
+    category: row.category,
+    url: row.url ?? null,
+    postingDescription: row.postingDescription ?? null,
+    cadence: row.cadence ?? null,
+    isActive: Boolean(row.isActive),
+    /** `openpost`: OpenPost posts here itself (Telegram bot); you never get publish tasks for it. Set by a human. */
+    publishMode: row.publishMode === "openpost" ? "openpost" : "agent",
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  };
+}
+
+const SAFE_ATTRIBUTES = { exclude: ["credentials"] };
+
+async function loadAccount(actor: Actor, id: number): Promise<AccountModel> {
+  const row = await AccountModel.findByPk(id, { attributes: SAFE_ATTRIBUTES });
+  if (!row) throw notFound("Account");
+  await assertProject(actor, Number(row.projectId));
+  return row;
+}
+
+const fieldsSchema = {
+  name: { type: "string", maxLength: 255, description: "Display name, e.g. `VK: main group`." },
+  socialNetwork: { type: "string", enum: [...SOCIAL_NETWORKS], description: "Platform." },
+  category: {
+    type: "string",
+    enum: [...ACCOUNT_CATEGORIES],
+    description:
+      "`listing` — business card (Yandex Maps, 2GIS, Google Business): address, hours, photos; posted once, updated on changes. " +
+      "`social` — social network: posts, stories, short videos; regularly. `blog` — long reads; driven by content plans.",
+  },
+  url: { type: ["string", "null"], description: "Link to the page/channel/card. You open it to publish." },
+  postingDescription: { type: ["string", "null"], description: "What is posted on this platform and how (format, length, rules)." },
+  cadence: { type: ["string", "null"], maxLength: 255, description: "Free text, e.g. `daily`, `once, update on changes`, `per content plan`." },
+  isActive: { type: "boolean", description: "Inactive accounts get no new content." },
+};
+
+function fieldsOf(p: Params) {
+  return defined({
+    name: str(p, "name", { max: 255 }) ?? undefined,
+    socialNetwork: oneOf(p, "socialNetwork", SOCIAL_NETWORKS),
+    category: oneOf(p, "category", ACCOUNT_CATEGORIES),
+    url: str(p, "url", { nullable: true }),
+    postingDescription: str(p, "postingDescription", { nullable: true }),
+    cadence: str(p, "cadence", { nullable: true, max: 255 }),
+    isActive: bool(p, "isActive"),
+  });
+}
+
+export const accountsTools: IMcpTool[] = [
+  defineTool({
+    name: "openpost.accounts.list",
+    group: GROUP,
+    groupDescription: GROUP_DESCRIPTION,
+    description: "List accounts (platforms) of one project, or of every project you can access.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { ...idSchema("Project"), description: "Only this project's accounts. Omit for all accessible projects." },
+        category: { type: "string", enum: [...ACCOUNT_CATEGORIES], description: "Only this category." },
+        ...pagingSchema,
+      },
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const { limit, offset } = paging(p);
+      const category = oneOf(p, "category", ACCOUNT_CATEGORIES);
+      const where = { ...(await projectScope(actor, int(p, "projectId"))), ...(category ? { category } : {}) };
+      const { rows, count } = await AccountModel.findAndCountAll({
+        where,
+        attributes: SAFE_ATTRIBUTES,
+        order: [["id", "ASC"]],
+        limit,
+        offset,
+      });
+      return { items: rows.map(accountDTO), total: count };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.accounts.create",
+    group: GROUP,
+    description: "Add a platform to a project. Do not send logins or passwords: they are not stored.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: idSchema("Project"), ...fieldsSchema },
+      required: ["projectId", "name", "socialNetwork"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const projectId = int(p, "projectId", { required: true });
+      await assertProject(actor, projectId);
+      if (!(await ProjectModel.findByPk(projectId, { attributes: ["id"] }))) throw notFound("Project");
+      const fields = fieldsOf(p);
+      if (!fields.name) throw invalid("name is required");
+      if (!fields.socialNetwork) throw invalid("socialNetwork is required");
+      const row = await AccountModel.create({ category: "social", ...fields, projectId, credentials: {} } as never);
+      return accountDTO(row);
+    },
+  }),
+
+  defineTool({
+    name: "openpost.accounts.update",
+    group: GROUP,
+    description: "Update an account. Only the fields given change; the project cannot be changed.",
+    inputSchema: {
+      type: "object",
+      properties: { id: idSchema("Account"), ...fieldsSchema },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const row = await loadAccount(actor, int(p, "id", { required: true }));
+      const fields = fieldsOf(p);
+      if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
+      await row.update(fields);
+      return accountDTO(row);
+    },
+  }),
+
+  defineTool({
+    name: "openpost.accounts.delete",
+    group: GROUP,
+    description:
+      "Delete an account (platform) of a project. Irreversible. It is also removed from the project's content plans; " +
+      "existing post variants for it lose their account link.",
+    inputSchema: {
+      type: "object",
+      properties: { id: idSchema("Account") },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const row = await loadAccount(actor, int(p, "id", { required: true }));
+      const id = Number(row.id);
+      const projectId = Number(row.projectId);
+      await row.destroy();
+      // Plans keep account ids in a JSON column (no FK): drop the dangling id.
+      const plans = await ContentPlanModel.findAll({ where: { projectId } });
+      for (const plan of plans) {
+        const ids = toIdArray(plan.accountIds);
+        if (ids.includes(id)) await plan.update({ accountIds: ids.filter((other) => other !== id) });
+      }
+      return { deleted: true, id };
+    },
+  }),
+];

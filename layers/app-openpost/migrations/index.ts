@@ -1,0 +1,14 @@
+import type { Migration } from "@nodeknit/app-manager";
+import { down as downInit, up as upInit } from "./umzug/1764500000000_init.js";
+import { down as downV2, up as upV2 } from "./umzug/1764600000000_v2.js";
+import { down as downV3, up as upV3 } from "./umzug/1764700000000_v3_scheduling.js";
+
+/**
+ * The layer's schema. A model change needs a new migration here: ORM_ALTER=false, so nothing
+ * is synced from the models. Names must never change — umzug stores them as `app-openpost:<name>`.
+ */
+export const migrations: Migration[] = [
+  { name: "init", timestamp: 1764500000000, up: upInit, down: downInit },
+  { name: "v2", timestamp: 1764600000000, up: upV2, down: downV2 },
+  { name: "v3_scheduling", timestamp: 1764700000000, up: upV3, down: downV3 },
+];

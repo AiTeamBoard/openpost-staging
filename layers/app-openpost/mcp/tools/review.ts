@@ -1,0 +1,61 @@
+import type { IMcpTool } from "@nodeknit/app-mcp";
+import { defineTool, idSchema, int, service, str } from "../util.js";
+
+/**
+ * The agent's side of review. Deliberately no approve / reject / revoke / request-changes tool:
+ * approval is human-only (GraphQL under a user session), for any key.
+ */
+
+const GROUP = "openpost.review";
+const GROUP_DESCRIPTION =
+  "Send your work to the human reviewer and talk to them. Approval is human-only: there is no approve tool and an " +
+  "agent can never approve, reject or publish unapproved content. Each platform variant is reviewed separately.";
+
+export const reviewTools: IMcpTool[] = [
+  defineTool({
+    name: "openpost.review.submit",
+    group: GROUP,
+    groupDescription: GROUP_DESCRIPTION,
+    description:
+      "Send a variant's current revision to the human review queue (draft / generating / changes_requested → " +
+      "pending_review). Pass the `taskId` of the revise task you hold: submitting closes it. (A multi-account generate " +
+      "task is closed by `openpost.tasks.complete` instead.) Then wait: a human approves, requests changes (you will " +
+      "get a `revise` task with their comment) or rejects.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        variantId: idSchema("Variant"),
+        taskId: { ...idSchema("Task"), description: "The task you hold for this variant (revise / update_listing / redo)." },
+        comment: { type: "string", description: "Optional note for the reviewer (shown in the journal)." },
+      },
+      required: ["variantId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").submitForReview(actor, int(p, "variantId", { required: true }), {
+        taskId: int(p, "taskId") ?? undefined,
+        comment: str(p, "comment", { nullable: true }) ?? undefined,
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.review.feedback",
+    group: GROUP,
+    description:
+      "Leave a comment on a variant for the reviewer without changing its status: a question, a caveat (\"the price " +
+      "is from the 2025 menu, please check\"), or why you could not follow the feedback. Shown in the variant's history.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        variantId: idSchema("Variant"),
+        comment: { type: "string", description: "The comment text." },
+      },
+      required: ["variantId", "comment"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").addComment(actor, int(p, "variantId", { required: true }), str(p, "comment", { required: true }));
+    },
+  }),
+];

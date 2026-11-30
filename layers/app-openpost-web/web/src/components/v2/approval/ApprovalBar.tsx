@@ -1,0 +1,460 @@
+import * as React from "react";
+import { AlertTriangle, Check, Loader2, RotateCcw, Save, Send, Undo2, X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import type { VariantDTO, VariantStatus } from "@/v2/types";
+import { formatLongDateTime, isPast } from "@/v2/format";
+import { VariantStatusBadge } from "../status/StatusBadges";
+
+type MaybePromise = void | Promise<unknown>;
+
+export type ApprovalVariant = Pick<VariantDTO, "id" | "status" | "currentRevisionId"> &
+  Partial<Pick<VariantDTO, "currentRevisionNumber" | "scheduledAt" | "publishMode">>;
+
+export interface ApprovalBarProps {
+  variant: ApprovalVariant;
+  /** «VK» → «Согласование VK». */
+  networkLabel?: string;
+  /** The editor holds unsaved human edits. Shows «Сохранить» / «Сохранить и утвердить» and blocks plain «Утвердить». */
+  dirty?: boolean;
+  /** Disable every action (e.g. while the parent reloads). */
+  disabled?: boolean;
+  /** Reference time for «время публикации прошло». Defaults to the moment of the check. */
+  now?: Date | string;
+  /** A — утвердить, R — на доработку. Ignored while typing in a field or with a dialog open. */
+  hotkeys?: boolean;
+  /** Approve the CURRENT revision; `expectedRevisionId` = variant.currentRevisionId at render time. */
+  onApprove?: (p: { variantId: number; expectedRevisionId: number }) => MaybePromise;
+  /** Comment is required (non-empty, trimmed). */
+  onRequestChanges?: (p: { variantId: number; comment: string }) => MaybePromise;
+  /** redo = «Сделать заново»: a new generate task for this platform. */
+  onReject?: (p: { variantId: number; comment?: string; redo: boolean }) => MaybePromise;
+  /**
+   * Offered while `approved` or `scheduled` (not publishing/published). For a `scheduled` variant the
+   * dialog warns that an agent-queued post gets an «unschedule» task.
+   */
+  onRevokeApproval?: (p: { variantId: number; comment?: string }) => MaybePromise;
+  /** Save the human edit as a new revision; the variant keeps waiting for a decision. */
+  onSave?: (p: { variantId: number }) => MaybePromise;
+  /**
+   * Save the edit and approve it in one action. The parent creates the revision, then approves
+   * with the NEW revision id (it is not known here).
+   */
+  onSaveAndApprove?: (p: { variantId: number }) => MaybePromise;
+  /** draft / changes_requested → pending_review («Отправить на согласование»). */
+  onSubmitForReview?: (p: { variantId: number }) => MaybePromise;
+  className?: string;
+}
+
+type Action = "approve" | "changes" | "reject" | "revoke" | "save" | "saveApprove" | "submit";
+type DialogKind = "changes" | "reject" | "revoke" | "confirmApprove" | "confirmSaveApprove" | null;
+
+/** Statuses where a human edit can be saved (and approved). */
+const EDITABLE: VariantStatus[] = ["draft", "generating", "pending_review", "changes_requested", "approved"];
+
+function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  return typeof e === "string" ? e : "Не удалось выполнить действие";
+}
+
+/**
+ * Per-variant decision bar (UI-v2 §8, bottom panel): approve / request changes / reject / revoke /
+ * save. Pure UI: every action goes through a callback; while its promise is pending the buttons
+ * are locked, a rejected promise keeps the dialog open and shows the error.
+ */
+export function ApprovalBar({
+  variant,
+  networkLabel,
+  dirty = false,
+  disabled = false,
+  now,
+  hotkeys = false,
+  onApprove,
+  onRequestChanges,
+  onReject,
+  onRevokeApproval,
+  onSave,
+  onSaveAndApprove,
+  onSubmitForReview,
+  className,
+}: ApprovalBarProps) {
+  const [pending, setPending] = React.useState<Action | null>(null);
+  const [dialog, setDialog] = React.useState<DialogKind>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [comment, setComment] = React.useState("");
+  const [redo, setRedo] = React.useState(false);
+  const [commentTouched, setCommentTouched] = React.useState(false);
+
+  const status = variant.status;
+  const busy = disabled || pending !== null;
+  const schedulePassed = !!variant.scheduledAt && isPast(variant.scheduledAt, now ?? new Date());
+
+  const canApprove = status === "pending_review" && variant.currentRevisionId !== null && !dirty;
+  const canRequestChanges = status === "pending_review";
+  const canReject = status === "pending_review" || status === "changes_requested";
+  const canRevoke = status === "approved" || status === "scheduled";
+  const canEdit = EDITABLE.includes(status);
+  const canSubmit = (status === "draft" || status === "changes_requested") && !dirty;
+
+  const approveHint = dirty
+    ? "Сначала сохраните правку"
+    : status === "approved"
+      ? null
+      : status !== "pending_review"
+        ? "Утвердить можно вариант на согласовании"
+        : variant.currentRevisionId === null
+          ? "Нет ревизии для утверждения"
+          : null;
+
+  const openDialog = (kind: DialogKind) => {
+    setError(null);
+    setComment("");
+    setRedo(false);
+    setCommentTouched(false);
+    setDialog(kind);
+  };
+
+  const run = async (action: Action, fn: () => MaybePromise, closeDialog = true) => {
+    setPending(action);
+    setError(null);
+    try {
+      await fn();
+      if (closeDialog) setDialog(null);
+    } catch (e) {
+      setError(errorText(e));
+      // A failed action without a dialog surfaces in the bar itself.
+    } finally {
+      setPending(null);
+    }
+  };
+
+  const doApprove = () => {
+    if (!onApprove || variant.currentRevisionId === null) return;
+    const expectedRevisionId = variant.currentRevisionId;
+    void run("approve", () => onApprove({ variantId: variant.id, expectedRevisionId }));
+  };
+  const doSaveApprove = () => {
+    if (!onSaveAndApprove) return;
+    void run("saveApprove", () => onSaveAndApprove({ variantId: variant.id }));
+  };
+
+  // Past schedule → confirm in a modal (UI-v2 «Время публикации»), otherwise act right away.
+  const startApprove = () => {
+    if (!canApprove || busy) return;
+    if (variant.scheduledAt && isPast(variant.scheduledAt, now ?? new Date())) openDialog("confirmApprove");
+    else doApprove();
+  };
+  const startSaveApprove = () => {
+    if (busy) return;
+    if (variant.scheduledAt && isPast(variant.scheduledAt, now ?? new Date())) openDialog("confirmSaveApprove");
+    else doSaveApprove();
+  };
+
+  // Hotkeys: A / R (UI-v2 §7).
+  const startApproveRef = React.useRef(startApprove);
+  startApproveRef.current = startApprove;
+  React.useEffect(() => {
+    if (!hotkeys) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || dialog) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      const key = e.key.toLowerCase();
+      if ((key === "a" || key === "ф") && onApprove) {
+        e.preventDefault();
+        startApproveRef.current();
+      } else if ((key === "r" || key === "к") && onRequestChanges && canRequestChanges && !busy) {
+        e.preventDefault();
+        openDialog("changes");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hotkeys, dialog, onApprove, onRequestChanges, canRequestChanges, busy]);
+
+  const spinner = (a: Action) => (pending === a ? <Loader2 className="animate-spin" aria-hidden /> : null);
+  const commentMissing = comment.trim().length === 0;
+  const scheduleText = formatLongDateTime(variant.scheduledAt);
+
+  return (
+    <section
+      aria-label={`Согласование${networkLabel ? ` ${networkLabel}` : ""}`}
+      className={cn("flex flex-col gap-2 border-t bg-card px-4 py-3", className)}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-semibold">Согласование{networkLabel ? ` ${networkLabel}` : ""}:</span>
+        <VariantStatusBadge status={status} size="sm" />
+        {variant.currentRevisionNumber ? (
+          <span className="text-xs text-muted-foreground">ревизия {variant.currentRevisionNumber}</span>
+        ) : null}
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {onSave && canEdit && dirty && (
+            <Button variant="outline" size="sm" disabled={busy || !dirty} onClick={() => void run("save", () => onSave({ variantId: variant.id }))}>
+              {spinner("save") ?? <Save aria-hidden />}
+              Сохранить
+            </Button>
+          )}
+          {onSaveAndApprove && canEdit && dirty && (
+            <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" disabled={busy || !dirty} onClick={startSaveApprove}>
+              {spinner("saveApprove") ?? <Check aria-hidden />}
+              Сохранить и утвердить
+            </Button>
+          )}
+          {onSubmitForReview && canSubmit && (
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => void run("submit", () => onSubmitForReview({ variantId: variant.id }))}>
+              {spinner("submit") ?? <Send aria-hidden />}
+              Отправить на согласование
+            </Button>
+          )}
+
+          {onApprove && !canRevoke && (
+            <Button
+              size="sm"
+              className="bg-emerald-700 hover:bg-emerald-800"
+              disabled={busy || !canApprove}
+              onClick={startApprove}
+              aria-keyshortcuts={hotkeys ? "A" : undefined}
+              aria-describedby={approveHint ? `approve-hint-${variant.id}` : undefined}
+            >
+              {spinner("approve") ?? <Check aria-hidden />}
+              Утвердить
+            </Button>
+          )}
+          {onRevokeApproval && canRevoke && (
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => openDialog("revoke")}>
+              <Undo2 aria-hidden />
+              Отозвать утверждение
+            </Button>
+          )}
+          {onRequestChanges && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy || !canRequestChanges}
+              onClick={() => openDialog("changes")}
+              aria-keyshortcuts={hotkeys ? "R" : undefined}
+            >
+              <RotateCcw aria-hidden />
+              На доработку
+            </Button>
+          )}
+          {onReject && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-red-700 hover:bg-red-50 hover:text-red-800"
+              disabled={busy || !canReject}
+              onClick={() => openDialog("reject")}
+            >
+              <X aria-hidden />
+              Отклонить
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {(approveHint && onApprove && !canRevoke) || (schedulePassed && (canApprove || (dirty && canEdit))) || (error && !dialog) ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+          {approveHint && onApprove && !canRevoke && (
+            <span id={`approve-hint-${variant.id}`} className="text-muted-foreground">
+              {approveHint}
+            </span>
+          )}
+          {schedulePassed && (canApprove || (dirty && canEdit)) && (
+            <span className="inline-flex items-center gap-1 text-amber-800">
+              <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+              Время публикации ({scheduleText}) уже прошло: после утверждения опубликуем сразу.
+            </span>
+          )}
+          {error && !dialog && (
+            <span role="alert" className="text-red-700">
+              {error}
+            </span>
+          )}
+        </div>
+      ) : null}
+
+      {/* На доработку */}
+      <Dialog open={dialog === "changes"} onOpenChange={(o) => !o && !pending && setDialog(null)}>
+        <DialogContent>
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setCommentTouched(true);
+              if (commentMissing || !onRequestChanges) return;
+              void run("changes", () => onRequestChanges({ variantId: variant.id, comment: comment.trim() }));
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>На доработку{networkLabel ? ` · ${networkLabel}` : ""}</DialogTitle>
+              <DialogDescription>Агент получит задание доработать только этот вариант. Напишите, что исправить.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-1.5">
+              <Label htmlFor={`changes-comment-${variant.id}`}>Комментарий (обязательно)</Label>
+              <Textarea
+                id={`changes-comment-${variant.id}`}
+                autoFocus
+                rows={4}
+                value={comment}
+                required
+                aria-invalid={commentTouched && commentMissing}
+                aria-describedby={commentTouched && commentMissing ? `changes-err-${variant.id}` : undefined}
+                placeholder="Например: короче, без эмодзи, добавить цену"
+                onChange={(e) => setComment(e.target.value)}
+                onBlur={() => setCommentTouched(true)}
+              />
+              {commentTouched && commentMissing && (
+                <p id={`changes-err-${variant.id}`} className="text-xs text-red-700">
+                  Без комментария агент не поймёт, что исправить.
+                </p>
+              )}
+            </div>
+            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={!!pending || commentMissing}>
+                {spinner("changes")}
+                Отправить на доработку
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Отклонить */}
+      <Dialog open={dialog === "reject"} onOpenChange={(o) => !o && !pending && setDialog(null)}>
+        <DialogContent>
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!onReject) return;
+              const c = comment.trim();
+              void run("reject", () => onReject({ variantId: variant.id, comment: c || undefined, redo }));
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Отклонить вариант{networkLabel ? ` · ${networkLabel}` : ""}</DialogTitle>
+              <DialogDescription>Вариант снимается с публикации. Остальные площадки это не затронет.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-1.5">
+              <Label htmlFor={`reject-comment-${variant.id}`}>Комментарий (необязательно)</Label>
+              <Textarea
+                id={`reject-comment-${variant.id}`}
+                rows={3}
+                value={comment}
+                placeholder={redo ? "Что сделать иначе в новом варианте" : "Почему отклонено"}
+                onChange={(e) => setComment(e.target.value)}
+              />
+            </div>
+            <div className="flex items-start gap-2">
+              <Checkbox id={`reject-redo-${variant.id}`} checked={redo} onCheckedChange={(v) => setRedo(v === true)} />
+              <div className="grid gap-0.5">
+                <Label htmlFor={`reject-redo-${variant.id}`}>Сделать заново</Label>
+                <p className="text-xs text-muted-foreground">Агент получит новое задание на этот вариант с вашим комментарием.</p>
+              </div>
+            </div>
+            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
+                Отмена
+              </Button>
+              <Button type="submit" variant="destructive" disabled={!!pending}>
+                {spinner("reject")}
+                {redo ? "Отклонить и сделать заново" : "Отклонить"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Отозвать утверждение */}
+      <Dialog open={dialog === "revoke"} onOpenChange={(o) => !o && !pending && setDialog(null)}>
+        <DialogContent>
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!onRevokeApproval) return;
+              const c = comment.trim();
+              void run("revoke", () => onRevokeApproval({ variantId: variant.id, comment: c || undefined }));
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Отозвать утверждение{networkLabel ? ` · ${networkLabel}` : ""}</DialogTitle>
+              <DialogDescription>
+                Вариант вернётся на согласование, запланированная публикация отменится.
+                {status === "scheduled" &&
+                  (variant.publishMode === "openpost"
+                    ? " Пост будет убран из очереди OpenPost."
+                    : " Пост уже запланирован на площадке: агент получит задание «Снять с площадки».")}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-1.5">
+              <Label htmlFor={`revoke-comment-${variant.id}`}>Комментарий (необязательно)</Label>
+              <Textarea id={`revoke-comment-${variant.id}`} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
+            </div>
+            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={!!pending}>
+                {spinner("revoke")}
+                Отозвать
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Утвердить, когда время публикации прошло */}
+      <Dialog
+        open={dialog === "confirmApprove" || dialog === "confirmSaveApprove"}
+        onOpenChange={(o) => !o && !pending && setDialog(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden />
+              Время публикации уже прошло
+            </DialogTitle>
+            <DialogDescription>
+              Вариант был запланирован на {scheduleText}. После утверждения он будет опубликован сразу.
+            </DialogDescription>
+          </DialogHeader>
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
+              Отмена
+            </Button>
+            <Button
+              type="button"
+              className="bg-emerald-700 hover:bg-emerald-800"
+              disabled={!!pending}
+              onClick={() => (dialog === "confirmSaveApprove" ? doSaveApprove() : doApprove())}
+            >
+              {spinner(dialog === "confirmSaveApprove" ? "saveApprove" : "approve")}
+              {dialog === "confirmSaveApprove" ? "Сохранить, утвердить и опубликовать сейчас" : "Утвердить и опубликовать сейчас"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}

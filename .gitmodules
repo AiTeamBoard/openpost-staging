@@ -1,0 +1,18 @@
+[submodule "local_modules/app-manager"]
+	path = local_modules/app-manager
+	url = https://github.com/nodeknit/app-manager.git
+	branch = main
+[submodule "local_modules/app-adminizer"]
+	path = local_modules/app-adminizer
+	url = https://github.com/nodeknit/app-adminizer.git
+	branch = main
+[submodule "local_modules/app-graphql"]
+	path = local_modules/app-graphql
+	url = https://github.com/nodeknit/app-graphql.git
+	branch = main
+[submodule "local_modules/app-inertiajs"]
+	path = local_modules/app-inertiajs
+	url = https://github.com/nodeknit/app-inertiajs.git
+[submodule "local_modules/app-mcp"]
+	path = local_modules/app-mcp
+	url = https://github.com/nodeknit/app-mcp.git
