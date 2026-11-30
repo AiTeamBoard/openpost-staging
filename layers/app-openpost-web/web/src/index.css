@@ -5,7 +5,11 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
+  /* `.theme-light` keeps a block light inside the dark theme (post previews). */
+  :root,
+  .theme-light {
+    color-scheme: light;
+
     --background: 210 20% 98%;
     --foreground: 215 25% 15%;
 
@@ -35,6 +39,42 @@
     --ring: 217 72% 18%;
 
     --radius: 0.625rem;
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    --background: 222 24% 9%;
+    --foreground: 210 25% 91%;
+
+    --card: 220 21% 12%;
+    --card-foreground: 210 25% 91%;
+
+    --popover: 220 21% 14%;
+    --popover-foreground: 210 25% 91%;
+
+    --primary: 213 90% 70%;
+    --primary-foreground: 222 47% 10%;
+
+    --secondary: 218 18% 20%;
+    --secondary-foreground: 210 40% 96%;
+
+    --muted: 218 18% 18%;
+    --muted-foreground: 215 18% 66%;
+
+    --accent: 218 18% 20%;
+    --accent-foreground: 210 40% 96%;
+
+    --destructive: 0 68% 46%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 217 17% 24%;
+    --input: 217 17% 28%;
+    --ring: 213 90% 70%;
+  }
+
+  .theme-light {
+    color: hsl(var(--foreground));
   }
 }
 

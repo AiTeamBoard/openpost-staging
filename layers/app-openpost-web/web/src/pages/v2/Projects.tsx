@@ -39,12 +39,12 @@ function Counter({
   const toneClass = !active
     ? "text-muted-foreground"
     : tone === "warning"
-      ? "text-amber-800 bg-amber-50 border-amber-200"
+      ? "text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800"
       : tone === "danger"
-        ? "text-red-800 bg-red-50 border-red-200"
+        ? "text-red-800 dark:text-red-200 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800"
         : tone === "success"
-          ? "text-emerald-800 bg-emerald-50 border-emerald-200"
-          : "text-slate-800 bg-slate-50 border-slate-200";
+          ? "text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800"
+          : "text-slate-800 dark:text-slate-200 bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700";
   return (
     <a
       href={href}
@@ -111,7 +111,7 @@ function ProjectCard({
               <Settings className="mr-2 h-4 w-4" aria-hidden /> Настройки
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onDelete} className="text-red-700 focus:text-red-700">
+            <DropdownMenuItem onSelect={onDelete} className="text-red-700 dark:text-red-300 focus:text-red-700 dark:focus:text-red-300">
               <Trash2 className="mr-2 h-4 w-4" aria-hidden /> Удалить
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -120,7 +120,7 @@ function ProjectCard({
 
       <div className="flex min-h-6 flex-wrap items-center gap-1">
         {project.networks.length === 0 ? (
-          <a href={routes.accounts(project.id)} className="relative z-10 text-xs text-sky-700 hover:underline">
+          <a href={routes.accounts(project.id)} className="relative z-10 text-xs text-sky-700 dark:text-sky-300 hover:underline">
             + Добавить площадки
           </a>
         ) : (

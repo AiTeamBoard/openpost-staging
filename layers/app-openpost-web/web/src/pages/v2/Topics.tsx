@@ -211,7 +211,7 @@ export default function TopicsPage(props: V2ServerProps) {
                 <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDialog({ topic: t })} aria-label={`Изменить тему ${t.name}`}>
                   <Pencil className="h-4 w-4" aria-hidden />
                 </Button>
-                <Button variant="ghost" size="icon" className="h-8 w-8 text-red-700 hover:text-red-700" onClick={() => setDeleting(t)} aria-label={`Удалить тему ${t.name}`}>
+                <Button variant="ghost" size="icon" className="h-8 w-8 text-red-700 dark:text-red-300 hover:text-red-700 dark:hover:text-red-300" onClick={() => setDeleting(t)} aria-label={`Удалить тему ${t.name}`}>
                   <Trash2 className="h-4 w-4" aria-hidden />
                 </Button>
               </div>

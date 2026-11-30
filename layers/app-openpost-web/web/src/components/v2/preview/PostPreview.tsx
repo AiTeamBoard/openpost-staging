@@ -87,7 +87,7 @@ export function PostPreview({
                 {media.length > 0 && meta.limits.media !== undefined && (
                   <>
                     {" · медиа "}
-                    <span className={cn("tabular-nums", media.length > meta.limits.media && "font-semibold text-red-700")}>
+                    <span className={cn("tabular-nums", media.length > meta.limits.media && "font-semibold text-red-700 dark:text-red-300")}>
                       {media.length} / {meta.limits.media}
                     </span>
                   </>

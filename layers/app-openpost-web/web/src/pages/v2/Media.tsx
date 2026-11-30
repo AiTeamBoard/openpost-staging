@@ -183,7 +183,7 @@ export default function MediaPage(props: V2ServerProps) {
                 ) : open.kind === "image" ? (
                   <img src={open.url} alt={open.name} className="max-h-[60vh] max-w-full object-contain" />
                 ) : (
-                  <a href={open.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-2 p-10 text-sky-700 hover:underline">
+                  <a href={open.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-2 p-10 text-sky-700 dark:text-sky-300 hover:underline">
                     <FileIcon className="h-10 w-10" aria-hidden /> Открыть файл
                   </a>
                 )}

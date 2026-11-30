@@ -92,7 +92,7 @@ export function FailureActions({ variant, projectId, workers, onChanged, size = 
           </DropdownMenu>
         )}
         {canCancel && (
-          <Button size="sm" variant="ghost" className={cn(btn, "text-red-700 hover:text-red-800")} disabled={!!busy} onClick={() => setCancelOpen(true)}>
+          <Button size="sm" variant="ghost" className={cn(btn, "text-red-700 dark:text-red-300 hover:text-red-800 dark:hover:text-red-200")} disabled={!!busy} onClick={() => setCancelOpen(true)}>
             <Ban aria-hidden /> Отменить
           </Button>
         )}

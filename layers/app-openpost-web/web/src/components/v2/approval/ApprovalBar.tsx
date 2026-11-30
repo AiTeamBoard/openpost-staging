@@ -207,7 +207,7 @@ export function ApprovalBar({
             </Button>
           )}
           {onSaveAndApprove && canEdit && dirty && (
-            <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800" disabled={busy || !dirty} onClick={startSaveApprove}>
+            <Button size="sm" className="bg-emerald-700 text-white hover:bg-emerald-800" disabled={busy || !dirty} onClick={startSaveApprove}>
               {spinner("saveApprove") ?? <Check aria-hidden />}
               Сохранить и утвердить
             </Button>
@@ -222,7 +222,7 @@ export function ApprovalBar({
           {onApprove && !canRevoke && (
             <Button
               size="sm"
-              className="bg-emerald-700 hover:bg-emerald-800"
+              className="bg-emerald-700 text-white hover:bg-emerald-800"
               disabled={busy || !canApprove}
               onClick={startApprove}
               aria-keyshortcuts={hotkeys ? "A" : undefined}
@@ -254,7 +254,7 @@ export function ApprovalBar({
             <Button
               variant="outline"
               size="sm"
-              className="text-red-700 hover:bg-red-50 hover:text-red-800"
+              className="text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-800 dark:hover:text-red-200"
               disabled={busy || !canReject}
               onClick={() => openDialog("reject")}
             >
@@ -273,13 +273,13 @@ export function ApprovalBar({
             </span>
           )}
           {schedulePassed && (canApprove || (dirty && canEdit)) && (
-            <span className="inline-flex items-center gap-1 text-amber-800">
+            <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-200">
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
               Время публикации ({scheduleText}) уже прошло: после утверждения опубликуем сразу.
             </span>
           )}
           {error && !dialog && (
-            <span role="alert" className="text-red-700">
+            <span role="alert" className="text-red-700 dark:text-red-300">
               {error}
             </span>
           )}
@@ -317,12 +317,12 @@ export function ApprovalBar({
                 onBlur={() => setCommentTouched(true)}
               />
               {commentTouched && commentMissing && (
-                <p id={`changes-err-${variant.id}`} className="text-xs text-red-700">
+                <p id={`changes-err-${variant.id}`} className="text-xs text-red-700 dark:text-red-300">
                   Без комментария агент не поймёт, что исправить.
                 </p>
               )}
             </div>
-            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
                 Отмена
@@ -369,7 +369,7 @@ export function ApprovalBar({
                 <p className="text-xs text-muted-foreground">Агент получит новое задание на этот вариант с вашим комментарием.</p>
               </div>
             </div>
-            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
                 Отмена
@@ -409,7 +409,7 @@ export function ApprovalBar({
               <Label htmlFor={`revoke-comment-${variant.id}`}>Комментарий (необязательно)</Label>
               <Textarea id={`revoke-comment-${variant.id}`} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
             </div>
-            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+            {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
                 Отмена
@@ -431,21 +431,21 @@ export function ApprovalBar({
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden />
+              <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden />
               Время публикации уже прошло
             </DialogTitle>
             <DialogDescription>
               Вариант был запланирован на {scheduleText}. После утверждения он будет опубликован сразу.
             </DialogDescription>
           </DialogHeader>
-          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
               Отмена
             </Button>
             <Button
               type="button"
-              className="bg-emerald-700 hover:bg-emerald-800"
+              className="bg-emerald-700 text-white hover:bg-emerald-800"
               disabled={!!pending}
               onClick={() => (dialog === "confirmSaveApprove" ? doSaveApprove() : doApprove())}
             >

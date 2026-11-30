@@ -89,7 +89,7 @@ export default function NotificationsPage(props: V2ServerProps) {
             );
           })}
           {kinds.length > 0 && (
-            <button type="button" className="text-xs text-sky-700 hover:underline" onClick={() => setKinds([])}>
+            <button type="button" className="text-xs text-sky-700 dark:text-sky-300 hover:underline" onClick={() => setKinds([])}>
               сбросить
             </button>
           )}

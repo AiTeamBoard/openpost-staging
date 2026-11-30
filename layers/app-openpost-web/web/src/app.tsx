@@ -3,7 +3,10 @@ import { hydrateRoot } from "react-dom/client";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { watchTheme } from "@/lib/theme";
 import "./index.css";
+
+watchTheme();
 
 createInertiaApp({
   resolve: async (name) => {

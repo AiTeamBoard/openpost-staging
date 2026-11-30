@@ -279,7 +279,7 @@ export default function KitPage() {
             ["approval", "Согласование"],
             ["history", "История"],
           ].map(([id, label]) => (
-            <a key={id} href={`#${id}`} className="text-sky-700 hover:underline">
+            <a key={id} href={`#${id}`} className="text-sky-700 dark:text-sky-300 hover:underline">
               {label}
             </a>
           ))}

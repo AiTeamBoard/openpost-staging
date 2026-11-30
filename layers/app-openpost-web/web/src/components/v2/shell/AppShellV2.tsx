@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { routes, sectionHref, type ShellSection } from "@/v2/routes";
+import { AppSettings } from "./AppSettings";
 import { colorFromString, formatAgo, formatBuildDate, initials } from "@/v2/format";
 
 // ---- types -------------------------------------------------------------------------------
@@ -131,7 +132,7 @@ export const SHELL_MENU: MenuItem[] = [
 ];
 
 const COUNT_TONE_CLASSES: Record<CountTone, string> = {
-  default: "bg-slate-200 text-slate-800",
+  default: "bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200",
   warning: "bg-amber-400 text-amber-950",
   danger: "bg-red-600 text-white",
 };
@@ -288,6 +289,9 @@ export function ProjectMenu({ projectName, projectId, activeSection, counts, bui
           );
         })}
       </ul>
+      <div className="shrink-0 border-t p-2">
+        <AppSettings />
+      </div>
       {build && <BuildStamp build={build} />}
     </nav>
   );
@@ -311,11 +315,11 @@ function BuildStamp({ build }: { build: ShellBuild }) {
 // ---- notifications -----------------------------------------------------------------------
 
 const NOTIFICATION_ICONS: Record<ShellNotificationKind, { icon: LucideIcon; className: string }> = {
-  review_pending: { icon: Hourglass, className: "bg-amber-100 text-amber-800" },
-  review_reminder: { icon: BellRing, className: "bg-amber-100 text-amber-800" },
-  publish_failed: { icon: AlertTriangle, className: "bg-red-100 text-red-700" },
-  agent_offline: { icon: WifiOff, className: "bg-slate-200 text-slate-700" },
-  plan_failed: { icon: CalendarX, className: "bg-red-100 text-red-700" },
+  review_pending: { icon: Hourglass, className: "bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200" },
+  review_reminder: { icon: BellRing, className: "bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200" },
+  publish_failed: { icon: AlertTriangle, className: "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300" },
+  agent_offline: { icon: WifiOff, className: "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300" },
+  plan_failed: { icon: CalendarX, className: "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300" },
 };
 
 export interface NotificationBellProps {
@@ -345,7 +349,7 @@ export function NotificationBell({ notifications, now, onNotificationClick, onMa
         <div className="flex items-center justify-between border-b px-3 py-2">
           <span className="text-sm font-semibold">Уведомления</span>
           {onMarkAllRead && unread > 0 && (
-            <button type="button" onClick={onMarkAllRead} className="text-xs text-sky-700 hover:underline">
+            <button type="button" onClick={onMarkAllRead} className="text-xs text-sky-700 dark:text-sky-300 hover:underline">
               Прочитать все
             </button>
           )}
@@ -370,7 +374,7 @@ export function NotificationBell({ notifications, now, onNotificationClick, onMa
                         onNavigate(n.href);
                       }
                     }}
-                    className={cn("flex gap-2.5 px-3 py-2 hover:bg-accent focus-visible:bg-accent focus-visible:outline-none", !n.read && "bg-sky-50/60")}
+                    className={cn("flex gap-2.5 px-3 py-2 hover:bg-accent focus-visible:bg-accent focus-visible:outline-none", !n.read && "bg-sky-50/60 dark:bg-sky-950/40")}
                   >
                     <span aria-hidden className={cn("mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full", className)}>
                       <Icon className="h-3.5 w-3.5" />

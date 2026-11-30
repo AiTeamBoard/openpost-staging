@@ -136,7 +136,7 @@ export function ContentEditor({ idPrefix, projectId, network, value, onChange, m
           )}
         </div>
         {uploadErrors.length > 0 && (
-          <ul role="alert" className="space-y-1 text-xs text-red-700">
+          <ul role="alert" className="space-y-1 text-xs text-red-700 dark:text-red-300">
             {uploadErrors.map((e, i) => (
               <li key={i}>{e}</li>
             ))}

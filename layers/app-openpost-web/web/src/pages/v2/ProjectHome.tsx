@@ -89,7 +89,7 @@ export default function ProjectHomePage(props: V2ServerProps) {
         <LoadingBlock rows={8} />
       ) : !d.project ? (
         <EmptyBlock title="Проект не найден">
-          <a href={routes.projects()} className="text-sky-700 hover:underline">
+          <a href={routes.projects()} className="text-sky-700 dark:text-sky-300 hover:underline">
             К проектам
           </a>
         </EmptyBlock>
@@ -153,7 +153,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                       <VariantStatusBadge status={v.status} size="sm" className="ml-auto" />
                     </div>
                     {v.errorReason && (
-                      <p className="mt-1 flex gap-1.5 text-sm text-red-800">
+                      <p className="mt-1 flex gap-1.5 text-sm text-red-800 dark:text-red-200">
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {v.errorReason}
                       </p>
                     )}
@@ -201,7 +201,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                 {d.working.items.map((t) => (
                   <li key={t.id}>
                     <a href={routes.task(projectId, t.id)} className="flex items-center gap-2 text-sm hover:underline">
-                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-600" aria-hidden />
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden />
                       <TaskTypeBadge type={t.type} size="sm" />
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">
@@ -220,7 +220,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
           <Section title="Площадки" actions={<SeeAll href={routes.accounts(projectId)} />}>
             {accounts.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                Площадок нет. <a href={routes.accounts(projectId)} className="text-sky-700 hover:underline">Добавить</a>
+                Площадок нет. <a href={routes.accounts(projectId)} className="text-sky-700 dark:text-sky-300 hover:underline">Добавить</a>
               </p>
             ) : (
               <ul className="space-y-1.5 text-sm">
@@ -229,7 +229,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                     <NetworkIcon network={a.socialNetwork} size="sm" decorative />
                     <span className={cn("min-w-0 flex-1 truncate", a.isActive === false && "text-muted-foreground")}>{a.name}</span>
                     {a.failedCount ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-red-700">
+                      <span className="inline-flex items-center gap-1 text-xs text-red-700 dark:text-red-300">
                         <AlertTriangle className="h-3 w-3" aria-hidden /> ошибка
                       </span>
                     ) : a.lastPublishedAt ? (
@@ -254,14 +254,14 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                       {v.account ? (
                         <NetworkIcon network={v.account.socialNetwork} size="xs" decorative className="mt-0.5" />
                       ) : (
-                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" aria-hidden />
+                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden />
                       )}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate">
                           {v.publication.name}
                           {v.account ? <span className="text-muted-foreground"> · {v.account.name}</span> : null}
                         </span>
-                        <span className="text-xs text-blue-800">
+                        <span className="text-xs text-blue-800 dark:text-blue-200">
                           {formatShortDateTime(v.platformScheduledAt)}
                           {v.publishMode === "agent" || v.publishMode === "openpost" ? (
                             <span className="text-muted-foreground"> · {SCHEDULED_WHERE[v.publishMode]}</span>
@@ -278,7 +278,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
           <Section title="Ближайшие запуски" actions={<SeeAll href={routes.plans(projectId)} />}>
             {plans.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                Активных контент-планов нет. <a href={routes.plans(projectId)} className="text-sky-700 hover:underline">Настроить</a>
+                Активных контент-планов нет. <a href={routes.plans(projectId)} className="text-sky-700 dark:text-sky-300 hover:underline">Настроить</a>
               </p>
             ) : (
               <ul className="space-y-2 text-sm">
@@ -308,7 +308,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                 {d.notifications.map((n) => (
                   <li key={n.id}>
                     <a href={routes.publication(n.projectId, n.publicationId, n.variantId)} className="block hover:underline">
-                      <span className={cn("text-xs font-medium", n.kind === "publish_failed" ? "text-red-700" : n.kind === "submitted" ? "text-amber-700" : "text-green-700")}>
+                      <span className={cn("text-xs font-medium", n.kind === "publish_failed" ? "text-red-700 dark:text-red-300" : n.kind === "submitted" ? "text-amber-700 dark:text-amber-300" : "text-green-700 dark:text-green-300")}>
                         {NOTIFICATION_KIND_LABELS[n.kind] ?? n.kind}
                       </span>
                       <span className="ml-1.5 text-xs text-muted-foreground">{formatAgo(n.createdAt, now)}</span>
@@ -336,11 +336,11 @@ function Counter({ label, value, href, tone }: { label: string; value: number; h
       href={href}
       className={cn(
         "rounded-xl border bg-card px-4 py-3 hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        tone === "warning" && "border-amber-200 bg-amber-50/50",
-        tone === "danger" && "border-red-200 bg-red-50/50",
+        tone === "warning" && "border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/40",
+        tone === "danger" && "border-red-200 dark:border-red-800 bg-red-50/50 dark:bg-red-950/40",
       )}
     >
-      <div className={cn("text-2xl font-semibold tabular-nums", tone === "danger" && "text-red-700", tone === "warning" && "text-amber-800")}>{value}</div>
+      <div className={cn("text-2xl font-semibold tabular-nums", tone === "danger" && "text-red-700 dark:text-red-300", tone === "warning" && "text-amber-800 dark:text-amber-200")}>{value}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
     </a>
   );
@@ -348,7 +348,7 @@ function Counter({ label, value, href, tone }: { label: string; value: number; h
 
 function SeeAll({ href }: { href: string }) {
   return (
-    <a href={href} className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline">
+    <a href={href} className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300 hover:underline">
       Все <ArrowRight className="h-3 w-3" aria-hidden />
     </a>
   );
@@ -423,7 +423,7 @@ function QuickTask({ projectId, groups, topics }: { projectId: number; groups: A
               </option>
             ))}
           </select>
-          <a href={routes.newTask(projectId)} className="whitespace-nowrap text-xs text-sky-700 hover:underline">
+          <a href={routes.newTask(projectId)} className="whitespace-nowrap text-xs text-sky-700 dark:text-sky-300 hover:underline">
             Подробная форма
           </a>
         </div>

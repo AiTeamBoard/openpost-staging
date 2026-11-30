@@ -16,10 +16,10 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 const TONE_LABELS: Record<string, { label: string; className: string }> = {
-  positive: { label: "позитив", className: "bg-emerald-50 text-emerald-800 border-emerald-200" },
+  positive: { label: "позитив", className: "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800" },
   neutral: { label: "нейтрально", className: "bg-muted text-muted-foreground" },
-  negative: { label: "негатив", className: "bg-red-50 text-red-800 border-red-200" },
-  question: { label: "вопрос", className: "bg-sky-50 text-sky-800 border-sky-200" },
+  negative: { label: "негатив", className: "bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200 border-red-200 dark:border-red-800" },
+  question: { label: "вопрос", className: "bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200 border-sky-200 dark:border-sky-800" },
 };
 
 function asReport(result: Record<string, unknown>): FeedbackReport {
@@ -39,7 +39,7 @@ export function FeedbackReportView({ result }: { result: Record<string, unknown>
         <p className="font-medium">{report.summary || "Сводки нет"}</p>
         <p className="text-xs text-muted-foreground">
           Новых: {report.newCount}
-          {report.needsReplyCount > 0 && <span className="font-medium text-amber-800"> · ждут ответа: {report.needsReplyCount}</span>}
+          {report.needsReplyCount > 0 && <span className="font-medium text-amber-800 dark:text-amber-200"> · ждут ответа: {report.needsReplyCount}</span>}
         </p>
       </div>
       {report.items.length > 0 && (
@@ -49,7 +49,7 @@ export function FeedbackReportView({ result }: { result: Record<string, unknown>
             .map((item, i) => {
               const tone = item.tone ? TONE_LABELS[item.tone] : null;
               return (
-                <li key={i} className={cn("space-y-1 px-3 py-2", item.needsReply && "bg-amber-50/60")}>
+                <li key={i} className={cn("space-y-1 px-3 py-2", item.needsReply && "bg-amber-50/60 dark:bg-amber-950/40")}>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                     <span className="font-medium text-foreground">{KIND_LABELS[item.kind] ?? item.kind}</span>
                     {item.author && <span>{item.author}</span>}
@@ -61,9 +61,9 @@ export function FeedbackReportView({ result }: { result: Record<string, unknown>
                     )}
                     {tone && <span className={cn("rounded border px-1", tone.className)}>{tone.label}</span>}
                     {item.postedAt && <span>{formatShortDateTime(item.postedAt)}</span>}
-                    {item.needsReply && <span className="font-medium text-amber-800">ждёт ответа</span>}
+                    {item.needsReply && <span className="font-medium text-amber-800 dark:text-amber-200">ждёт ответа</span>}
                     {item.url && (
-                      <a href={item.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-sky-700 hover:underline">
+                      <a href={item.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline">
                         открыть <ExternalLink className="h-3 w-3" aria-hidden />
                         <span className="sr-only">(откроется в новой вкладке)</span>
                       </a>

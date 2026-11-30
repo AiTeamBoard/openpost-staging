@@ -270,7 +270,7 @@ export default function TaskNewPage(props: V2ServerProps) {
                   {links.map((l) => (
                     <li key={l} className="flex items-center gap-2 text-sm">
                       <Link2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                      <a href={l} target="_blank" rel="noopener noreferrer" className="min-w-0 truncate text-sky-700 hover:underline">
+                      <a href={l} target="_blank" rel="noopener noreferrer" className="min-w-0 truncate text-sky-700 dark:text-sky-300 hover:underline">
                         {l}
                       </a>
                       <Button type="button" size="icon" variant="ghost" className="h-7 w-7" aria-label={`Убрать ссылку ${l}`} onClick={() => setLinks(links.filter((x) => x !== l))}>
@@ -321,7 +321,7 @@ export default function TaskNewPage(props: V2ServerProps) {
             </div>
 
             {touched && problems.length > 0 && (
-              <ul role="alert" className="list-inside list-disc rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+              <ul role="alert" className="list-inside list-disc rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-2 text-sm text-amber-900 dark:text-amber-200">
                 {problems.map((p) => (
                   <li key={p}>{p}</li>
                 ))}

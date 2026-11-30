@@ -89,7 +89,7 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
                 <span className="truncate text-xs text-muted-foreground">{authorLabel(r)}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
                   {r.id === variant.approvedRevisionId && (
-                    <span className="inline-flex items-center gap-0.5 text-emerald-700" title="Утверждённая ревизия">
+                    <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-300" title="Утверждённая ревизия">
                       <Check className="h-3 w-3" aria-hidden />
                       утв.
                     </span>
@@ -156,14 +156,14 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
         )}
       </div>
       {restoreError && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-red-700 dark:text-red-300">
           {restoreError}
         </p>
       )}
       <RevisionDiff before={before} after={after} mediaById={allMedia} authorLabel={authorLabel} />
       {showApprovedDiff && !(before?.id === approved.id && after.id === current.id) && (
         <div className="space-y-1">
-          <h4 className="text-xs font-semibold text-amber-800">После утверждения вариант менялся: утверждённая → текущая</h4>
+          <h4 className="text-xs font-semibold text-amber-800 dark:text-amber-200">После утверждения вариант менялся: утверждённая → текущая</h4>
           <RevisionDiff before={approved} after={current} mediaById={allMedia} authorLabel={authorLabel} />
         </div>
       )}

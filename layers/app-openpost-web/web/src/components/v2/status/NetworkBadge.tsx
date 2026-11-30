@@ -86,10 +86,10 @@ export function NetworkBadge({ network, label, status, size = "md", selected, cl
 
 const CATEGORY_ICONS = { listing: Building2, social: Users, blog: Newspaper, community: MessagesSquare } as const;
 const CATEGORY_CLASSES: Record<AccountCategory, string> = {
-  listing: "bg-teal-50 text-teal-800 border-teal-200",
-  social: "bg-violet-50 text-violet-800 border-violet-200",
-  blog: "bg-stone-100 text-stone-800 border-stone-300",
-  community: "bg-orange-50 text-orange-800 border-orange-200",
+  listing: "bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200 border-teal-200 dark:border-teal-800",
+  social: "bg-violet-50 dark:bg-violet-950/40 text-violet-800 dark:text-violet-200 border-violet-200 dark:border-violet-800",
+  blog: "bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border-stone-300 dark:border-stone-700",
+  community: "bg-orange-50 dark:bg-orange-950/40 text-orange-800 dark:text-orange-200 border-orange-200 dark:border-orange-800",
 };
 
 export interface CategoryBadgeProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, "children"> {

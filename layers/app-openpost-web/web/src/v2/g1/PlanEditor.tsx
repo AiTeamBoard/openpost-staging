@@ -162,7 +162,7 @@ function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: num
               <td className="px-3 py-2">
                 <div className="flex items-center gap-2">
                   <TaskTypeBadge type={t.type as TaskType} size="sm" iconOnly />
-                  <a href={routes.task(projectId, t.id)} className="font-medium text-sky-700 hover:underline">
+                  <a href={routes.task(projectId, t.id)} className="font-medium text-sky-700 dark:text-sky-300 hover:underline">
                     #{t.id} {t.title}
                   </a>
                 </div>
@@ -173,9 +173,9 @@ function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: num
               <td className="px-3 py-2 text-muted-foreground">{t.workerName ?? "—"}</td>
               <td className="px-3 py-2">
                 {t.lastError ? (
-                  <span className="text-red-700">{t.lastError}</span>
+                  <span className="text-red-700 dark:text-red-300">{t.lastError}</span>
                 ) : t.publicationId ? (
-                  <a href={routes.publication(projectId, t.publicationId)} className="inline-flex items-center gap-1 text-sky-700 hover:underline">
+                  <a href={routes.publication(projectId, t.publicationId)} className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline">
                     Публикация #{t.publicationId} <ExternalLink className="h-3 w-3" aria-hidden />
                   </a>
                 ) : t.finishedAt ? (
@@ -325,7 +325,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
               {running ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Play className="mr-1.5 h-4 w-4" aria-hidden />}
               Запустить сейчас
             </Button>
-            <Button variant="ghost" size="sm" className="text-red-700 hover:text-red-700" onClick={() => setConfirmDelete(true)}>
+            <Button variant="ghost" size="sm" className="text-red-700 dark:text-red-300 hover:text-red-700 dark:hover:text-red-300" onClick={() => setConfirmDelete(true)}>
               <Trash2 className="mr-1.5 h-4 w-4" aria-hidden /> Удалить
             </Button>
           </>
@@ -400,7 +400,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                       </label>
                     ))}
                   </div>
-                  {draft.weekdays.length === 0 && <p className="text-xs text-red-700">Отметьте хотя бы один день</p>}
+                  {draft.weekdays.length === 0 && <p className="text-xs text-red-700 dark:text-red-300">Отметьте хотя бы один день</p>}
                 </div>
               )}
 
@@ -422,7 +422,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                 {previewLoading && !preview ? (
                   <span className="text-muted-foreground">считаем…</span>
                 ) : previewError ? (
-                  <span className="text-red-700">{readError(previewError).message}</span>
+                  <span className="text-red-700 dark:text-red-300">{readError(previewError).message}</span>
                 ) : nextRuns.length ? (
                   <span className="tabular-nums">{nextRuns.map((r) => formatRun(r, timezone)).join(" · ")}</span>
                 ) : (
@@ -476,7 +476,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                     onChange={(v) => set("accountIds", v)}
                     emptyHint={
                       <>
-                        В проекте нет площадок. <a href={routes.accounts(projectId)} className="text-sky-700 hover:underline">Добавить площадки</a>
+                        В проекте нет площадок. <a href={routes.accounts(projectId)} className="text-sky-700 dark:text-sky-300 hover:underline">Добавить площадки</a>
                       </>
                     }
                   />

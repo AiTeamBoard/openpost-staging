@@ -30,9 +30,9 @@ interface AgentsData {
 }
 
 const CONNECTION_META: Record<WorkerRow["connection"], { label: string; dot: string; text: string }> = {
-  online: { label: "на связи", dot: "bg-emerald-500", text: "text-emerald-800" },
-  offline: { label: "не в сети", dot: "bg-slate-400", text: "text-slate-700" },
-  never: { label: "не подключался", dot: "bg-slate-200 ring-1 ring-slate-400", text: "text-muted-foreground" },
+  online: { label: "на связи", dot: "bg-emerald-500", text: "text-emerald-800 dark:text-emerald-200" },
+  offline: { label: "не в сети", dot: "bg-slate-400", text: "text-slate-700 dark:text-slate-300" },
+  never: { label: "не подключался", dot: "bg-slate-200 dark:bg-slate-700 ring-1 ring-slate-400", text: "text-muted-foreground" },
 };
 
 const STATUS_ICONS = { active: Play, paused: Pause, revoked: ShieldOff } as const;
@@ -339,7 +339,7 @@ export default function AgentsPage(props: V2ServerProps) {
                               <RotateCw className="mr-2 h-4 w-4" aria-hidden /> Перевыпустить ключ
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
-                            <DropdownMenuItem onSelect={() => setPending({ worker: w, kind: "revoke" })} className="text-red-700 focus:text-red-700">
+                            <DropdownMenuItem onSelect={() => setPending({ worker: w, kind: "revoke" })} className="text-red-700 dark:text-red-300 focus:text-red-700 dark:focus:text-red-300">
                               <ShieldOff className="mr-2 h-4 w-4" aria-hidden /> Отозвать
                             </DropdownMenuItem>
                           </DropdownMenuContent>

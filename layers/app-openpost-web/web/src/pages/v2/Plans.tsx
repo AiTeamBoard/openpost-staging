@@ -138,7 +138,7 @@ function PlanRowView({
         {last ? (
           <div className="space-y-1">
             <TaskStatusBadge status={last.status as TaskStatus} size="sm" />
-            <a href={routes.task(projectId, last.id)} className="block text-xs text-sky-700 hover:underline">
+            <a href={routes.task(projectId, last.id)} className="block text-xs text-sky-700 dark:text-sky-300 hover:underline">
               задание #{last.id} · {formatAgo(last.createdAt, now)}
             </a>
           </div>
@@ -170,7 +170,7 @@ function PlanRowView({
               <History className="mr-2 h-4 w-4" aria-hidden /> История запусков
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onDelete} className="text-red-700 focus:text-red-700">
+            <DropdownMenuItem onSelect={onDelete} className="text-red-700 dark:text-red-300 focus:text-red-700 dark:focus:text-red-300">
               <Trash2 className="mr-2 h-4 w-4" aria-hidden /> Удалить
             </DropdownMenuItem>
           </DropdownMenuContent>

@@ -324,7 +324,7 @@ function QueueRow({
             <span className="font-medium">{variant.account?.name ?? networkMeta(network).label}</span>
             {topic && <span className="text-xs text-muted-foreground">{topic.name}</span>}
             {errors > 0 && (
-              <span className="rounded bg-red-50 px-1 text-[11px] text-red-700" title={issues.map((i) => i.message).join("\n")}>
+              <span className="rounded bg-red-50 dark:bg-red-950/40 px-1 text-[11px] text-red-700 dark:text-red-300" title={issues.map((i) => i.message).join("\n")}>
                 ⚠ лимиты
               </span>
             )}
@@ -382,7 +382,7 @@ function QuickReview({
         <span className="font-medium">{name}</span>
         <span className="truncate text-muted-foreground">· {row.group.publication.name}</span>
         <span className="ml-auto text-xs text-muted-foreground">{position}</span>
-        <a href={editorHref(projectId, v)} className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline">
+        <a href={editorHref(projectId, v)} className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300 hover:underline">
           Открыть в редакторе <ExternalLink className="h-3 w-3" aria-hidden />
         </a>
       </div>

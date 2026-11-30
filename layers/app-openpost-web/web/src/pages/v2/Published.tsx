@@ -157,7 +157,7 @@ export default function PublishedPage(props: V2ServerProps) {
               </TableHeader>
               <TableBody>
                 {data.items.map((v) => (
-                  <TableRow key={v.id} className={v.needsHuman || v.status === "failed" ? "bg-red-50/40" : undefined}>
+                  <TableRow key={v.id} className={v.needsHuman || v.status === "failed" ? "bg-red-50/40 dark:bg-red-950/40" : undefined}>
                     <TableCell className="max-w-56">
                       <a href={routes.publication(projectId, v.publicationId, v.id)} className="line-clamp-2 font-medium hover:underline">
                         {v.publication.name}
@@ -169,7 +169,7 @@ export default function PublishedPage(props: V2ServerProps) {
                       <div className="flex flex-col items-start gap-1">
                         <VariantStatusBadge status={v.status} publishMode={v.publishMode} size="sm" />
                         {v.needsHuman && (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700">
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700 dark:text-red-300">
                             <Hand className="h-3 w-3" aria-hidden /> нужен человек
                           </span>
                         )}
@@ -179,8 +179,8 @@ export default function PublishedPage(props: V2ServerProps) {
                       {v.publishedAt ? (
                         formatShortDateTime(v.publishedAt)
                       ) : v.status === "scheduled" && v.platformScheduledAt ? (
-                        <span className="text-blue-800" title={v.publishMode === "openpost" ? "В очереди OpenPost" : "Запланировано на площадке"}>
-                          <span className="mr-1 rounded bg-blue-50 px-1 text-[11px] font-medium text-blue-700 ring-1 ring-blue-200">план</span>
+                        <span className="text-blue-800 dark:text-blue-200" title={v.publishMode === "openpost" ? "В очереди OpenPost" : "Запланировано на площадке"}>
+                          <span className="mr-1 rounded bg-blue-50 dark:bg-blue-950/40 px-1 text-[11px] font-medium text-blue-700 dark:text-blue-300 ring-1 ring-blue-200 dark:ring-blue-800">план</span>
                           {formatShortDateTime(v.platformScheduledAt)}
                         </span>
                       ) : v.effectiveScheduledAt ? (
@@ -193,7 +193,7 @@ export default function PublishedPage(props: V2ServerProps) {
                     </TableCell>
                     <TableCell>
                       {v.externalUrl ? (
-                        <a href={v.externalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sky-700 hover:underline" title={v.externalUrl}>
+                        <a href={v.externalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline" title={v.externalUrl}>
                           Открыть <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                         </a>
                       ) : (
@@ -211,7 +211,7 @@ export default function PublishedPage(props: V2ServerProps) {
                     </TableCell>
                     <TableCell className="max-w-64 text-sm">
                       {v.errorReason ? (
-                        <span className="inline-flex gap-1 text-red-800">
+                        <span className="inline-flex gap-1 text-red-800 dark:text-red-200">
                           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                           <span className="line-clamp-3" title={v.errorReason}>
                             {v.errorReason}

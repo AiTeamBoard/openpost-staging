@@ -324,7 +324,7 @@ function PublicationCard({ p, projectId, topic }: { p: BoardPublication; project
         </span>
       )}
       {text && <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">{text}</p>}
-      {error && <p className="mt-1 line-clamp-2 text-xs text-red-700">⚠ {error}</p>}
+      {error && <p className="mt-1 line-clamp-2 text-xs text-red-700 dark:text-red-300">⚠ {error}</p>}
       <div className="mt-2 flex flex-wrap gap-1">
         {p.variants.map((v) =>
           v.account ? (
@@ -462,8 +462,8 @@ function VariantChip({ v, projectId, compact }: { v: GVariant; projectId: number
       className={cn(
         "block rounded-md border bg-card text-xs shadow-sm hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         compact ? "px-1.5 py-1" : "p-2",
-        v.status === "failed" && "border-red-200 bg-red-50/60",
-        v.status === "scheduled" && "border-blue-200 bg-blue-50/60",
+        v.status === "failed" && "border-red-200 dark:border-red-800 bg-red-50/60 dark:bg-red-950/40",
+        v.status === "scheduled" && "border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/40",
       )}
     >
       <span className="flex items-center gap-1">
@@ -473,7 +473,7 @@ function VariantChip({ v, projectId, compact }: { v: GVariant; projectId: number
         <span className="min-w-0 flex-1 truncate font-medium">{v.publication.name}</span>
       </span>
       {v.status === "scheduled" && (
-        <span className="mt-0.5 block truncate text-[11px] font-medium text-blue-700">
+        <span className="mt-0.5 block truncate text-[11px] font-medium text-blue-700 dark:text-blue-300">
           запланировано{!compact && (v.publishMode === "agent" || v.publishMode === "openpost") ? ` ${SCHEDULED_WHERE[v.publishMode]}` : ""}
         </span>
       )}
@@ -532,7 +532,7 @@ function MonthGrid({
                   <VariantChip key={v.id} v={v} projectId={projectId} compact />
                 ))}
                 {list.length > 3 && (
-                  <button type="button" className="px-1 text-xs text-sky-700 hover:underline" onClick={() => onOpenDay(d)}>
+                  <button type="button" className="px-1 text-xs text-sky-700 dark:text-sky-300 hover:underline" onClick={() => onOpenDay(d)}>
                     ещё {list.length - 3}
                   </button>
                 )}

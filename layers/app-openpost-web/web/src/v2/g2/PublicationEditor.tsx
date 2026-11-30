@@ -467,14 +467,14 @@ function VariantWorkspace({
           />
 
           {lastFeedback && (variant.status === "changes_requested" || variant.status === "generating" || variant.status === "pending_review") && (
-            <div className="rounded-md border-l-2 border-violet-400 bg-violet-50 px-3 py-2 text-sm">
-              <div className="text-xs font-medium text-violet-900">Комментарий доработки · {formatLongDateTime(lastFeedback.createdAt)}</div>
+            <div className="rounded-md border-l-2 border-violet-400 bg-violet-50 dark:bg-violet-950/40 px-3 py-2 text-sm">
+              <div className="text-xs font-medium text-violet-900 dark:text-violet-200">Комментарий доработки · {formatLongDateTime(lastFeedback.createdAt)}</div>
               <p className="whitespace-pre-wrap">{lastFeedback.comment}</p>
             </div>
           )}
 
           {stale && (
-            <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
               Пока вы правили, появилась ревизия {variant.currentRevisionNumber}. Ваша правка основана на старой версии.
               <Button size="sm" variant="outline" onClick={discardDraft}>
                 Отбросить мою правку
@@ -482,7 +482,7 @@ function VariantWorkspace({
             </div>
           )}
           {dirty && !stale && variant.status === "approved" && (
-            <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p className="rounded-md bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
               Вариант уже утверждён. Сохранение правки сбросит утверждение — понадобится утвердить снова.
             </p>
           )}
@@ -709,7 +709,7 @@ function ScheduleControl({
       </p>
       <SchedulePassedNote variant={variant} now={now} />
       {error && (
-        <p role="alert" className="text-xs text-red-700">
+        <p role="alert" className="text-xs text-red-700 dark:text-red-300">
           {error}
         </p>
       )}
@@ -801,7 +801,7 @@ function AddVariantDialog({
             <Label htmlFor="add-variant-submit">Сразу отправить на согласование</Label>
           </div>
           {error && (
-            <p role="alert" className="text-sm text-red-700">
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
               {error}
             </p>
           )}

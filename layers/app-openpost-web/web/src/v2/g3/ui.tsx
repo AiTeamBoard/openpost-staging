@@ -55,11 +55,11 @@ export function LoadingBlock({ rows = 3, className }: { rows?: number; className
 
 export function ErrorBlock({ message, onRetry, className }: { message: string; onRetry?: () => void; className?: string }) {
   return (
-    <div role="alert" className={cn("flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800", className)}>
+    <div role="alert" className={cn("flex flex-wrap items-center gap-3 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-800 dark:text-red-200", className)}>
       <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
       <span className="min-w-0 flex-1">{message}</span>
       {onRetry && (
-        <Button size="sm" variant="outline" onClick={onRetry} className="bg-white">
+        <Button size="sm" variant="outline" onClick={onRetry} className="bg-white dark:bg-card">
           <RefreshCw aria-hidden /> Повторить
         </Button>
       )}
@@ -126,8 +126,8 @@ export function Section({
     <section
       className={cn(
         "rounded-xl border bg-card",
-        tone === "danger" && "border-red-200",
-        tone === "warning" && "border-amber-200",
+        tone === "danger" && "border-red-200 dark:border-red-800",
+        tone === "warning" && "border-amber-200 dark:border-amber-800",
         className,
       )}
     >
@@ -312,7 +312,7 @@ export function A({ href, children, className, external }: { href: string; child
   return (
     <a
       href={href}
-      className={cn("text-sky-700 hover:underline", className)}
+      className={cn("text-sky-700 dark:text-sky-300 hover:underline", className)}
       {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
     >
       {children}

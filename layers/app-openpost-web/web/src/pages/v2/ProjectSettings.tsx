@@ -129,8 +129,8 @@ function SettingsForm({ project, onSaved }: { project: ProjectRow; onSaved: (p: 
         </div>
       </form>
 
-      <section aria-labelledby="ps-danger" className="space-y-3 rounded-xl border border-red-200 bg-card p-4 md:p-6">
-        <h2 id="ps-danger" className="text-base font-semibold text-red-800">
+      <section aria-labelledby="ps-danger" className="space-y-3 rounded-xl border border-red-200 dark:border-red-800 bg-card p-4 md:p-6">
+        <h2 id="ps-danger" className="text-base font-semibold text-red-800 dark:text-red-200">
           Удаление проекта
         </h2>
         <p className="text-sm text-muted-foreground">

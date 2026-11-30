@@ -180,7 +180,7 @@ export function ReferenceUploader({
         )}
       </div>
       {errors.length > 0 && (
-        <ul className="space-y-0.5 text-xs text-red-700" role="alert">
+        <ul className="space-y-0.5 text-xs text-red-700 dark:text-red-300" role="alert">
           {errors.map((e, i) => (
             <li key={i}>{e}</li>
           ))}

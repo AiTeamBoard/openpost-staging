@@ -161,14 +161,14 @@ export function ReviewTimeline({
                   {ev.comment}
                 </blockquote>
               )}
-              {reason && reason !== ev.comment && <p className="text-sm text-red-700">Причина: {reason}</p>}
-              {scheduledFor && <p className="text-sm text-blue-800">Выйдет {formatShortDateTime(scheduledFor)}</p>}
+              {reason && reason !== ev.comment && <p className="text-sm text-red-700 dark:text-red-300">Причина: {reason}</p>}
+              {scheduledFor && <p className="text-sm text-blue-800 dark:text-blue-200">Выйдет {formatShortDateTime(scheduledFor)}</p>}
               {url && (
                 <a
                   href={url}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline"
+                  className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300 hover:underline"
                 >
                   Открыть публикацию <ExternalLink className="h-3 w-3" aria-hidden />
                 </a>

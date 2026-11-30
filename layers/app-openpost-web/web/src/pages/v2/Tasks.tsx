@@ -246,12 +246,12 @@ function TaskActions({ task, onChanged, compact }: { task: GTask; onChanged: () 
           </Button>
         )}
         {open && (
-          <Button size="sm" variant="ghost" className={`${size} text-red-700`} disabled={!!busy} onClick={() => setCancelOpen(true)}>
+          <Button size="sm" variant="ghost" className={`${size} text-red-700 dark:text-red-300`} disabled={!!busy} onClick={() => setCancelOpen(true)}>
             <Ban aria-hidden /> Отменить
           </Button>
         )}
       </div>
-      {error && <span className="text-xs text-red-700">{error}</span>}
+      {error && <span className="text-xs text-red-700 dark:text-red-300">{error}</span>}
       <ConfirmDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}
@@ -348,7 +348,7 @@ function TaskList({
                     <span>#{t.id}</span>
                     <SourceBadge source={t.source} />
                     {t.lastError && (
-                      <span className="inline-flex min-w-0 items-center gap-1 truncate text-red-700" title={t.lastError}>
+                      <span className="inline-flex min-w-0 items-center gap-1 truncate text-red-700 dark:text-red-300" title={t.lastError}>
                         <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden /> {t.lastError}
                       </span>
                     )}
@@ -357,7 +357,7 @@ function TaskList({
                 <TableCell>
                   <div className="flex flex-col items-start gap-1">
                     <TaskStatusBadge status={t.status} size="sm" />
-                    {isLeaseStale(t, now) && <span className="text-xs text-amber-700">аренда истекла</span>}
+                    {isLeaseStale(t, now) && <span className="text-xs text-amber-700 dark:text-amber-300">аренда истекла</span>}
                   </div>
                 </TableCell>
                 <TableCell>
@@ -462,14 +462,14 @@ function BoardColumn({
             {t.instructions && t.instructions !== t.title && (
               <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{t.instructions}</p>
             )}
-            {t.lastError && <p className="mt-1 line-clamp-2 text-xs text-red-700">{t.lastError}</p>}
+            {t.lastError && <p className="mt-1 line-clamp-2 text-xs text-red-700 dark:text-red-300">{t.lastError}</p>}
             <div className="mt-2 flex items-center gap-2">
               <AccountIcons ids={t.accountIds} accounts={accounts} max={4} />
               <span className="ml-auto text-xs text-muted-foreground">{taskAge(t, now)}</span>
             </div>
             <div className="mt-1 flex items-center gap-2">
               <WorkerLabel task={t} />
-              {isLeaseStale(t, now) && <span className="text-xs text-amber-700">аренда истекла</span>}
+              {isLeaseStale(t, now) && <span className="text-xs text-amber-700 dark:text-amber-300">аренда истекла</span>}
             </div>
             <div className="mt-2">
               <TaskActions task={t} onChanged={onChanged} compact now={now} />

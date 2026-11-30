@@ -27,7 +27,8 @@ export function PreviewFrame({ mode, label, className, surfaceClassName, childre
     >
       <div
         className={cn(
-          "overflow-hidden border shadow-sm",
+          // Post mockups show the networks' light look in both themes.
+          "theme-light overflow-hidden border shadow-sm",
           mode === "mobile" ? "rounded-[1.75rem] border-[6px] border-slate-800" : "rounded-xl",
           surfaceClassName ?? "bg-slate-100",
         )}
@@ -218,7 +219,7 @@ export function CharCounter({ text, limit, label = "Символов", className
     <span
       className={cn(
         "tabular-nums text-xs",
-        over ? "font-semibold text-red-700" : near ? "text-amber-700" : "text-muted-foreground",
+        over ? "font-semibold text-red-700 dark:text-red-300" : near ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
         className,
       )}
       aria-label={`${label}: ${count}${limit !== null ? ` из ${limit}` : ""}${over ? ", превышен лимит" : ""}`}
@@ -238,7 +239,7 @@ export function LimitWarnings({ issues, className }: { issues: LimitIssue[]; cla
           key={issue.code}
           className={cn(
             "flex items-start gap-1.5 rounded-md px-2 py-1 text-xs",
-            issue.level === "error" ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900",
+            issue.level === "error" ? "bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200" : "bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200",
           )}
         >
           {issue.level === "error" ? (

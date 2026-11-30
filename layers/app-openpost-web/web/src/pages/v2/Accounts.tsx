@@ -361,7 +361,7 @@ function AccountCard({
             )}
           </p>
           {account.url && (
-            <a href={account.url} target="_blank" rel="noreferrer noopener" className="mt-0.5 inline-flex max-w-full items-center gap-1 text-xs text-sky-700 hover:underline">
+            <a href={account.url} target="_blank" rel="noreferrer noopener" className="mt-0.5 inline-flex max-w-full items-center gap-1 text-xs text-sky-700 dark:text-sky-300 hover:underline">
               <span className="truncate">{account.url.replace(/^https?:\/\//, "")}</span>
               <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
               <span className="sr-only">(откроется в новой вкладке)</span>
@@ -379,7 +379,7 @@ function AccountCard({
               <Pencil className="mr-2 h-4 w-4" aria-hidden /> Изменить
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onDelete} className="text-red-700 focus:text-red-700">
+            <DropdownMenuItem onSelect={onDelete} className="text-red-700 dark:text-red-300 focus:text-red-700 dark:focus:text-red-300">
               <Trash2 className="mr-2 h-4 w-4" aria-hidden /> Удалить
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -409,7 +409,7 @@ function AccountCard({
           {account.lastPublishedAt ? formatAgo(account.lastPublishedAt, now) : "не было"}
         </dd>
         <dt className="text-muted-foreground">Ошибки</dt>
-        <dd className={cn(account.failedCount > 0 && "flex items-center gap-1 font-medium text-red-700")}>
+        <dd className={cn(account.failedCount > 0 && "flex items-center gap-1 font-medium text-red-700 dark:text-red-300")}>
           {account.failedCount > 0 && <AlertTriangle className="h-3 w-3" aria-hidden />}
           {account.failedCount}
         </dd>

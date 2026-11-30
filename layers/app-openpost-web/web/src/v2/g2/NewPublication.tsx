@@ -59,7 +59,7 @@ function NewPublication({ projectId }: { projectId: number }) {
   if (accounts.length === 0) {
     return (
       <EmptyState title="В проекте нет активных площадок">
-        <a href={routes.accounts(projectId)} className="text-sky-700 hover:underline">
+        <a href={routes.accounts(projectId)} className="text-sky-700 dark:text-sky-300 hover:underline">
           Добавьте площадку
         </a>
         , чтобы создать пост.
@@ -123,7 +123,7 @@ function NewPublication({ projectId }: { projectId: number }) {
             placeholder="Например: Анонс летнего меню"
             aria-invalid={touched && nameMissing}
           />
-          {touched && nameMissing && <p className="text-xs text-red-700">Укажите название — так публикацию будет проще найти.</p>}
+          {touched && nameMissing && <p className="text-xs text-red-700 dark:text-red-300">Укажите название — так публикацию будет проще найти.</p>}
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -159,7 +159,7 @@ function NewPublication({ projectId }: { projectId: number }) {
               </div>
             </div>
           ))}
-          {touched && noAccounts && <p className="text-xs text-red-700">Выберите хотя бы одну площадку.</p>}
+          {touched && noAccounts && <p className="text-xs text-red-700 dark:text-red-300">Выберите хотя бы одну площадку.</p>}
         </fieldset>
 
         <ContentEditor
@@ -180,7 +180,7 @@ function NewPublication({ projectId }: { projectId: number }) {
         )}
 
         {error && (
-          <p role="alert" className="text-sm text-red-700">
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
             {error}
           </p>
         )}

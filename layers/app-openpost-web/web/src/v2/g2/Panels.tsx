@@ -15,7 +15,7 @@ export function PublishResult({ variant, projectId }: { variant: GVariantFull; p
   const [zoom, setZoom] = React.useState(false);
   if (variant.status === "publishing") {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
+      <div className="flex items-center gap-2 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 px-3 py-2 text-sm text-sky-900 dark:text-sky-200">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
         Агент публикует вариант…
       </div>
@@ -23,11 +23,11 @@ export function PublishResult({ variant, projectId }: { variant: GVariantFull; p
   }
   if (variant.status === "published") {
     return (
-      <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-950">
+      <div className="space-y-2 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-2 text-sm text-emerald-950">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-semibold">Опубликовано {formatLongDateTime(variant.publishedAt)}</span>
           {variant.externalUrl && (
-            <a href={variant.externalUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-sky-700 hover:underline">
+            <a href={variant.externalUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline">
               Открыть публикацию <ExternalLink className="h-3.5 w-3.5" aria-hidden />
             </a>
           )}
@@ -48,10 +48,10 @@ export function PublishResult({ variant, projectId }: { variant: GVariantFull; p
   }
   if (variant.status === "approved" && variant.publishMode === "human") {
     return (
-      <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+      <div className="space-y-1 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-sm text-amber-950">
         <p className="font-semibold">Публикует человек</p>
         <p>Агент сюда не публикует. Опубликуйте пост сами и отметьте «Опубликовал вручную» со ссылкой — тогда он попадёт в учёт.</p>
-        <a href={routes.published(projectId)} className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline">
+        <a href={routes.published(projectId)} className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300 hover:underline">
           Отметить в реестре публикаций
         </a>
       </div>
@@ -59,13 +59,13 @@ export function PublishResult({ variant, projectId }: { variant: GVariantFull; p
   }
   if (variant.status === "failed" || variant.needsHuman) {
     return (
-      <div role="alert" className="space-y-1 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
+      <div role="alert" className="space-y-1 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-900 dark:text-red-200">
         <div className="flex flex-wrap items-center gap-2 font-semibold">
           <LifeBuoy className="h-4 w-4" aria-hidden />
           Требует помощи
         </div>
         <p>{variant.errorReason ? `Причина: ${variant.errorReason}` : "Публикация не удалась, причина не указана."}</p>
-        <a href={routes.published(projectId)} className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline">
+        <a href={routes.published(projectId)} className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300 hover:underline">
           Повторить, передать агенту или отметить «опубликовал вручную» — в реестре публикаций
         </a>
       </div>
@@ -116,9 +116,9 @@ export function ScheduledBanner({
   const who = openpost ? `отправит OpenPost (${bot})` : "на площадке агентом";
 
   return (
-    <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-950">
+    <div className="space-y-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2 text-sm text-blue-950 dark:text-blue-100">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Clock className="h-4 w-4 text-blue-700" aria-hidden />
+        <Clock className="h-4 w-4 text-blue-700 dark:text-blue-300" aria-hidden />
         {variant.status === "scheduled" ? (
           <span className="font-semibold">
             Запланировано на {at ? formatLongDateTime(at) : "—"} — {who}
@@ -129,7 +129,7 @@ export function ScheduledBanner({
           </span>
         )}
         {variant.externalUrl && (
-          <a href={variant.externalUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-sky-700 hover:underline">
+          <a href={variant.externalUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline">
             Открыть на площадке <ExternalLink className="h-3.5 w-3.5" aria-hidden />
           </a>
         )}
@@ -137,7 +137,7 @@ export function ScheduledBanner({
           <Button
             size="sm"
             variant="outline"
-            className="ml-auto h-7 text-red-700 hover:bg-red-50 hover:text-red-800"
+            className="ml-auto h-7 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-800 dark:hover:text-red-200"
             onClick={() => {
               setComment("");
               setError(null);
@@ -150,7 +150,7 @@ export function ScheduledBanner({
         )}
       </div>
       {variant.status === "scheduled" && (
-        <p className="text-xs text-blue-900/80">
+        <p className="text-xs text-blue-900/80 dark:text-blue-200">
           Текст зафиксирован. Чтобы изменить пост, отзовите утверждение
           {openpost ? "." : " — агент получит задание «Снять с площадки»."}
           {!openpost && " После времени выхода агент проверит пост и пришлёт ссылку."}
@@ -189,7 +189,7 @@ export function ScheduledBanner({
               <Textarea id={`cancel-comment-${variant.id}`} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
             </div>
             {error && (
-              <p role="alert" className="text-sm text-red-700">
+              <p role="alert" className="text-sm text-red-700 dark:text-red-300">
                 {error}
               </p>
             )}
@@ -215,7 +215,7 @@ export function SchedulePassedNote({ variant, now }: { variant: GVariantFull; no
   if (!at || new Date(at).getTime() >= now.getTime()) return null;
   if (!["draft", "pending_review", "changes_requested", "generating"].includes(variant.status)) return null;
   return (
-    <p className="flex items-start gap-1.5 rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+    <p className="flex items-start gap-1.5 rounded-md bg-amber-50 dark:bg-amber-950/40 px-2 py-1.5 text-xs text-amber-900 dark:text-amber-200">
       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
       Время публикации ({formatLongDateTime(at)}) уже прошло: после утверждения вариант опубликуется сразу. Можно выбрать новое время.
     </p>
@@ -269,7 +269,7 @@ export function DiscussionPanel({
           placeholder="Агент увидит комментарий при следующей доработке. Статус варианта не меняется."
         />
         {error && (
-          <p role="alert" className="text-sm text-red-700">
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
             {error}
           </p>
         )}

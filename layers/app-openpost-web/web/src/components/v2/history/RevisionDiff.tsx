@@ -29,13 +29,13 @@ export function DiffText({ parts, className }: { parts: DiffPart[]; className?: 
         p.op === "equal" ? (
           <span key={i}>{p.text}</span>
         ) : p.op === "insert" ? (
-          <ins key={i} className="rounded-sm bg-emerald-100 text-emerald-900 no-underline">
+          <ins key={i} className="rounded-sm bg-emerald-100 dark:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200 no-underline">
             <span className="sr-only">[добавлено: </span>
             {p.text}
             <span className="sr-only">]</span>
           </ins>
         ) : (
-          <del key={i} className="rounded-sm bg-red-100 text-red-800 line-through decoration-red-400">
+          <del key={i} className="rounded-sm bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200 line-through decoration-red-400">
             <span className="sr-only">[удалено: </span>
             {p.text}
             <span className="sr-only">]</span>
@@ -58,7 +58,7 @@ function MediaChange({ ids, kind, mediaById }: { ids: number[]; kind: "added" | 
   if (ids.length === 0) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className={cn("text-xs font-medium", kind === "added" ? "text-emerald-800" : "text-red-800")}>
+      <span className={cn("text-xs font-medium", kind === "added" ? "text-emerald-800 dark:text-emerald-200" : "text-red-800 dark:text-red-200")}>
         {kind === "added" ? "Добавлено медиа:" : "Убрано медиа:"}
       </span>
       {ids.map((id) => {
@@ -68,7 +68,7 @@ function MediaChange({ ids, kind, mediaById }: { ids: number[]; kind: "added" | 
             key={id}
             media={m}
             showPlay={false}
-            className={cn("h-12 w-12 rounded-md ring-2", kind === "added" ? "ring-emerald-400" : "opacity-60 ring-red-300")}
+            className={cn("h-12 w-12 rounded-md ring-2", kind === "added" ? "ring-emerald-400" : "opacity-60 ring-red-300 dark:ring-red-800")}
           />
         ) : (
           <span key={id} className="rounded bg-muted px-1.5 py-0.5 text-xs">
@@ -104,9 +104,9 @@ export function RevisionDiff({ before, after, mediaById, authorLabel, className 
             <span className="font-medium text-foreground">{revisionTitle(after, authorLabel)}</span>
             {!unchanged && (
               <span className="ml-auto tabular-nums">
-                <span className="text-emerald-700">+{stats.insertedWords}</span>
+                <span className="text-emerald-700 dark:text-emerald-300">+{stats.insertedWords}</span>
                 {" / "}
-                <span className="text-red-700">−{stats.deletedWords}</span> слов
+                <span className="text-red-700 dark:text-red-300">−{stats.deletedWords}</span> слов
               </span>
             )}
           </>

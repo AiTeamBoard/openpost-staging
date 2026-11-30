@@ -17,7 +17,7 @@ export function LoadingState({ label = "Загрузка…", className }: { lab
 export function ErrorState({ message, onRetry, className }: { message: string; onRetry?: () => void; className?: string }) {
   return (
     <div role="alert" className={cn("mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center", className)}>
-      <AlertTriangle className="h-8 w-8 text-red-600" aria-hidden />
+      <AlertTriangle className="h-8 w-8 text-red-600 dark:text-red-400" aria-hidden />
       <p className="text-sm">{message}</p>
       {onRetry && (
         <Button variant="outline" size="sm" onClick={onRetry}>

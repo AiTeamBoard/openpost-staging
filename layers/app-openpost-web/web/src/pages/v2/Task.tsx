@@ -125,7 +125,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
           <span className="text-sm text-muted-foreground">#{task.id}</span>
           <SourceBadge source={task.source} />
           {task.planId != null && (
-            <a href={routes.plans(task.projectId)} className="text-xs text-sky-700 hover:underline">
+            <a href={routes.plans(task.projectId)} className="text-xs text-sky-700 dark:text-sky-300 hover:underline">
               план #{task.planId}
             </a>
           )}
@@ -138,7 +138,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
             <div className="flex flex-wrap items-center gap-2">
               <TaskStatusBadge status={task.status} />
               {stale && (
-                <span className="inline-flex items-center gap-1 text-xs text-amber-700">
+                <span className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="h-3.5 w-3.5" aria-hidden /> аренда истекла
                 </span>
               )}
@@ -154,7 +154,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
           </Item>
           <Item label="Аренда до">
             {task.lockedUntil ? (
-              <span className={stale ? "text-amber-700" : undefined}>
+              <span className={stale ? "text-amber-700 dark:text-amber-300" : undefined}>
                 {formatShortDateTime(task.lockedUntil)} ({formatAgo(task.lockedUntil, now)})
               </span>
             ) : (
@@ -172,7 +172,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
           <Item label="Завершено">{task.finishedAt ? formatShortDateTime(task.finishedAt) : "—"}</Item>
         </dl>
         {task.lastError && (
-          <div role="alert" className="mt-3 flex gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <div role="alert" className="mt-3 flex gap-2 rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-800 dark:text-red-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <span>
               <span className="font-medium">Ошибка: </span>
@@ -187,7 +187,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
         <Section title="Задание">
           <div className="space-y-3 text-sm">
             {WORKFLOW_TASK_TEXT[task.type] && (
-              <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-blue-950">
+              <div className="rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2 text-blue-950 dark:text-blue-100">
                 <p>{WORKFLOW_TASK_TEXT[task.type]}</p>
                 {ctx.variant?.platformScheduledAt && (
                   <p className="mt-1 text-xs">
@@ -195,7 +195,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
                     {ctx.variant.externalUrl && (
                       <>
                         {" · "}
-                        <a href={ctx.variant.externalUrl} target="_blank" rel="noopener noreferrer" className="text-sky-700 hover:underline">
+                        <a href={ctx.variant.externalUrl} target="_blank" rel="noopener noreferrer" className="text-sky-700 dark:text-sky-300 hover:underline">
                           ссылка на площадке
                         </a>
                       </>
@@ -210,7 +210,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
               <p className="text-muted-foreground">Без описания</p>
             )}
             {ctx.lastFeedback && (
-              <div className="rounded-md border border-orange-200 bg-orange-50 px-3 py-2">
+              <div className="rounded-md border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/40 px-3 py-2">
                 <span className="font-medium">Комментарий доработки: </span>
                 {ctx.lastFeedback}
               </div>
@@ -242,7 +242,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
                   {references.map((r) => (
                     <li key={r} className="flex items-center gap-1.5">
                       <Link2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                      <a href={r} target="_blank" rel="noopener noreferrer" className="truncate text-sky-700 hover:underline">
+                      <a href={r} target="_blank" rel="noopener noreferrer" className="truncate text-sky-700 dark:text-sky-300 hover:underline">
                         {r}
                       </a>
                     </li>
@@ -328,18 +328,18 @@ function ResultBlock({ ctx }: { ctx: Ctx }) {
     <div className="space-y-3 text-sm">
       {publication && (
         <div>
-          <a href={routes.publication(task.projectId, publication.id)} className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline">
+          <a href={routes.publication(task.projectId, publication.id)} className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-300 hover:underline">
             Публикация #{publication.id} · {publication.name} <ExternalLink className="h-3.5 w-3.5" aria-hidden />
           </a>
           {publication.scheduledAt && <p className="text-xs text-muted-foreground">на {formatShortDateTime(publication.scheduledAt)}</p>}
           <ul className="mt-2 divide-y rounded-md border">
             {publication.variants.map((v) => (
-              <li key={v.id} className={v.id === ctx.variant?.id ? "bg-sky-50/60" : undefined}>
+              <li key={v.id} className={v.id === ctx.variant?.id ? "bg-sky-50/60 dark:bg-sky-950/40" : undefined}>
                 <a href={routes.publication(task.projectId, publication.id, v.id)} className="flex flex-wrap items-center gap-2 px-3 py-2 hover:bg-muted/50">
                   {v.account ? <NetworkBadge network={v.account.socialNetwork} label={v.account.name} size="sm" /> : <span>Без площадки</span>}
                   {v.currentRevisionNumber != null && <span className="text-xs text-muted-foreground">ревизия {v.currentRevisionNumber}</span>}
                   <VariantStatusBadge status={v.status} size="sm" className="ml-auto" />
-                  {v.errorReason && <span className="w-full text-xs text-red-700">{v.errorReason}</span>}
+                  {v.errorReason && <span className="w-full text-xs text-red-700 dark:text-red-300">{v.errorReason}</span>}
                 </a>
               </li>
             ))}
@@ -348,7 +348,7 @@ function ResultBlock({ ctx }: { ctx: Ctx }) {
         </div>
       )}
       {!publication && ctx.variant && (
-        <a href={routes.publication(task.projectId, ctx.variant.publicationId, ctx.variant.id)} className="flex items-center gap-2 text-sky-700 hover:underline">
+        <a href={routes.publication(task.projectId, ctx.variant.publicationId, ctx.variant.id)} className="flex items-center gap-2 text-sky-700 dark:text-sky-300 hover:underline">
           Вариант #{ctx.variant.id} <VariantStatusBadge status={ctx.variant.status} publishMode={ctx.variant.publishMode} size="sm" />
         </a>
       )}
@@ -432,12 +432,12 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
           </Button>
         )}
         {open && (
-          <Button size="sm" variant="outline" className="text-red-700" disabled={!!busy} onClick={() => setCancelOpen(true)}>
+          <Button size="sm" variant="outline" className="text-red-700 dark:text-red-300" disabled={!!busy} onClick={() => setCancelOpen(true)}>
             <Ban aria-hidden /> Отменить
           </Button>
         )}
       </div>
-      {error && <span className="max-w-sm text-right text-xs text-red-700">{error}</span>}
+      {error && <span className="max-w-sm text-right text-xs text-red-700 dark:text-red-300">{error}</span>}
       <ConfirmDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}

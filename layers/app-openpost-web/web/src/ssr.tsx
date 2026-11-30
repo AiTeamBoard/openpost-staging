@@ -3,6 +3,7 @@ import { renderToString } from "react-dom/server";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./index.css";
 
 export async function renderPage(page: {
@@ -37,6 +38,6 @@ export async function renderPage(page: {
 
   return {
     html: result.body,
-    head: result.head,
+    head: [`<script>${THEME_INIT_SCRIPT}</script>`, ...result.head],
   };
 }
