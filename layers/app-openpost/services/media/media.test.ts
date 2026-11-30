@@ -205,7 +205,7 @@ describe("MediaService + router", () => {
     const { PublicationModel } = await import("../../models/Publication.js");
     const { PostVariantModel } = await import("../../models/PostVariant.js");
     const { VariantRevisionModel } = await import("../../models/VariantRevision.js");
-    const pub = await PublicationModel.create({ projectId: mine, name: "p", statistics: {} } as never);
+    const pub = await PublicationModel.create({ projectId: mine, name: "p" } as never);
     const v = await PostVariantModel.create({ publicationId: pub.id, content: "x", status: "approved" } as never);
     await VariantRevisionModel.create({ variantId: v.id, number: 1, content: "x", mediaIds: [dto.id], authorType: "agent" } as never);
     await expectCode(media.remove(user, dto.id), "CONFLICT");

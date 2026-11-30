@@ -40,24 +40,6 @@ export type AccountPublishMode = (typeof ACCOUNT_PUBLISH_MODES)[number];
 export const ACCOUNT_CATEGORIES = ["listing", "social", "blog"] as const;
 export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number];
 
-export const PUBLICATION_STATUSES = [
-  "draft",
-  "scheduled",
-  "waiting",
-  "published",
-  "error",
-  "deleted",
-] as const;
-
-export type PublicationStatus = (typeof PUBLICATION_STATUSES)[number];
-
-/** Legacy internal jobs (v1). Agent work lives in `agent_tasks` (AgentTaskModel). */
-export const JOB_TYPES = ["publish", "dispatch_webhook", "collect_metrics"] as const;
-export type JobType = (typeof JOB_TYPES)[number];
-
-export const JOB_STATUSES = ["pending", "running", "succeeded", "failed"] as const;
-export type JobStatus = (typeof JOB_STATUSES)[number];
-
 // ---- v2: agent worker + per-platform human approval -------------------------------------
 
 /**

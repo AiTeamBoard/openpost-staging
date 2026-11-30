@@ -13,7 +13,8 @@ OpenPost — это единое приложение на NodeKnit:
 - Приложения находятся автоматически (`layers/` + граф зависимостей в `node_modules`), запускаются те,
   что в `INIT_APPS_TO_ENABLE` (`index.ts`). Порядок монтажа — по `appDependencies`:
   `app-adminizer > app-openpost > app-openpost-web`. `app-graphql` монтируется явно после них:
-  схему он строит один раз в `mount()` из того, что слои положили в `gqlModels`/`customTypes`.
+  схему он строит один раз в `mount()` из того, что слои положили в `customTypes`/`customQueries`/
+  `customMutations` и `customResolvers` (GraphQL v2). Автоматического CRUD по моделям нет.
 - **Пользователи — системная модель adminizer `UserAP`** (таблица `userap`), своей модели пользователя нет.
   Вход на сайт и в GraphQL — по email или логину с паролем той же учётной записи; хэш — схема adminizer
   `password-hash(login + password + AP_PASSWORD_SALT)`. Связь `Project.owner` → `UserAP` создаётся в
@@ -21,6 +22,10 @@ OpenPost — это единое приложение на NodeKnit:
 - **Схема БД — только миграции** (`ORM_ALTER=false`, `USE_MIGRATIONS=true` в `index.ts`) на SQLite и Postgres:
   `layers/app-openpost/migrations/umzug/*.ts`, umzug хранит их как `app-openpost:<name>` — не переименовывать.
   Изменили модель — добавьте миграцию, иначе таблица не изменится.
+  `v5_drop_legacy` убирает остатки v1: создаёт ревизию №1 для старых постов, удаляет столбцы
+  `post_variants.media_urls` и `publications.statistics`, а таблицы `jobs`, `webhook_subscriptions`,
+  `publication_accounts` — только пустые. Непустые остаются (код их не читает, в логе предупреждение);
+  удалите их вручную, когда данные не нужны.
 - `local_modules/*` — git-сабмодули `github.com/nodeknit/*`. Общие пакеты живут только в корневом
   `node_modules`: `postinstall` удаляет вложенные `local_modules/*/node_modules/@nodeknit`.
 
@@ -30,13 +35,9 @@ OpenPost — это единое приложение на NodeKnit:
 
 - Страницы Inertia (`@inertiajs/react`) рендерятся на сервере (`react-dom/server`) и гидрируются
   на клиенте. Сборка — Vite (client + ssr), отдаётся через `@nodeknit/app-inertiajs`.
-- **Серверные props**: данные дашборда собираются на сервере
-  (`layers/app-openpost/services/DashboardService.ts`) и приходят в страницу уже при SSR.
+- **Данные**: интерфейс получает их только из GraphQL v2 (`/graphql`).
 - **Авторизация — httpOnly cookie** `openpost_token` (JWT). Контроллеры и `/graphql`
   читают cookie; вход — форма `POST /auth/login`, выход — `POST /auth/logout`.
-- Навигация между разделами (Проекты / Календарь / Настройки) — обычные переходы по URL
-  (full page load); мутации идут через `/graphql` (cookie-авторизация) с локальным
-  обновлением состояния.
 - Контроллеры/маршруты страниц: `layers/app-openpost-web/index.ts` (`AppOpenPostFrontend`).
 
 ## Требования
@@ -129,18 +130,22 @@ layers/app-openpost/       # домен (appId app-openpost)
   migrations/              # umzug-миграции слоя
   models/                  # Project, Account, Publication, PostVariant, ...
   services/
-    AuthService.ts         # вход по UserAP, JWT, cookie/Bearer, scoped-доступ
-    DashboardService.ts    # серверная сборка данных дашборда (props для SSR)
-  graphql/auth.ts          # login, currentUser, свои мутации
+    AuthService.ts         # вход по UserAP, JWT, cookie/Bearer
+    workflow/              # WorkflowService: статусы вариантов, ревизии, журнал, задания агента
+    media/ scheduler/ publisher/ notify/ workerKeys.ts
+  graphql/auth.ts          # login, loginWithTelegram, currentUser
+  graphql/v2/              # единственный API интерфейса
+  mcp/                     # API агента (/mcp, ключ только в заголовке)
 layers/app-openpost-web/   # веб (appId app-openpost-web)
-  index.ts                 # AppOpenPostFrontend: Inertia-страницы, guard, /auth/login|logout
+  index.ts                 # AppOpenPostFrontend: Inertia-страницы, guard, /auth/login|logout, редиректы со старых адресов
+  v2pages/                 # регистрация экранов (g1/g2/g3)
   web/                     # Vite-проект фронтенда
     vite.config.ts
     src/
       app.tsx              # клиентская точка (createInertiaApp + hydrateRoot)
       ssr.tsx              # серверный рендер (renderPage)
-      pages/               # Login, Projects, Calendar, Settings, NotFound
-      components/ contexts/ lib/ hooks/
+      pages/               # Login, NotFound, v2/* — единственный интерфейс
+      components/ui/ components/v2/ v2/ lib/
 ```
 
 ## Переменные окружения
@@ -154,3 +159,7 @@ layers/app-openpost-web/   # веб (appId app-openpost-web)
 - `TELEGRAM_BOT_TOKEN` — уведомления и вход из Telegram Mini App (подпись `initData` проверяется)
 - `INIT_APPS_TO_ENABLE`, `ORM_ALTER`, `USE_MIGRATIONS` — значения по умолчанию в `index.ts`
 - `VITE_ENV=dev` — включает Vite HMR (выставляется автоматически в `npm run dev`)
+
+## Лицензия
+
+[MIT](LICENSE)

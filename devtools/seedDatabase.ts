@@ -73,12 +73,8 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
   const RubricModel = getModel(appManager, "RubricModel");
   const PublicationModel = getModel(appManager, "PublicationModel");
   const PostVariantModel = getModel(appManager, "PostVariantModel");
-  const PublicationAccountModel = getModel(appManager, "PublicationAccountModel");
-  const MediaFileModel = getModel(appManager, "MediaFileModel");
-  const JobModel = getModel(appManager, "JobModel");
-  const WebhookSubscriptionModel = getModel(appManager, "WebhookSubscriptionModel");
+  const VariantRevisionModel = getModel(appManager, "VariantRevisionModel");
 
-  const runAt = new Date(Date.now() + 60 * 60 * 1000);
   const scheduledAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const draftVariantAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
   const publishedAt = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -289,16 +285,12 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
       rubricId: newsRubricId,
       name: "Запуск обновления OpenPost",
       scheduledAt,
-      status: "scheduled",
-      statistics: {},
     },
     {
       projectId: mainProjectId,
       rubricId: newsRubricId,
       name: "Запуск обновления OpenPost",
       scheduledAt,
-      status: "scheduled",
-      statistics: {},
     }
   );
 
@@ -311,16 +303,12 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
       rubricId: promoRubricId,
       name: "Еженедельный дайджест",
       scheduledAt: null,
-      status: "draft",
-      statistics: {},
     },
     {
       projectId: mainProjectId,
       rubricId: promoRubricId,
       name: "Еженедельный дайджест",
       scheduledAt: null,
-      status: "draft",
-      statistics: {},
     }
   );
 
@@ -333,16 +321,12 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
       rubricId: null,
       name: "Пост успешно опубликован",
       scheduledAt: publishedAt,
-      status: "published",
-      statistics: {},
     },
     {
       projectId: mainProjectId,
       rubricId: null,
       name: "Пост успешно опубликован",
       scheduledAt: publishedAt,
-      status: "published",
-      statistics: {},
     }
   );
 
@@ -355,16 +339,12 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
       rubricId: null,
       name: "Публикация в очереди",
       scheduledAt: waitingAt,
-      status: "waiting",
-      statistics: {},
     },
     {
       projectId: personalProjectId,
       rubricId: null,
       name: "Публикация в очереди",
       scheduledAt: waitingAt,
-      status: "waiting",
-      statistics: {},
     }
   );
 
@@ -379,266 +359,78 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
   );
   const waitingPublicationId = toNumericId(readField(waitingPublication, "id"), "waitingPublication.id");
 
-  const scheduledVariantTelegram = await upsert(
-    PostVariantModel,
-    { id: 501 },
-    {
-      id: 501,
-      publicationId: scheduledPublicationId,
-      accountId: telegramAccountId,
-      content: "<p>🚀 Обновление OpenPost уже в продакшене. Смотрите новые возможности планировщика.</p>",
-      comment: "Напишите, какую фичу ждете в следующем релизе.",
-      scheduledAt,
-      mediaUrls: "[]",
-      automationFlags: {},
-    },
-    {
-      publicationId: scheduledPublicationId,
-      accountId: telegramAccountId,
-      content: "<p>🚀 Обновление OpenPost уже в продакшене. Смотрите новые возможности планировщика.</p>",
-      comment: "Напишите, какую фичу ждете в следующем релизе.",
-      scheduledAt,
-      mediaUrls: "[]",
-      automationFlags: {},
-    }
-  );
+  const personalTelegramId = 204;
 
-  await upsert(
-    PostVariantModel,
-    { id: 502 },
-    {
-      id: 502,
-      publicationId: scheduledPublicationId,
-      accountId: vkAccountId,
-      content: "<p>🚀 OpenPost обновлен. Планируйте публикации быстрее и удобнее.</p>",
-      comment: null,
-      scheduledAt,
-      mediaUrls: "[]",
-      automationFlags: {},
-    },
-    {
-      publicationId: scheduledPublicationId,
-      accountId: vkAccountId,
-      content: "<p>🚀 OpenPost обновлен. Планируйте публикации быстрее и удобнее.</p>",
-      comment: null,
-      scheduledAt,
-      mediaUrls: "[]",
-      automationFlags: {},
+  /**
+   * A v2 variant: the post for one account with its revision #1 as the current one. Created once
+   * and not reset on later boots, so the review state made in the UI survives a restart. The
+   * revision is looked up by (variant, number 1): a database migrated from v1 already has it.
+   */
+  const seedVariant = async (
+    id: number,
+    values: SeedValues & { publicationId: number; accountId: number; content: string; status: string },
+    extra: SeedValues = {},
+  ) => {
+    const variant = await upsert(PostVariantModel, { id }, { id, mediaIds: [], ...values, ...extra }, {});
+    const revision = await upsert(
+      VariantRevisionModel,
+      { variantId: id, number: 1 },
+      { variantId: id, number: 1, content: values.content, mediaIds: [], authorType: "user", authorUserId: ownerUserId },
+      {},
+    );
+    if (readField(variant, "currentRevisionId") == null) {
+      const revisionId = toNumericId(readField(revision, "id"), `revision of variant ${id}`);
+      const approved = ["approved", "published"].includes(values.status);
+      await variant.update({
+        currentRevisionId: revisionId,
+        ...(approved ? { approvedRevisionId: revisionId, approvedByUserId: ownerUserId, approvedAt: new Date() } : {}),
+      });
     }
-  );
+  };
 
-  await upsert(
-    PostVariantModel,
-    { id: 503 },
-    {
-      id: 503,
-      publicationId: draftPublicationId,
-      accountId: twitterAccountId,
-      content: "<p>Готовим новый контент-план на следующую неделю.</p>",
-      comment: null,
-      scheduledAt: draftVariantAt,
-      mediaUrls: "[]",
-      automationFlags: {},
-    },
-    {
-      publicationId: draftPublicationId,
-      accountId: twitterAccountId,
-      content: "<p>Готовим новый контент-план на следующую неделю.</p>",
-      comment: null,
-      scheduledAt: draftVariantAt,
-      mediaUrls: "[]",
-      automationFlags: {},
-    }
-  );
+  await seedVariant(501, {
+    publicationId: scheduledPublicationId,
+    accountId: telegramAccountId,
+    content: "🚀 Обновление OpenPost уже в продакшене. Смотрите новые возможности планировщика.",
+    status: "pending_review",
+    scheduledAt,
+  });
 
-  await upsert(
-    PostVariantModel,
-    { id: 504 },
+  await seedVariant(502, {
+    publicationId: scheduledPublicationId,
+    accountId: vkAccountId,
+    content: "🚀 OpenPost обновлен. Планируйте публикации быстрее и удобнее.",
+    status: "approved",
+    scheduledAt,
+  });
+
+  await seedVariant(503, {
+    publicationId: draftPublicationId,
+    accountId: twitterAccountId,
+    content: "Готовим новый контент-план на следующую неделю.",
+    status: "draft",
+    scheduledAt: draftVariantAt,
+  });
+
+  await seedVariant(
+    504,
     {
-      id: 504,
       publicationId: publishedPublicationId,
       accountId: telegramAccountId,
-      content: "<p>✅ Публикация отправлена и уже доступна в канале.</p>",
-      comment: null,
+      content: "✅ Публикация отправлена и уже доступна в канале.",
+      status: "published",
       scheduledAt: publishedAt,
-      mediaUrls: "[]",
-      automationFlags: {},
     },
-    {
-      publicationId: publishedPublicationId,
-      accountId: telegramAccountId,
-      content: "<p>✅ Публикация отправлена и уже доступна в канале.</p>",
-      comment: null,
-      scheduledAt: publishedAt,
-      mediaUrls: "[]",
-      automationFlags: {},
-    }
+    { publishedAt, externalUrl: "https://t.me/openpost_main/1" },
   );
 
-  await upsert(
-    PostVariantModel,
-    { id: 505 },
-    {
-      id: 505,
-      publicationId: waitingPublicationId,
-      accountId: null,
-      content: "<p>⏳ Публикация ожидает обработки воркером.</p>",
-      comment: null,
-      scheduledAt: waitingAt,
-      mediaUrls: "[]",
-      automationFlags: {},
-    },
-    {
-      publicationId: waitingPublicationId,
-      accountId: null,
-      content: "<p>⏳ Публикация ожидает обработки воркером.</p>",
-      comment: null,
-      scheduledAt: waitingAt,
-      mediaUrls: "[]",
-      automationFlags: {},
-    }
-  );
-
-  const scheduledVariantTelegramId = toNumericId(
-    readField(scheduledVariantTelegram, "id"),
-    "scheduledVariantTelegram.id"
-  );
-
-  await upsert(
-    PublicationAccountModel,
-    { publicationId: scheduledPublicationId, accountId: telegramAccountId },
-    {
-      publicationId: scheduledPublicationId,
-      accountId: telegramAccountId,
-    },
-    {}
-  );
-
-  await upsert(
-    PublicationAccountModel,
-    { publicationId: scheduledPublicationId, accountId: vkAccountId },
-    {
-      publicationId: scheduledPublicationId,
-      accountId: vkAccountId,
-    },
-    {}
-  );
-
-  await upsert(
-    PublicationAccountModel,
-    { publicationId: draftPublicationId, accountId: twitterAccountId },
-    {
-      publicationId: draftPublicationId,
-      accountId: twitterAccountId,
-    },
-    {}
-  );
-
-  await upsert(
-    PublicationAccountModel,
-    { publicationId: publishedPublicationId, accountId: telegramAccountId },
-    {
-      publicationId: publishedPublicationId,
-      accountId: telegramAccountId,
-    },
-    {}
-  );
-
-  await upsert(
-    MediaFileModel,
-    { id: 601 },
-    {
-      id: 601,
-      projectId: mainProjectId,
-      variantId: scheduledVariantTelegramId,
-      name: "openpost-cover.jpg",
-      fileUrl: "https://cdn.example.com/openpost/openpost-cover.jpg",
-      previewUrl: "https://cdn.example.com/openpost/openpost-cover-preview.jpg",
-      mimeType: "image/jpeg",
-      size: 245760,
-      metadata: { width: 1280, height: 720 },
-    },
-    {
-      projectId: mainProjectId,
-      variantId: scheduledVariantTelegramId,
-      name: "openpost-cover.jpg",
-      fileUrl: "https://cdn.example.com/openpost/openpost-cover.jpg",
-      previewUrl: "https://cdn.example.com/openpost/openpost-cover-preview.jpg",
-      mimeType: "image/jpeg",
-      size: 245760,
-      metadata: { width: 1280, height: 720 },
-    }
-  );
-
-  await upsert(
-    JobModel,
-    { id: 701 },
-    {
-      id: 701,
-      type: "publish",
-      publicationId: scheduledPublicationId,
-      accountId: telegramAccountId,
-      runAt,
-      status: "pending",
-      attempt: 0,
-      maxAttempts: 3,
-      lockedUntil: null,
-      lastError: null,
-      payload: { source: "seed" },
-    },
-    {
-      type: "publish",
-      publicationId: scheduledPublicationId,
-      accountId: telegramAccountId,
-      runAt,
-      status: "pending",
-      attempt: 0,
-      maxAttempts: 3,
-      lockedUntil: null,
-      lastError: null,
-      payload: { source: "seed" },
-    }
-  );
-
-  await upsert(
-    WebhookSubscriptionModel,
-    { id: 801 },
-    {
-      id: 801,
-      projectId: mainProjectId,
-      url: "https://example.com/openpost/webhook",
-      secret: "openpost-dev-webhook-secret",
-      events: ["publication.updated", "publication.published"],
-      isActive: true,
-    },
-    {
-      projectId: mainProjectId,
-      url: "https://example.com/openpost/webhook",
-      secret: "openpost-dev-webhook-secret",
-      events: ["publication.updated", "publication.published"],
-      isActive: true,
-    }
-  );
-
-  await upsert(
-    WebhookSubscriptionModel,
-    { id: 802 },
-    {
-      id: 802,
-      projectId: personalProjectId,
-      url: "https://example.com/openpost/personal-webhook",
-      secret: null,
-      events: ["publication.updated"],
-      isActive: true,
-    },
-    {
-      projectId: personalProjectId,
-      url: "https://example.com/openpost/personal-webhook",
-      secret: null,
-      events: ["publication.updated"],
-      isActive: true,
-    }
-  );
+  await seedVariant(505, {
+    publicationId: waitingPublicationId,
+    accountId: personalTelegramId,
+    content: "⏳ Публикация ждёт согласования.",
+    status: "pending_review",
+    scheduledAt: waitingAt,
+  });
 
   // Keep relation seed for viewer account explicit (used for quick manual checks in admin/DB).
   await upsert(
@@ -680,11 +472,7 @@ async function syncPostgresSequences(appManager: AppManager): Promise<void> {
     "accounts",
     "rubrics",
     "publications",
-    "publication_accounts",
     "post_variants",
-    "media_files",
-    "jobs",
-    "webhook_subscriptions",
   ]) {
     await sequelize.query(
       `SELECT setval(pg_get_serial_sequence('${table}', 'id'), GREATEST((SELECT COALESCE(MAX(id), 0) FROM ${table}), 1))`,

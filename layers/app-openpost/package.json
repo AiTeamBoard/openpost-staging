@@ -1,7 +1,7 @@
 {
   "name": "app-openpost",
   "version": "0.1.0",
-  "description": "OpenPost domain: projects, accounts, publications, jobs, webhooks; users are adminizer's UserAP. The appId stays 'app-openpost': umzug records migrations as '<appId>:<name>'.",
+  "description": "OpenPost domain: projects, accounts, publications and variants with revisions and review, content plans, agent tasks, media; users are adminizer's UserAP. The appId stays 'app-openpost': umzug records migrations as '<appId>:<name>'.",
   "type": "module",
   "main": "index.ts",
   "appId": "app-openpost",

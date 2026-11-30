@@ -1,5 +1,4 @@
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
-import { GQLModel } from "@nodeknit/app-graphql";
 import {
   AutoIncrement,
   BelongsTo,
@@ -14,12 +13,7 @@ import {
 } from "sequelize-typescript";
 import { ProjectModel } from "./Project.js";
 import { PublicationModel } from "./Publication.js";
-import { projectScopedAuthHandler } from "../services/AuthService.js";
 
-@GQLModel({
-  authRequired: true,
-  authHandler: projectScopedAuthHandler,
-})
 @AdminizerModel({
   model: "Rubric",
   title: "Rubrics",

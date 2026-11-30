@@ -1,6 +1,6 @@
 import { v2Page, type V2PageDef } from "./common.js";
 
-/** Screens of agent G3 (see ai-notes/UI-v2.md, «Разбиение на субагентов»). Only G3 edits this file. */
+/** Screens of agent G3. Only G3 edits this file. */
 export const G3_PAGES: V2PageDef[] = [
   v2Page("/p/:projectId", "v2/ProjectHome", "Главная проекта"),
   v2Page("/p/:projectId/tasks", "v2/Tasks", "Задания"),

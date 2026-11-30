@@ -6,9 +6,3 @@ export function navigate(path: string): void {
     window.location.assign(path);
   }
 }
-
-export function replace(path: string): void {
-  if (typeof window !== "undefined") {
-    window.location.replace(path);
-  }
-}

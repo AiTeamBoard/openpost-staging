@@ -1,9 +1,7 @@
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
-import { GQLModel } from "@nodeknit/app-graphql";
 import {
   AutoIncrement,
   BelongsTo,
-  BelongsToMany,
   Column,
   DataType,
   Default,
@@ -16,15 +14,7 @@ import {
 import { SOCIAL_NETWORKS, type SocialNetwork, type AccountCategory, type AccountPublishMode } from "./enums.js";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
-import { PublicationAccountModel } from "./PublicationAccount.js";
-import { PublicationModel } from "./Publication.js";
-import { projectScopedAuthHandler } from "../services/AuthService.js";
 
-@GQLModel({
-  authRequired: true,
-  authHandler: projectScopedAuthHandler,
-  excludeFields: ["credentials"],
-})
 @AdminizerModel({
   model: "Account",
   title: "Accounts",
@@ -103,9 +93,6 @@ export class AccountModel extends Model {
 
   @HasMany(() => PostVariantModel, { foreignKey: "accountId", as: "postVariants" })
   declare postVariants?: PostVariantModel[];
-
-  @BelongsToMany(() => PublicationModel, () => PublicationAccountModel, "accountId", "publicationId")
-  declare publications?: PublicationModel[];
 
   @Column({ type: DataType.DATE, allowNull: false })
   declare createdAt: Date;

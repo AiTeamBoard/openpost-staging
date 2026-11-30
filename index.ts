@@ -54,7 +54,7 @@ async function bootstrap(): Promise<void> {
   // app-adminizer > app-openpost > app-openpost-web.
   await systemApp.mountLoadedApps();
 
-  // GraphQL reads the gqlModels / customTypes / customQueries the layers contributed, once, in mount().
+  // GraphQL reads the customTypes / customQueries / customMutations the layers contributed, once, in mount().
   const graphql = appManager.appStorage.get("app-graphql");
   if (!graphql || !(await appManager.mountApp(graphql))) {
     throw new Error("app-graphql failed to mount");

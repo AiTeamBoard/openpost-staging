@@ -1,5 +1,4 @@
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
-import { GQLModel } from "@nodeknit/app-graphql";
 import {
   AutoIncrement,
   BelongsTo,
@@ -16,33 +15,7 @@ import { AccountModel } from "./Account.js";
 import type { VariantStatus } from "./enums.js";
 import { MediaFileModel } from "./MediaFile.js";
 import { PublicationModel } from "./Publication.js";
-import { publicationScopedAuthHandler } from "../services/AuthService.js";
 
-function normalizeMediaUrls(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-  }
-
-  if (typeof value === "string" && value.trim().length > 0) {
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      if (Array.isArray(parsed)) {
-        return parsed.filter(
-          (item): item is string => typeof item === "string" && item.trim().length > 0
-        );
-      }
-    } catch {
-      return [];
-    }
-  }
-
-  return [];
-}
-
-@GQLModel({
-  authRequired: true,
-  authHandler: publicationScopedAuthHandler,
-})
 @AdminizerModel({
   model: "PostVariant",
   title: "Post Variants",
@@ -74,43 +47,24 @@ export class PostVariantModel extends Model {
   @Column({ type: DataType.TEXT, allowNull: false })
   declare content: string;
 
-  @AdminizerField({ title: "Comment", type: "text" })
-  @Column({ type: DataType.TEXT, allowNull: true })
-  declare comment: string | null;
-
   @AdminizerField({ title: "Scheduled At", type: "datetime" })
   @Column({ type: DataType.DATE, allowNull: true, field: "scheduled_at" })
   declare scheduledAt: Date | null;
 
-  @AdminizerField({ title: "Media URLs", type: "json" })
-  @Default([])
-  @Column({
-    type: DataType.JSON,
-    allowNull: false,
-    field: "media_urls",
-    get(this: PostVariantModel): string {
-      const rawValue = this.getDataValue("mediaUrls");
-      return JSON.stringify(normalizeMediaUrls(rawValue));
-    },
-    set(this: PostVariantModel, value: unknown): void {
-      this.setDataValue("mediaUrls", normalizeMediaUrls(value));
-    },
-  })
-  declare mediaUrls: string;
-
-  @AdminizerField({ title: "Automation Flags", type: "json" })
+  /**
+   * Internal state of OpenPost's sender: the claim marker `openpostSend` (services/workflow/sender.ts).
+   * Not shown in the admin: editing it by hand would break a send in progress.
+   */
   @Default({})
-  @Column({ type: DataType.JSON, allowNull: false })
+  @Column({ type: DataType.JSON, allowNull: false, field: "automation_flags" })
   declare automationFlags: Record<string, unknown>;
-
-  // ---- v2: per-platform approval and publish result -------------------------------------
 
   @AdminizerField({ title: "Status", type: "string", required: true })
   @Default("pending_review")
   @Column({ type: DataType.STRING(32), allowNull: false })
   declare status: VariantStatus;
 
-  /** Latest revision; `content`/`mediaUrls` mirror it. */
+  /** Latest revision; `content`/`mediaIds` mirror it. */
   @Column({ type: DataType.BIGINT, allowNull: true, field: "current_revision_id" })
   declare currentRevisionId: number | null;
 

@@ -16,7 +16,6 @@ data
 logs
 coverage
 *.log
-ai-notes
 # local symlinks to directories outside the repository
 adminizer
 docs

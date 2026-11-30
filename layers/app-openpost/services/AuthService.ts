@@ -2,8 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload, type SignOptions } from "jsonwebtoken";
 import passwordHash from "password-hash";
-import { Op, type WhereOptions } from "sequelize";
-import type { AuthOperation, AuthResult } from "@nodeknit/app-graphql";
+import { Op } from "sequelize";
 import { requireSecret } from "./secrets.js";
 
 type RequestWithAuth = Request & {
@@ -13,18 +12,9 @@ type RequestWithAuth = Request & {
     };
   };
   user?: AuthUser | null;
-  _openpostAuthCache?: AuthScopeCache;
 };
 
 type ModelRecord = Record<string, unknown>;
-
-interface AuthScopeCache {
-  projectIds?: number[];
-  publicationIds?: number[];
-  accountIds?: number[];
-  rubricIds?: number[];
-  variantIds?: number[];
-}
 
 export interface AuthUser {
   id: string;
@@ -98,13 +88,6 @@ function toRecord(instance: unknown): ModelRecord | null {
   return instance as ModelRecord;
 }
 
-function toIdList(rows: unknown[]): number[] {
-  return rows
-    .map((row) => toRecord(row)?.id)
-    .map((id) => toNumber(id))
-    .filter((id): id is number => id !== null);
-}
-
 function getJwtSecret(): string {
   return requireSecret("JWT_SECRET", "SECRET");
 }
@@ -168,14 +151,6 @@ function normalizeUser(record: ModelRecord | null): AuthUser | null {
     timezone,
     language,
   };
-}
-
-function getAuthCache(req: RequestWithAuth): AuthScopeCache {
-  if (!req._openpostAuthCache) {
-    req._openpostAuthCache = {};
-  }
-
-  return req._openpostAuthCache;
 }
 
 function getModel(req: RequestWithAuth, modelName: string): any {
@@ -254,20 +229,6 @@ export async function requireUserFromRequest(req: Request): Promise<AuthUser> {
   return user;
 }
 
-export async function requireUserFromAuthorizationHeader(req: Request): Promise<AuthUser> {
-  const token = getBearerTokenFromRequest(req);
-  if (!token) {
-    throw new Error("Authentication required");
-  }
-
-  const user = await resolveUserByToken(req as RequestWithAuth, token);
-  if (!user) {
-    throw new Error("Invalid authorization token");
-  }
-
-  return user;
-}
-
 export function optionalAuthMiddleware(req: Request, _res: Response, next: NextFunction): void {
   void getUserFromRequest(req)
     .then((user) => {
@@ -278,156 +239,6 @@ export function optionalAuthMiddleware(req: Request, _res: Response, next: NextF
       (req as RequestWithAuth).user = null;
       next();
     });
-}
-
-async function getOwnedProjectIds(req: RequestWithAuth, userId: number): Promise<number[]> {
-  const cache = getAuthCache(req);
-  if (cache.projectIds) {
-    return cache.projectIds;
-  }
-
-  const ProjectModel = getModel(req, "ProjectModel");
-  const rows = await ProjectModel.findAll({
-    where: { ownerId: userId },
-    attributes: ["id"],
-  });
-
-  cache.projectIds = toIdList(rows);
-  return cache.projectIds;
-}
-
-async function getOwnedPublicationIds(req: RequestWithAuth, userId: number): Promise<number[]> {
-  const cache = getAuthCache(req);
-  if (cache.publicationIds) {
-    return cache.publicationIds;
-  }
-
-  const projectIds = await getOwnedProjectIds(req, userId);
-  const PublicationModel = getModel(req, "PublicationModel");
-  const rows = await PublicationModel.findAll({
-    where: { projectId: { [Op.in]: projectIds } },
-    attributes: ["id"],
-  });
-
-  cache.publicationIds = toIdList(rows);
-  return cache.publicationIds;
-}
-
-async function getOwnedAccountIds(req: RequestWithAuth, userId: number): Promise<number[]> {
-  const cache = getAuthCache(req);
-  if (cache.accountIds) {
-    return cache.accountIds;
-  }
-
-  const projectIds = await getOwnedProjectIds(req, userId);
-  const AccountModel = getModel(req, "AccountModel");
-  const rows = await AccountModel.findAll({
-    where: { projectId: { [Op.in]: projectIds } },
-    attributes: ["id"],
-  });
-
-  cache.accountIds = toIdList(rows);
-  return cache.accountIds;
-}
-
-async function getOwnedRubricIds(req: RequestWithAuth, userId: number): Promise<number[]> {
-  const cache = getAuthCache(req);
-  if (cache.rubricIds) {
-    return cache.rubricIds;
-  }
-
-  const projectIds = await getOwnedProjectIds(req, userId);
-  const rows = await getModel(req, "RubricModel").findAll({
-    where: { projectId: { [Op.in]: projectIds } },
-    attributes: ["id"],
-  });
-
-  cache.rubricIds = toIdList(rows);
-  return cache.rubricIds;
-}
-
-async function getOwnedVariantIds(req: RequestWithAuth, userId: number): Promise<number[]> {
-  const cache = getAuthCache(req);
-  if (cache.variantIds) {
-    return cache.variantIds;
-  }
-
-  const publicationIds = await getOwnedPublicationIds(req, userId);
-  const rows = await getModel(req, "PostVariantModel").findAll({
-    where: { publicationId: { [Op.in]: publicationIds } },
-    attributes: ["id"],
-  });
-
-  cache.variantIds = toIdList(rows);
-  return cache.variantIds;
-}
-
-type OwnedIdsLoader = (req: RequestWithAuth, userId: number) => Promise<number[]>;
-
-/** Reference fields of the OpenPost models and where the user's own ids of each come from. */
-const OWNED_REFERENCES: Record<string, OwnedIdsLoader> = {
-  projectId: getOwnedProjectIds,
-  publicationId: getOwnedPublicationIds,
-  accountId: getOwnedAccountIds,
-  rubricId: getOwnedRubricIds,
-  variantId: getOwnedVariantIds,
-};
-
-/**
- * A record is never moved to another user nor linked to someone else's record: every reference
- * the input sets (`ownerId`, `projectId`, `publicationId`, `accountId`, `rubricId`, `variantId`)
- * must point to the user's own. `null` clears an optional reference and is allowed, except for
- * `ownerId`. Throws "Access denied" otherwise.
- */
-export async function assertOwnedReferences(req: Request, input: unknown): Promise<void> {
-  const request = req as RequestWithAuth;
-  const user = await getUserFromRequest(req);
-  if (!user) {
-    throw new Error("Access denied");
-  }
-  const userId = Number(user.id);
-  const values = (input ?? {}) as ModelRecord;
-
-  if ("ownerId" in values && toNumber(values.ownerId) !== userId) {
-    throw new Error("Access denied");
-  }
-
-  for (const [field, loadOwnedIds] of Object.entries(OWNED_REFERENCES)) {
-    if (!(field in values) || values[field] === null) {
-      continue;
-    }
-    const id = toNumber(values[field]);
-    if (id === null || !(await loadOwnedIds(request, userId)).includes(id)) {
-      throw new Error("Access denied");
-    }
-  }
-}
-
-function getWhereInput<T extends ModelRecord>(where: WhereOptions<T>): ModelRecord {
-  return (where ?? {}) as ModelRecord;
-}
-
-/**
- * Narrows `field` to the ids the user may touch, keeping what was asked for. app-graphql merges
- * the returned `where` over its own (`{ id }` for a single record, update and delete), so putting
- * a bare `{ [Op.in]: allowed }` there would replace the requested id — and the query, update or
- * delete would hit some other record of the user.
- */
-function restrictTo(input: ModelRecord, field: string, allowed: number[]): ModelRecord {
-  const requested = input[field];
-  let constraint: unknown;
-
-  if (requested === undefined || requested === null) {
-    constraint = { [Op.in]: allowed };
-  } else if (typeof requested === "object") {
-    constraint = { [Op.and]: [requested, { [Op.in]: allowed }] };
-  } else {
-    const requestedId = toNumber(requested);
-    // A foreign or malformed id matches nothing (`IN ()`), it never falls back to another record.
-    constraint = requestedId !== null && allowed.includes(requestedId) ? requested : { [Op.in]: [] };
-  }
-
-  return { ...input, [field]: constraint };
 }
 
 /** Signs in by email or by the adminizer login, with the password of the adminizer account. */
@@ -607,144 +418,5 @@ export async function loginWithTelegram(req: Request, initData: string): Promise
     token: signToken(Number(user.id)),
     user,
     error: null,
-  };
-}
-
-export async function projectAuthHandler<T extends ModelRecord>(
-  req: Request,
-  where: WhereOptions<T> = {},
-  operation: AuthOperation
-): Promise<AuthResult<T>> {
-  const request = req as RequestWithAuth;
-  const user = await getUserFromRequest(req);
-  if (!user) {
-    return { success: false };
-  }
-
-  const userId = Number(user.id);
-  if (operation === "create") {
-    const input = getWhereInput(where);
-    const ownerId = toNumber(input.ownerId);
-    const canCreate = ownerId === null || ownerId === userId;
-    // On create app-graphql passes the mutation input itself and then creates from that object,
-    // ignoring a returned `where`; the owner is stamped on the input, or the new project would
-    // have no owner and nobody could see it.
-    if (canCreate) {
-      input.ownerId = userId;
-    }
-    return {
-      success: canCreate,
-      where: {
-        ...getWhereInput(where),
-        ownerId: userId,
-      } as unknown as WhereOptions<T>,
-      allowedOperations: ["query", "create", "update", "delete"],
-    };
-  }
-
-  const projectIds = await getOwnedProjectIds(request, userId);
-  return {
-    success: true,
-    where: restrictTo(getWhereInput(where), "id", projectIds) as WhereOptions<T>,
-    allowedOperations: ["query", "create", "update", "delete"],
-  };
-}
-
-export async function projectScopedAuthHandler<T extends ModelRecord>(
-  req: Request,
-  where: WhereOptions<T> = {},
-  operation: AuthOperation
-): Promise<AuthResult<T>> {
-  const request = req as RequestWithAuth;
-  const user = await getUserFromRequest(req);
-  if (!user) {
-    return { success: false };
-  }
-
-  const userId = Number(user.id);
-  const projectIds = await getOwnedProjectIds(request, userId);
-
-  if (operation === "create") {
-    const projectId = toNumber(getWhereInput(where).projectId);
-    return {
-      success: projectId !== null && projectIds.includes(projectId),
-      allowedOperations: ["query", "create", "update", "delete"],
-    };
-  }
-
-  return {
-    success: true,
-    where: restrictTo(getWhereInput(where), "projectId", projectIds) as WhereOptions<T>,
-    allowedOperations: ["query", "create", "update", "delete"],
-  };
-}
-
-export async function publicationScopedAuthHandler<T extends ModelRecord>(
-  req: Request,
-  where: WhereOptions<T> = {},
-  operation: AuthOperation
-): Promise<AuthResult<T>> {
-  const request = req as RequestWithAuth;
-  const user = await getUserFromRequest(req);
-  if (!user) {
-    return { success: false };
-  }
-
-  const userId = Number(user.id);
-  const publicationIds = await getOwnedPublicationIds(request, userId);
-
-  if (operation === "create") {
-    const publicationId = toNumber(getWhereInput(where).publicationId);
-    return {
-      success: publicationId !== null && publicationIds.includes(publicationId),
-      allowedOperations: ["query", "create", "update", "delete"],
-    };
-  }
-
-  return {
-    success: true,
-    where: restrictTo(getWhereInput(where), "publicationId", publicationIds) as WhereOptions<T>,
-    allowedOperations: ["query", "create", "update", "delete"],
-  };
-}
-
-export async function publicationAccountAuthHandler<T extends ModelRecord>(
-  req: Request,
-  where: WhereOptions<T> = {},
-  operation: AuthOperation
-): Promise<AuthResult<T>> {
-  const request = req as RequestWithAuth;
-  const user = await getUserFromRequest(req);
-  if (!user) {
-    return { success: false };
-  }
-
-  const userId = Number(user.id);
-  const publicationIds = await getOwnedPublicationIds(request, userId);
-  const accountIds = await getOwnedAccountIds(request, userId);
-
-  if (operation === "create") {
-    const input = getWhereInput(where);
-    const publicationId = toNumber(input.publicationId);
-    const accountId = toNumber(input.accountId);
-
-    return {
-      success:
-        publicationId !== null &&
-        publicationIds.includes(publicationId) &&
-        accountId !== null &&
-        accountIds.includes(accountId),
-      allowedOperations: ["query", "create", "update", "delete"],
-    };
-  }
-
-  return {
-    success: true,
-    where: restrictTo(
-      restrictTo(getWhereInput(where), "publicationId", publicationIds),
-      "accountId",
-      accountIds,
-    ) as WhereOptions<T>,
-    allowedOperations: ["query", "create", "update", "delete"],
   };
 }

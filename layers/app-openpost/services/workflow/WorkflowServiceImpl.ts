@@ -6,7 +6,6 @@ import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { ProjectModel } from "../../models/Project.js";
-import { PublicationAccountModel } from "../../models/PublicationAccount.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { RubricModel } from "../../models/Rubric.js";
@@ -36,11 +35,9 @@ import {
   type PublicationDTO,
   type PublishResultInput,
   type ReviewEventDTO,
-  type RevisionDTO,
   type RevisionInput,
   type ScheduledInput,
   type TaskContext,
-  type TaskDTO,
   type UserActor,
   type VariantDTO,
   type WorkflowService,
@@ -906,8 +903,6 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       },
       { transaction: t },
     );
-    const exists = await PublicationAccountModel.findOne({ where: { publicationId: publication.id, accountId }, transaction: t });
-    if (!exists) await PublicationAccountModel.create({ publicationId: publication.id, accountId }, { transaction: t });
 
     const revision = await VariantRevisionModel.create(
       {
@@ -1217,7 +1212,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
 
       const publication = await runTx(async (t) => {
         const publication = await PublicationModel.create(
-          { projectId, name, rubricId: input.topicId ?? null, scheduledAt: input.scheduledAt ?? null, status: "draft", statistics: {} },
+          { projectId, name, rubricId: input.topicId ?? null, scheduledAt: input.scheduledAt ?? null },
           { transaction: t },
         );
         for (const v of input.variants) {

@@ -1,5 +1,4 @@
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
-import { GQLModel } from "@nodeknit/app-graphql";
 import {
   AutoIncrement,
   BelongsTo,
@@ -14,12 +13,7 @@ import {
 import type { MediaKind, MediaSource, MediaStatus } from "./enums.js";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
-import { projectScopedAuthHandler } from "../services/AuthService.js";
 
-@GQLModel({
-  authRequired: true,
-  authHandler: projectScopedAuthHandler,
-})
 @AdminizerModel({
   model: "MediaFile",
   title: "Media Files",

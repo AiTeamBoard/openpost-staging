@@ -1,5 +1,4 @@
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
-import { GQLModel } from "@nodeknit/app-graphql";
 import {
   AutoIncrement,
   Column,
@@ -15,15 +14,7 @@ import { AccountModel } from "./Account.js";
 import { MediaFileModel } from "./MediaFile.js";
 import { PublicationModel } from "./Publication.js";
 import { RubricModel } from "./Rubric.js";
-import { WebhookSubscriptionModel } from "./WebhookSubscription.js";
-import { projectAuthHandler } from "../services/AuthService.js";
 
-@GQLModel({
-  authRequired: true,
-  authHandler: projectAuthHandler,
-  // `owner` points to adminizer's UserAP, which has no GraphQL type; clients get `ownerId`.
-  excludeFields: ["owner"],
-})
 @AdminizerModel({
   model: "Project",
   title: "Projects",
@@ -77,12 +68,6 @@ export class ProjectModel extends Model {
 
   @HasMany(() => PublicationModel, { foreignKey: "projectId", as: "publications" })
   declare publications?: PublicationModel[];
-
-  @HasMany(() => WebhookSubscriptionModel, {
-    foreignKey: "projectId",
-    as: "webhookSubscriptions",
-  })
-  declare webhookSubscriptions?: WebhookSubscriptionModel[];
 
   @HasMany(() => MediaFileModel, { foreignKey: "projectId", as: "mediaFiles" })
   declare mediaFiles?: MediaFileModel[];

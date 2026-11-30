@@ -6,10 +6,8 @@ import {
   AUTH_COOKIE_NAME,
   login as loginUser,
   getUserFromRequest,
-  requireUserFromRequest,
   type AuthUser,
 } from "../app-openpost/services/AuthService.js";
-import { buildDashboardPayload } from "../app-openpost/services/DashboardService.js";
 import { G1_PAGES } from "./v2pages/g1.js";
 import { G2_PAGES } from "./v2pages/g2.js";
 import { G3_PAGES } from "./v2pages/g3.js";
@@ -23,29 +21,6 @@ import { G3_PAGES } from "./v2pages/g3.js";
  */
 const webRoot = path.resolve(import.meta.dirname, "web");
 const isProduction = process.env.NODE_ENV === "production";
-
-function serializeUser(user: AuthUser): InertiaPageProps {
-  return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    timezone: user.timezone,
-    language: user.language,
-  };
-}
-
-async function buildAuthedPageProps(
-  req: Request,
-  extra: InertiaPageProps = {},
-): Promise<InertiaPageProps> {
-  const user = await requireUserFromRequest(req);
-  const dashboard = await buildDashboardPayload(req, user);
-  return {
-    user: serializeUser(user),
-    dashboard: dashboard as unknown as InertiaPageProps,
-    ...extra,
-  };
-}
 
 export default class AppOpenPostFrontend extends AppInertiajs {
   appId = "app-openpost-web";
@@ -72,26 +47,6 @@ export default class AppOpenPostFrontend extends AppInertiajs {
       props: (req: Request): InertiaPageProps => ({
         error: req.query.error ? "Неверный email или пароль" : null,
       }),
-    },
-    {
-      route: "/",
-      component: "Projects",
-      title: "Проекты — OpenPost",
-      props: (req: Request): Promise<InertiaPageProps> => buildAuthedPageProps(req),
-    },
-    {
-      route: "/projects/:id/calendar",
-      component: "Calendar",
-      title: "Календарь — OpenPost",
-      props: (req: Request): Promise<InertiaPageProps> =>
-        buildAuthedPageProps(req, { projectId: String(req.params.id) }),
-    },
-    {
-      route: "/projects/:id/settings",
-      component: "Settings",
-      title: "Настройки — OpenPost",
-      props: (req: Request): Promise<InertiaPageProps> =>
-        buildAuthedPageProps(req, { projectId: String(req.params.id) }),
     },
     // v2 screens (v2pages/g1..g3.ts; one file per screen agent).
     ...G1_PAGES,
@@ -159,6 +114,7 @@ export default class AppOpenPostFrontend extends AppInertiajs {
    */
   override async _mount(): Promise<void> {
     this.appManager.app.use(createAuthGuard());
+    this.registerLegacyRedirects();
     await super._mount();
   }
 
@@ -166,6 +122,18 @@ export default class AppOpenPostFrontend extends AppInertiajs {
     await super.mount();
     this.registerAuthRoutes();
     this.registerRootPublicFiles();
+  }
+
+  /** v1 pages are replaced by v2: old links (bookmarks, notifications) land on the new screens. */
+  private registerLegacyRedirects(): void {
+    const app = this.appManager.app;
+    app.get("/v2", (_req: Request, res: Response) => res.redirect(301, "/"));
+    app.get("/projects/:id/calendar", (req: Request, res: Response) =>
+      res.redirect(301, `/p/${encodeURIComponent(String(req.params.id))}/content/month`),
+    );
+    app.get("/projects/:id/settings", (req: Request, res: Response) =>
+      res.redirect(301, `/p/${encodeURIComponent(String(req.params.id))}/settings`),
+    );
   }
 
   /**
@@ -187,14 +155,15 @@ export default class AppOpenPostFrontend extends AppInertiajs {
 // resolves props without access to `res`, so redirects for unauthenticated
 // visitors are handled here, before the page routes run.
 function createAuthGuard() {
-  const protectedExact = new Set(["/"]);
+  const protectedExact = new Set(["/", "/agents", "/profile"]);
+  const protectedPrefixes = ["/projects/", "/p/"];
   return function authGuard(req: Request, res: Response, next: express.NextFunction): void {
     if (req.method !== "GET") {
       next();
       return;
     }
 
-    const isProtected = protectedExact.has(req.path) || req.path.startsWith("/projects/");
+    const isProtected = protectedExact.has(req.path) || protectedPrefixes.some((p) => req.path.startsWith(p));
     if (!isProtected) {
       next();
       return;

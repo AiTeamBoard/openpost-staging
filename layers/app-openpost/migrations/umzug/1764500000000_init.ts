@@ -1,10 +1,10 @@
 import { DataTypes } from "sequelize";
-import {
-  JOB_STATUSES,
-  JOB_TYPES,
-  PUBLICATION_STATUSES,
-  SOCIAL_NETWORKS,
-} from "../../models/enums.js";
+import { SOCIAL_NETWORKS } from "../../models/enums.js";
+
+// v1 enums, frozen here: their models are gone (v5_drop_legacy), the migration still builds them.
+const PUBLICATION_STATUSES = ["draft", "scheduled", "waiting", "published", "error", "deleted"];
+const JOB_TYPES = ["publish", "dispatch_webhook", "collect_metrics"];
+const JOB_STATUSES = ["pending", "running", "succeeded", "failed"];
 
 /**
  * The layer's initial schema. Recorded by umzug as `app-openpost:init` — never rename.

@@ -35,29 +35,6 @@
     --ring: 217 72% 18%;
 
     --radius: 0.625rem;
-
-    /* Status colors */
-    --status-draft: 215 14% 60%;
-    --status-scheduled: 217 91% 60%;
-    --status-waiting: 45 93% 47%;
-    --status-published: 142 71% 45%;
-    --status-error: 0 72% 51%;
-
-    /* Channel colors */
-    --channel-telegram: 200 100% 40%;
-    --channel-vk: 220 70% 55%;
-    --channel-twitter: 203 89% 53%;
-    --channel-facebook: 220 46% 48%;
-    --channel-webhook: 215 14% 60%;
-
-    --sidebar-background: 0 0% 100%;
-    --sidebar-foreground: 215 25% 15%;
-    --sidebar-primary: 217 72% 18%;
-    --sidebar-primary-foreground: 210 40% 98%;
-    --sidebar-accent: 214 32% 94%;
-    --sidebar-accent-foreground: 217 72% 18%;
-    --sidebar-border: 214 20% 88%;
-    --sidebar-ring: 217 91% 60%;
   }
 }
 
@@ -69,27 +46,5 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
     font-family: 'Inter', sans-serif;
-  }
-}
-
-@layer utilities {
-  .status-draft {
-    @apply bg-muted text-muted-foreground;
-  }
-  .status-scheduled {
-    background-color: hsl(var(--status-scheduled) / 0.12);
-    color: hsl(var(--status-scheduled));
-  }
-  .status-waiting {
-    background-color: hsl(var(--status-waiting) / 0.12);
-    color: hsl(var(--status-waiting));
-  }
-  .status-published {
-    background-color: hsl(var(--status-published) / 0.12);
-    color: hsl(var(--status-published));
-  }
-  .status-error {
-    background-color: hsl(var(--status-error) / 0.12);
-    color: hsl(var(--status-error));
   }
 }

@@ -6,7 +6,6 @@ import {
   OPENPOST_AUTH_CUSTOM_QUERIES,
   OPENPOST_AUTH_GRAPHQL_TYPES,
 } from "./graphql/auth.js";
-import { buildGuardedMutations } from "./graphql/guardedMutations.js";
 import { OPENPOST_V2_GRAPHQL_TYPES, OPENPOST_V2_RESOLVERS } from "./graphql/v2/index.js";
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { OPENPOST_MCP_TOOLS } from "./mcp/index.js";
@@ -23,7 +22,7 @@ import { createPlanScheduler } from "./services/scheduler/PlanSchedulerImpl.js";
 import { createWorkerKeys } from "./services/workerKeys.js";
 import { createProjectAccess } from "./services/workflow/access.js";
 import { createWorkflowService } from "./services/workflow/WorkflowServiceImpl.js";
-import { ALL_OPENPOST_MODELS, OPENPOST_MODELS } from "./models/openpost.models.js";
+import { ALL_OPENPOST_MODELS, OPENPOST_ADMIN_MODELS } from "./models/openpost.models.js";
 import { ProjectModel } from "./models/Project.js";
 import { optionalAuthMiddleware } from "./services/AuthService.js";
 
@@ -33,7 +32,7 @@ const SENSITIVE_FIELDS: Record<string, string[]> = {
 };
 
 function buildAdminizerModelConfigs() {
-  return OPENPOST_MODELS.map((modelClass) => {
+  return OPENPOST_ADMIN_MODELS.map((modelClass) => {
     const generatedConfig = generateAdminizerModelConfig(modelClass, {
       excludeFields: [...SHARED_EXCLUDED_FIELDS, ...(SENSITIVE_FIELDS[modelClass.name] ?? [])],
     });
@@ -51,7 +50,8 @@ function buildAdminizerModelConfigs() {
 }
 
 /**
- * OpenPost domain: projects, accounts, publications and their variants, jobs, webhooks.
+ * OpenPost domain: projects, accounts, topics, publications and their per-platform variants
+ * (revisions, review journal), content plans, agent workers and tasks, media.
  * Users are adminizer's `UserAP`; the web app and GraphQL sign in against it (services/AuthService).
  * The schema is owned by migrations (migrations/), not by model sync.
  */
@@ -65,8 +65,6 @@ export default class AppOpenPost extends AbstractApp {
   @Collection
   migrations: Migration[] = migrations;
 
-  @Collection
-  gqlModels = OPENPOST_MODELS;
 
   @Collection
   customTypes = [...OPENPOST_AUTH_GRAPHQL_TYPES, ...OPENPOST_V2_GRAPHQL_TYPES];
@@ -121,12 +119,12 @@ export default class AppOpenPost extends AbstractApp {
       buildAdminizerModelConfigs().map((item) => ({ appId: this.appId, item })),
     );
 
-    // create/update with the input's references checked (graphql/guardedMutations.ts). app-graphql
+    // GraphQL v2 (graphql/v2) is the only data API of the UI. app-graphql
     // is loaded but not mounted yet: it reads customResolvers when it builds the schema.
     const graphql = this.appManager.appStorage.get("app-graphql")?.appInstance as
       | { customResolvers?: unknown[] }
       | undefined;
-    graphql?.customResolvers?.push(buildGuardedMutations(), OPENPOST_V2_RESOLVERS);
+    graphql?.customResolvers?.push(OPENPOST_V2_RESOLVERS);
 
     // The auth cookie is read by GraphQL and by the web pages (app-openpost-web); both are
     // mounted after this layer, so the parser and the GraphQL user resolver go in here.
