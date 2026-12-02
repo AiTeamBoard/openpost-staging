@@ -202,7 +202,8 @@ export interface GWorker {
 // ---- fragments ---------------------------------------------------------------------------
 
 const MEDIA = `id projectId variantId name kind source mimeType size status url previewUrl generationPrompt createdAt
-  av { status error durationSec width height fps hasVideo hasAudio storyboard { url intervalSec count cols rows tileW tileH } }`;
+  av { status error durationSec width height fps hasVideo hasAudio storyboard { url intervalSec count cols rows tileW tileH }
+    proxy { url width height size } proxyBuilding }`;
 const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId note video createdAt media { ${MEDIA} }`;
 export const VIDEO_NOTE = `id variantId revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
   props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
@@ -280,6 +281,11 @@ export function fetchPublication(id: number) {
     }`,
     { id },
   ).then((d) => d.publication);
+}
+
+/** One variant with revisions, journal and video notes (the queue's video review). */
+export function fetchVariantFull(id: number) {
+  return graphqlRequest<{ variant: GVariantFull }>(`query G2VariantFull($id: Int!) { variant(id: $id) { ${VARIANT_FULL} } }`, { id }).then((d) => d.variant);
 }
 
 export function fetchMediaLibrary(projectId: number, kind?: string | null) {

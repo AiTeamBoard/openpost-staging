@@ -4,12 +4,14 @@
  * open notes to the agent; its answers come back on the same notes.
  */
 import * as React from "react";
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Link2, Loader2, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Link2, Loader2, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatAgo } from "@/v2/format";
+import { downloadUrlOf, playUrlOf } from "@/v2/types";
+import { formatMb } from "@/components/v2/preview/parts";
 import {
   errorMessage,
   fetchWaveforms,
@@ -42,6 +44,14 @@ export interface VideoReviewProps {
   reload: () => Promise<void>;
   /** Tabs (Предпросмотр | Видео | …) shown in the header. */
   header?: React.ReactNode;
+  /** Inside the approval queue: smaller player, terser controls, so the decision bar stays in view. */
+  compact?: boolean;
+  /** Open this video (its revision) — the «Правки» button on a preview. */
+  focusMediaId?: number | null;
+  /** «Отправить правки агенту» (= На доработку with the open edits); absent → the button is hidden. */
+  onSendEdits?: (comment: string) => Promise<void>;
+  /** Why the edits can't be sent now (variant not waiting for review). */
+  sendDisabledReason?: string | null;
 }
 
 /** Statuses where the human still reviews the content (notes can be placed). */
@@ -55,7 +65,20 @@ export function hasVideo(v: GVariantFull): boolean {
   return v.revisions.some((r) => videosOf(r).length > 0) || v.media.some((m) => m.kind === "video");
 }
 
-export function VideoReview({ variant, projectId, network, userNames, workerNames, initialTime, reload, header }: VideoReviewProps) {
+export function VideoReview({
+  variant,
+  projectId,
+  network,
+  userNames,
+  workerNames,
+  initialTime,
+  reload,
+  header,
+  compact = false,
+  focusMediaId,
+  onSendEdits,
+  sendDisabledReason,
+}: VideoReviewProps) {
   const revisions = React.useMemo(() => variant.revisions.filter((r) => videosOf(r).length > 0), [variant.revisions]);
   const currentId = variant.currentRevisionId;
   const [viewRevId, setViewRevId] = React.useState<number | null>(() => (revisions.some((r) => r.id === currentId) ? currentId : (revisions.at(-1)?.id ?? null)));
@@ -70,6 +93,21 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
       lastCurrent.current = currentId;
     }
   }, [currentId, viewRevId, revisions]);
+
+  // «Правки» on a preview: show that video (the current revision first).
+  React.useEffect(() => {
+    if (focusMediaId == null) return;
+    const ordered = [...revisions].sort((a, b) => (a.id === currentId ? -1 : b.id === currentId ? 1 : b.number - a.number));
+    for (const r of ordered) {
+      const i = videosOf(r).findIndex((m) => m.id === focusMediaId);
+      if (i >= 0) {
+        setViewRevId(r.id);
+        setVideoIdx(i);
+        return;
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a new video is asked for
+  }, [focusMediaId]);
 
   const viewRev = revisions.find((r) => r.id === viewRevId) ?? revisions.at(-1) ?? null;
   const videos = videosOf(viewRev);
@@ -102,9 +140,9 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
   const readOnlyReason = !viewRev
     ? null
     : viewRev.id !== currentId
-      ? `Вы смотрите версию ${viewRev.number}. Метки ставятся на текущую версию.`
+      ? `Вы смотрите версию ${viewRev.number}. Правки ставятся на текущую версию.`
       : !REVIEWABLE.has(variant.status)
-        ? "Вариант уже не на согласовании: метки только для чтения."
+        ? "Вариант уже не на согласовании: правки только для чтения."
         : null;
 
   // Waves are bulky: fetched apart, again when a revision is added.
@@ -251,7 +289,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
         start: draft.startSec,
         end: draft.kind === "audio" ? audioEnd(draft.startSec, draft.endSec, draft.asset) : draft.endSec,
         status: "draft",
-        label: draft.text || "новая метка",
+        label: draft.text || "новая правка",
         selected: true,
         editable: true,
         ghost: false,
@@ -340,7 +378,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
     await guard(async () => {
       if (draft.id == null) savedId = (await videoNoteMutations.add(variant.id, { ...input, kind: draft.kind, mediaId: video?.id ?? null })).id;
       else await videoNoteMutations.update(draft.id, input);
-    }, draft.id == null ? "Метка поставлена" : "Метка изменена");
+    }, draft.id == null ? "Правка сохранена" : "Правка изменена");
     setDraft(null);
     setSelection(null);
     if (savedId) setSelectedId(savedId);
@@ -390,9 +428,9 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
   };
 
   const panelHandlers = {
-    onDelete: (n: GVideoNote) => guard(() => videoNoteMutations.remove(n.id), "Метка удалена"),
-    onReopen: (n: GVideoNote, c: string) => guard(() => videoNoteMutations.reopen(n.id, c || null), "Метка переоткрыта"),
-    onResolve: (n: GVideoNote, status: "done" | "declined", reply: string) => guard(() => videoNoteMutations.resolve(n.id, status, reply || null), "Метка закрыта"),
+    onDelete: (n: GVideoNote) => guard(() => videoNoteMutations.remove(n.id), "Правка удалена"),
+    onReopen: (n: GVideoNote, c: string) => guard(() => videoNoteMutations.reopen(n.id, c || null), "Правка переоткрыта"),
+    onResolve: (n: GVideoNote, status: "done" | "declined", reply: string) => guard(() => videoNoteMutations.resolve(n.id, status, reply || null), "Правка закрыта"),
     onReply: (n: GVideoNote, text: string) => guard(() => videoNoteMutations.reply(n.id, text)),
   };
 
@@ -473,7 +511,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
     return (
       <div className="space-y-3 p-4">
         {header}
-        <EmptyState title="В варианте нет видео">Когда агент загрузит ролик, здесь появится проверка с таймлайном и метками.</EmptyState>
+        <EmptyState title="В варианте нет видео">Когда агент загрузит ролик, здесь появится проверка с таймлайном и правками.</EmptyState>
       </div>
     );
   }
@@ -534,6 +572,15 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
             </NativeSelect>
           </label>
         )}
+        <a
+          href={downloadUrlOf(video)}
+          download={video.name}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-card px-2.5 text-xs font-medium hover:bg-accent"
+          title={`${video.name}${av?.width ? ` · ${av.width}×${av.height}` : ""}`}
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden />
+          Скачать оригинал · {formatMb(video.size)}
+        </a>
         {viewRev.note && (
           <span className="max-w-full truncate rounded bg-card px-2 py-1 text-xs text-muted-foreground" title={viewRev.note}>
             {author(viewRev)}: {viewRev.note}
@@ -541,7 +588,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
         )}
       </div>
 
-      <div className="grid min-h-0 gap-3 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className={cn("grid min-h-0 gap-3", compact ? "lg:grid-cols-[minmax(0,1fr)_320px]" : "lg:grid-cols-[minmax(0,1fr)_380px]")}>
         {/* player column */}
         <div className="flex min-w-0 flex-col gap-2">
           <div className={cn("grid gap-2", compareVideo && "grid-cols-2")}>
@@ -549,7 +596,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
               <figure className="min-w-0">
                 <figcaption className="mb-1 text-center text-xs text-muted-foreground">v{compareRev.number} · было</figcaption>
                 <Player
-                  src={compareVideo.url}
+                  src={playUrlOf(compareVideo)}
                   poster={compareVideo.previewUrl}
                   width={compareVideo.av?.width ?? null}
                   height={compareVideo.av?.height ?? null}
@@ -560,7 +607,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
                   onSelect={() => undefined}
                   onMove={() => undefined}
                   onCommit={() => undefined}
-                  maxHeightRatio={0.4}
+                  maxHeightRatio={compact ? 0.3 : 0.4}
                 />
               </figure>
             )}
@@ -568,7 +615,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
               {compareVideo && <figcaption className="mb-1 text-center text-xs text-muted-foreground">v{viewRev.number} · стало</figcaption>}
               <Player
                 key={video.id}
-                src={video.url}
+                src={playUrlOf(video)}
                 poster={video.previewUrl}
                 width={av?.width ?? null}
                 height={av?.height ?? null}
@@ -583,7 +630,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
                   if (draft?.kind === "comment") setDraft({ ...draft, props: { x: Math.round(x), y: Math.round(y) } });
                   else togglePlay();
                 }}
-                maxHeightRatio={compareVideo ? 0.4 : 0.45}
+                maxHeightRatio={compact ? (compareVideo ? 0.3 : 0.36) : compareVideo ? 0.4 : 0.45}
               >
                 {!playing && time === 0 && !draft && (
                   <button
@@ -634,7 +681,7 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
               onClick={() => setLoop((l) => !l)}
             >
               <Repeat className="h-3.5 w-3.5" />
-              Повтор
+              {!compact && "Повтор"}
             </Button>
             <label className="ml-1 flex items-center gap-1.5 text-xs">
               <Checkbox checked={showInserts} onCheckedChange={(v) => setShowInserts(v === true)} />
@@ -643,12 +690,12 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
             {platform?.zones.length ? (
               <label className="flex items-center gap-1.5 text-xs">
                 <Checkbox checked={showZones} onCheckedChange={(v) => setShowZones(v === true)} />
-                Зоны {platform.label}
+                {compact ? "Зоны" : `Зоны ${platform.label}`}
               </label>
             ) : null}
-            <Button type="button" variant="ghost" size="sm" className="ml-auto h-8 text-xs" onClick={copyLink} title="Ссылка на этот момент">
+            <Button type="button" variant="ghost" size="sm" className="ml-auto h-8 text-xs" onClick={copyLink} title="Скопировать ссылку на этот момент" aria-label="Скопировать ссылку на этот момент">
               <Link2 className="h-3.5 w-3.5" />
-              Ссылка на {formatTime(time, { tenths: false })}
+              {!compact && `Ссылка на ${formatTime(time, { tenths: false })}`}
             </Button>
           </div>
 
@@ -659,6 +706,17 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
                 {av.width}×{av.height} · {av.fps ? `${av.fps} fps · ` : ""}
                 {formatTime(av.durationSec, { tenths: false })}
                 {av.hasAudio === false ? " · без звука" : ""}
+              </span>
+            )}
+            {av?.proxy && (
+              <span title={`Оригинал ${av.width}×${av.height}, ${formatMb(video.size)} — кнопка «Скачать оригинал»`}>
+                просмотр в {av.proxy.width}×{av.proxy.height} · {formatMb(av.proxy.size)}
+              </span>
+            )}
+            {av?.proxyBuilding && (
+              <span className="inline-flex items-center gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                Готовим лёгкую копию для просмотра — пока играет оригинал
               </span>
             )}
             {(!av || av.status === "running") && (
@@ -679,8 +737,8 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
                 {c.text}
               </span>
             ))}
-            <span className="ml-auto hidden xl:inline">
-              Пробел · J/L ±5 с · ←/→ кадр · I/O отрезок · M замечание · T текст · [ ] метки
+            <span className={cn("ml-auto", compact ? "hidden" : "hidden 2xl:inline")}>
+              Пробел · J/L ±5 с · ←/→ кадр · I/O отрезок · M замечание · T текст · [ ] правки
             </span>
           </div>
         </div>
@@ -703,6 +761,8 @@ export function VideoReview({ variant, projectId, network, userNames, workerName
           onNew={startNote}
           userNames={userNames}
           workerNames={workerNames}
+          onSendEdits={onSendEdits}
+          sendDisabledReason={sendDisabledReason}
           {...panelHandlers}
         />
       </div>

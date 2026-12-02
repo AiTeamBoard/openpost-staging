@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlertTriangle, CircleAlert, ImageOff, Play } from "lucide-react";
+import { AlertTriangle, CircleAlert, Download, ImageOff, PencilLine, Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { PreviewMedia, PreviewMode } from "@/v2/types";
 import { countChars, type LimitIssue } from "@/v2/networks";
@@ -126,35 +126,124 @@ export function ExpandableText({
 
 // ---- media -------------------------------------------------------------------------------
 
+/**
+ * Where a preview lives next to the video review (editor, approval queue): every video gets a
+ * «Правки» button that opens the review of that video.
+ */
+export const VideoEditsContext = React.createContext<{ onEdits: (mediaId: number | undefined) => void; openCount?: number } | null>(null);
+
+/** Top-right of a video in a preview: «Скачать оригинал» and (next to the review) «Правки». */
+function VideoActions({ media }: { media: PreviewMedia }) {
+  const ctx = React.useContext(VideoEditsContext);
+  if (media.kind !== "video") return null;
+  return (
+    <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+      {media.downloadUrl && (
+        <a
+          href={media.downloadUrl}
+          download={media.name}
+          onClick={(e) => e.stopPropagation()}
+          title={`Скачать оригинал${media.size ? ` (${formatMb(media.size)})` : ""}`}
+          aria-label="Скачать оригинал"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white shadow hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden />
+        </a>
+      )}
+      {ctx && <EditsButton media={media} />}
+    </div>
+  );
+}
+
+export function formatMb(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} МБ` : `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+}
+
+function EditsButton({ media }: { media: PreviewMedia }) {
+  const ctx = React.useContext(VideoEditsContext);
+  if (!ctx || media.kind !== "video") return null;
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        ctx.onEdits(media.id);
+      }}
+      className="inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-xs font-medium text-white shadow hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+    >
+      <PencilLine className="h-3.5 w-3.5" aria-hidden />
+      Правки
+      {ctx.openCount ? <span className="rounded-full bg-amber-500 px-1.5 text-[10px]">{ctx.openCount}</span> : null}
+    </button>
+  );
+}
+
 export function MediaThumb({
   media,
   className,
   showPlay = true,
   index,
+  playable = false,
 }: {
   media: PreviewMedia;
   className?: string;
   showPlay?: boolean;
   index?: number;
+  /** Video: ▶ starts it right here (post previews). Off for list thumbnails, where a click selects the row. */
+  playable?: boolean;
 }) {
+  const [playing, setPlaying] = React.useState(false);
   const src = media.kind === "video" ? media.previewUrl : media.previewUrl || media.url;
   const alt = media.name || (media.kind === "video" ? `Видео${index !== undefined ? ` ${index + 1}` : ""}` : `Фото${index !== undefined ? ` ${index + 1}` : ""}`);
+  const canPlay = playable && media.kind === "video" && !!media.url;
+
+  if (canPlay && playing) {
+    return (
+      <div className={cn("relative overflow-hidden bg-black", className)}>
+        <video src={media.playUrl ?? media.url} controls autoPlay playsInline className="h-full w-full object-contain" aria-label={alt} />
+        <VideoActions media={media} />
+      </div>
+    );
+  }
+
   return (
     <div className={cn("relative overflow-hidden bg-slate-200", className)}>
       {src ? (
         <img src={src} alt={alt} loading="lazy" className="h-full w-full object-cover" />
+      ) : canPlay ? (
+        // No poster yet: the browser shows the first frame.
+        <video src={`${media.playUrl ?? media.url}#t=0.1`} preload="metadata" muted playsInline className="h-full w-full object-cover" aria-label={alt} />
       ) : (
         <div role="img" aria-label={alt} className="flex h-full w-full items-center justify-center text-slate-500">
           {media.kind === "video" ? <Play className="h-6 w-6" aria-hidden /> : <ImageOff className="h-6 w-6" aria-hidden />}
         </div>
       )}
-      {media.kind === "video" && showPlay && src && (
-        <span aria-hidden className="absolute inset-0 flex items-center justify-center">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white">
-            <Play className="h-5 w-5 translate-x-px fill-current" />
+      {canPlay ? (
+        <button
+          type="button"
+          aria-label={`Воспроизвести: ${alt}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setPlaying(true);
+          }}
+          className="absolute inset-0 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/60 text-white transition-transform hover:scale-110">
+            <Play className="h-6 w-6 translate-x-px fill-current" />
           </span>
-        </span>
+        </button>
+      ) : (
+        media.kind === "video" &&
+        showPlay &&
+        src && (
+          <span aria-hidden className="absolute inset-0 flex items-center justify-center">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white">
+              <Play className="h-5 w-5 translate-x-px fill-current" />
+            </span>
+          </span>
+        )
       )}
+      {playable && <VideoActions media={media} />}
     </div>
   );
 }
@@ -171,16 +260,16 @@ export function MediaGrid({ media, max = 4, className, rounded = "rounded-lg" }:
   if (shown.length === 1) {
     return (
       <div className={cn("overflow-hidden", rounded, className)}>
-        <MediaThumb media={shown[0]} index={0} className="aspect-[4/3] w-full" />
+        <MediaThumb media={shown[0]} index={0} playable className={shown[0].kind === "video" ? "aspect-[9/16] max-h-[420px] w-full" : "aspect-[4/3] w-full"} />
       </div>
     );
   }
   if (shown.length === 3) {
     return (
       <div className={cn("grid grid-cols-2 grid-rows-2 gap-0.5 overflow-hidden", rounded, className)}>
-        <MediaThumb media={shown[0]} index={0} className="row-span-2 aspect-[3/4] h-full" />
-        <MediaThumb media={shown[1]} index={1} className="aspect-[3/2]" />
-        <MediaThumb media={shown[2]} index={2} className="aspect-[3/2]" />
+        <MediaThumb media={shown[0]} index={0} playable className="row-span-2 aspect-[3/4] h-full" />
+        <MediaThumb media={shown[1]} index={1} playable className="aspect-[3/2]" />
+        <MediaThumb media={shown[2]} index={2} playable className="aspect-[3/2]" />
       </div>
     );
   }
@@ -188,7 +277,7 @@ export function MediaGrid({ media, max = 4, className, rounded = "rounded-lg" }:
     <div className={cn("grid grid-cols-2 gap-0.5 overflow-hidden", rounded, className)}>
       {shown.map((m, i) => (
         <div key={m.id ?? i} className="relative">
-          <MediaThumb media={m} index={i} className={cn(shown.length === 2 ? "aspect-[3/4]" : "aspect-square", "w-full")} />
+          <MediaThumb media={m} index={i} playable={!(rest > 0 && i === shown.length - 1)} className={cn(shown.length === 2 ? "aspect-[3/4]" : "aspect-square", "w-full")} />
           {rest > 0 && i === shown.length - 1 && (
             <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-lg font-semibold text-white">
               +{rest}

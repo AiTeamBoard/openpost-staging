@@ -278,6 +278,29 @@ describe.skipIf(!hasFfmpeg)("video processing (ffmpeg)", () => {
     const last = await video.frameFile(dto.id, 99, 160);
     expect((await stat(last)).size).toBeGreaterThan(500);
 
+    // a small h264 original plays as is: no copy
+    expect(av.proxy).toBeNull();
+    expect((await media.get(w.user, dto.id)).av?.proxy).toBeNull();
+
+    // a heavy original gets a light copy with the same duration
+    const big = path.join(root, "big.mp4");
+    execFileSync("ffmpeg", [
+      "-v", "error", "-y",
+      "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=30:duration=2",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", big,
+    ]);
+    const heavy = await media.upload(w.user, { projectId: w.projectId, name: "big.mp4", mimeType: "video/mp4", body: createReadStream(big) });
+    await new Promise((r) => setTimeout(r, 10));
+    await video.idle();
+    const hav = avMetaOf((await MediaFileModel.findByPk(heavy.id))!.metadata)!;
+    expect(hav.proxy).toMatchObject({ status: "ready", width: 540, height: 960 });
+    const copy = await video.proxyFile(heavy.id);
+    expect((await stat(copy!)).size).toBeLessThan((await stat(big)).size);
+    const copyInfo = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-print_format", "json", "-show_format", copy!]).toString());
+    expect(Math.abs(Number(copyInfo.format.duration) - hav.durationSec!)).toBeLessThan(0.1);
+    expect((await media.get(w.user, heavy.id)).av?.proxy?.url).toBe(`/media/${heavy.id}/preview`);
+
     // audio files get the waveform too; images are ignored
     const wav = path.join(root, "a.wav");
     execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=2", wav]);
@@ -295,12 +318,14 @@ describe.skipIf(!hasFfmpeg)("video processing (ffmpeg)", () => {
     await video.idle();
     expect(avMetaOf((await MediaFileModel.findByPk(bad.id))!.metadata)!.status).toBe("failed");
 
-    // sweep queues only rows never processed (fake rows of the other tests), not the processed / failed ones
-    const all = await MediaFileModel.findAll({ where: { status: "ready" } });
-    const unprocessed = all.filter((m) => (m.kind === "video" || m.kind === "audio") && !avMetaOf(m.metadata));
-    expect(await video.sweep()).toBe(unprocessed.length);
+    // sweep queues rows never processed or failed (the broken file, fake rows of the other tests), not the done ones
+    const notDone = async () =>
+      (await MediaFileModel.findAll({ where: { status: "ready" } })).filter((m) => (m.kind === "video" || m.kind === "audio") && avMetaOf(m.metadata)?.status !== "done").length;
+    const pending = await notDone();
+    expect(pending).toBeGreaterThan(0);
+    expect(await video.sweep()).toBe(pending);
     await video.idle();
-    expect(await video.sweep()).toBe(0);
+    expect(avMetaOf((await MediaFileModel.findByPk(dto.id))!.metadata)!.status).toBe("done");
     await video.removeDerived(dto.id);
     expect(await video.storyboardFile(dto.id)).toBeNull();
   }, 60_000);

@@ -48,7 +48,7 @@ export interface TimelineProps {
   onSelectNote: (key: string) => void;
   /** Note moved / resized on the timeline (commit). */
   onNoteTime: (key: string, start: number, end: number | null) => void;
-  /** «Метка на всю сцену». */
+  /** «Правка на всю сцену». */
   onSceneNote?: (s: Selection, label: string) => void;
 }
 
@@ -265,7 +265,7 @@ export function Timeline({
         <button
           key={i}
           type="button"
-          title={`${s.label} · ${formatTime(s.start)}–${formatTime(s.end)}${onSceneNote ? " · двойной клик — метка на сцену" : ""}`}
+          title={`${s.label} · ${formatTime(s.start)}–${formatTime(s.end)}${onSceneNote ? " · двойной клик — правка на сцену" : ""}`}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => {
             onSeek(s.start);
@@ -321,7 +321,7 @@ export function Timeline({
   const laneH = 22;
   tracks.push({
     key: "notes",
-    label: "Метки",
+    label: "Правки",
     height: laneCount * laneH + 6,
     node: shown.map((n) => {
       const Icon = KIND_ICONS[n.kind];

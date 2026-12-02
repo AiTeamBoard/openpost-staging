@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ApprovalBar, NetworkIcon, PostPreviewPanel, VariantStatusBadge } from "@/components/v2";
+import { ApprovalBar, NetworkIcon, PostPreviewPanel, VariantStatusBadge, VideoEditsContext } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
 import { networkMeta } from "@/v2/networks";
@@ -425,6 +425,7 @@ function VariantWorkspace({
   act,
 }: WorkspaceProps) {
   const withVideo = hasVideo(variant);
+  const [focusMediaId, setFocusMediaId] = React.useState<number | null>(null);
   const openNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open").length;
   React.useEffect(() => {
     if (withVideo && VIDEO_FIRST.has(networkOf(variant))) autoVideo();
@@ -514,6 +515,11 @@ function VariantWorkspace({
           initialTime={initialTime}
           reload={reload}
           header={tabs}
+          focusMediaId={focusMediaId}
+          onSendEdits={(comment) =>
+            act(() => mutations.requestChanges(variant.id, comment), { success: `${name}: правки отправлены агенту`, decided: variant.id })
+          }
+          sendDisabledReason={variant.status === "pending_review" ? null : "Отправить правки можно, когда вариант на согласовании."}
         />
       ) : (
       <div className="grid flex-1 gap-0 lg:grid-cols-2">
@@ -614,6 +620,15 @@ function VariantWorkspace({
         <div className="space-y-4 bg-muted/30 p-4">
           <div className="flex justify-center">{tabs}</div>
           {(rightTab === "preview" || (rightTab === "video" && !withVideo)) && (
+            <VideoEditsContext.Provider
+              value={{
+                onEdits: (mediaId) => {
+                  setFocusMediaId(mediaId ?? null);
+                  setRightTab("video");
+                },
+                openCount: openNotes,
+              }}
+            >
             <PostPreviewPanel
               network={network}
               content={value.content}
@@ -624,6 +639,7 @@ function VariantWorkspace({
               mode={mode}
               onModeChange={setMode}
             />
+            </VideoEditsContext.Provider>
           )}
           {rightTab === "discussion" && (
             <DiscussionPanel

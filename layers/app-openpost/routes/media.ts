@@ -124,7 +124,9 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
       res.setHeader("Accept-Ranges", "bytes");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Type", dto.mimeType);
-      res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(dto.name)}`);
+      // ?download=1 → «Скачать оригинал»: the browser saves the file instead of playing it.
+      const disposition = req.query.download ? "attachment" : "inline";
+      res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(dto.name)}`);
 
       const inm = req.headers["if-none-match"];
       if (inm && inm.split(",").some((t) => t.trim() === etag || t.trim() === "*")) {
@@ -166,12 +168,12 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
     }),
   );
 
-  /** A derived JPEG (frame / storyboard) after the media access check. */
-  const sendDerived = (res: Response, file: string) =>
+  /** A derived file (frame / storyboard JPEG, playback MP4) after the media access check; Range works. */
+  const sendDerived = (res: Response, file: string, contentType = "image/jpeg") =>
     new Promise<void>((resolve, reject) => {
       res.setHeader("Cache-Control", "private, max-age=86400");
       res.setHeader("X-Content-Type-Options", "nosniff");
-      res.sendFile(file, { headers: { "Content-Type": "image/jpeg" } }, (err) => (err && !res.headersSent ? reject(err) : resolve()));
+      res.sendFile(file, { headers: { "Content-Type": contentType } }, (err) => (err && !res.headersSent ? reject(err) : resolve()));
     });
 
   const videoOf = () => {
@@ -207,6 +209,17 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
       const file = await videoOf().storyboardFile(dto.id);
       if (!file) throw new WorkflowError("NOT_FOUND", "No storyboard yet");
       await sendDerived(res, file);
+    }),
+  );
+
+  /** GET /media/:id/preview → the light playback copy (MP4, same timeline); 404 → play the original. */
+  router.get(
+    "/media/:id/preview",
+    withActor(async (req, res, actor) => {
+      const dto = await deps.media().get(actor, parseId(String(req.params.id)));
+      const file = await videoOf().proxyFile(dto.id);
+      if (!file) throw new WorkflowError("NOT_FOUND", "No playback copy yet");
+      await sendDerived(res, file, "video/mp4");
     }),
   );
 

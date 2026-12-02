@@ -1,9 +1,21 @@
-import { access, mkdir, rm } from "node:fs/promises";
+import { access, mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Op } from "sequelize";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { WorkflowError, type MediaStorage } from "../workflow/contracts.js";
-import { frame, probe, storyboard, storyboardLayout, waveform, type ProbeResult, type StoryboardInfo, type Waveform } from "./ffmpeg.js";
+import {
+  frame,
+  needsProxy,
+  probe,
+  proxy,
+  storyboard,
+  storyboardLayout,
+  waveform,
+  type ProbeResult,
+  type ProxyInfo,
+  type StoryboardInfo,
+  type Waveform,
+} from "./ffmpeg.js";
 
 /**
  * Background processing of uploaded video / audio (ffmpeg): duration and size (probe), a filmstrip
@@ -14,7 +26,8 @@ import { frame, probe, storyboard, storyboardLayout, waveform, type ProbeResult,
  * Local disk only (needs MediaStorage.localPath). VIDEO_PROCESSING=off disables it.
  */
 
-export const AV_META_VERSION = 1;
+/** 2: + the light playback copy (proxy). A bump re-processes old files on the next start. */
+export const AV_META_VERSION = 2;
 
 export interface AvMeta extends Partial<ProbeResult> {
   status: "running" | "done" | "failed";
@@ -23,6 +36,11 @@ export interface AvMeta extends Partial<ProbeResult> {
   processedAt?: string;
   storyboard?: StoryboardInfo | null;
   waveform?: Waveform | null;
+  /**
+   * Light copy for playback in the review (GET /media/<id>/preview). `building` while ffmpeg works;
+   * null = the original is light enough (play it) or the copy failed.
+   */
+  proxy?: (ProxyInfo & { status: "ready" }) | { status: "building" } | null;
 }
 
 /** metadata.av of a media row (or null when not processed). */
@@ -42,6 +60,7 @@ export function avMetaOf(metadata: unknown): AvMeta | null {
 /** Derived files of a media row: relative to MEDIA_ROOT. */
 export const derivedDir = (mediaId: number) => `.derived/${mediaId}`;
 const storyboardPath = (mediaId: number) => `${derivedDir(mediaId)}/storyboard.jpg`;
+const proxyPath = (mediaId: number) => `${derivedDir(mediaId)}/preview.mp4`;
 const framePath = (mediaId: number, ms: number, width: number) => `${derivedDir(mediaId)}/frames/${ms}_${width}.jpg`;
 
 export const FRAME_WIDTHS = [160, 320, 640, 1280] as const;
@@ -51,7 +70,7 @@ const exists = (file: string) => access(file).then(() => true, () => false);
 export interface VideoProcessor {
   /** Queue a media row for processing (no-op for images / other / remote storage). */
   enqueue(mediaId: number): void;
-  /** Queue every ready video/audio row without metadata.av (old uploads); returns how many. */
+  /** Queue every ready video/audio row not processed yet or failed before (e.g. no ffmpeg then); returns how many. */
   sweep(): Promise<number>;
   /** Wait until the queue is empty (tests). */
   idle(): Promise<void>;
@@ -61,6 +80,8 @@ export interface VideoProcessor {
   frameFile(mediaId: number, atSec: number, width?: number): Promise<string>;
   /** Absolute path of the storyboard sprite, or null when there is none (yet). */
   storyboardFile(mediaId: number): Promise<string | null>;
+  /** Absolute path of the light playback copy, or null when there is none (yet). */
+  proxyFile(mediaId: number): Promise<string | null>;
   /** Remove the derived files of a deleted media row. */
   removeDerived(mediaId: number): Promise<void>;
 }
@@ -128,6 +149,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
           log(`waveform of media ${mediaId} failed`, e);
         }
       }
+      const wantProxy = info.hasVideo && needsProxy(info);
       const av: AvMeta = {
         status: "done",
         version: AV_META_VERSION,
@@ -135,10 +157,23 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
         ...info,
         storyboard: board,
         waveform: wave,
+        proxy: wantProxy ? { status: "building" } : null,
       };
       // A video without a poster gets one from its own frame (shown in previews and the library).
       const extra = info.hasVideo && !row.previewUrl ? { previewUrl: `/media/${mediaId}/frame?t=${Math.min(1, info.durationSec / 2).toFixed(2)}&w=640` } : {};
+      // The review can start now (with the original); the light copy follows.
       await writeMeta(mediaId, av, extra);
+      if (wantProxy) {
+        const out = local(proxyPath(mediaId));
+        try {
+          const size = await proxy(file, out, info);
+          av.proxy = { status: "ready", ...size, size: (await stat(out)).size };
+        } catch (e) {
+          log(`playback copy of media ${mediaId} failed`, e);
+          av.proxy = null;
+        }
+        await writeMeta(mediaId, av);
+      }
       return av;
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
@@ -194,7 +229,9 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
       let n = 0;
       for (const row of rows) {
         const av = avMetaOf(row.metadata);
-        if (av && av.version === AV_META_VERSION && av.status !== "running") continue;
+        // Failed ones are retried on every start: the usual cause is a missing ffmpeg, fixed by installing it.
+        // …and a copy that was still being built when the server stopped.
+        if (av && av.version === AV_META_VERSION && av.status === "done" && av.proxy?.status !== "building") continue;
         this.enqueue(Number(row.id));
         n += 1;
       }
@@ -233,6 +270,12 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
     async storyboardFile(mediaId) {
       if (!enabled()) return null;
       const out = local(storyboardPath(mediaId));
+      return (await exists(out)) ? out : null;
+    },
+
+    async proxyFile(mediaId) {
+      if (!enabled()) return null;
+      const out = local(proxyPath(mediaId));
       return (await exists(out)) ? out : null;
     },
 

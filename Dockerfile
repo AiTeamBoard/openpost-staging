@@ -42,6 +42,9 @@ ENV GIT_SHA=${GIT_SHA}
 ENV BUILD_TIME=${BUILD_TIME}
 ENV PORT=17280
 
+# ffmpeg / ffprobe: video review (duration, storyboard, waveform, frames — services/video).
+RUN apk add --no-cache ffmpeg
+
 # package.json and node_modules come from `deps`; the source comes from the build context.
 COPY . .
 COPY --from=deps /app/package.json /app/package-lock.json ./

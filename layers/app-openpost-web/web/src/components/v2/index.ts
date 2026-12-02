@@ -5,7 +5,7 @@ export * from "./status/NetworkBadge";
 export * from "./status/ConnectionOverlay";
 export * from "./status/tones";
 export * from "./preview/PostPreview";
-export { CharCounter, LimitWarnings, ExpandableText, MediaGrid, MediaThumb, AccountAvatar, PreviewFrame } from "./preview/parts";
+export { CharCounter, LimitWarnings, ExpandableText, MediaGrid, MediaThumb, AccountAvatar, PreviewFrame, VideoEditsContext } from "./preview/parts";
 export type { NetworkPreviewProps } from "./preview/networks";
 export * from "./approval/ApprovalBar";
 export * from "./history/RevisionDiff";

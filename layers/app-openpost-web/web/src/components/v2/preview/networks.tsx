@@ -186,7 +186,7 @@ export function ArticlePreview({ network, text, title, media, account, date, lim
 
   return (
     <article className="overflow-hidden rounded-xl bg-white shadow-sm">
-      {cover && <MediaThumb media={cover} className="aspect-[16/9] w-full" />}
+      {cover && <MediaThumb playable media={cover} className="aspect-[16/9] w-full" />}
       <div className="space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
           <AccountAvatar name={account.name} avatarUrl={account.avatarUrl} size={22} />
@@ -240,20 +240,20 @@ export function ShortsPreview({ network, text, title, media, account, mode }: Ne
     <div className={cn("mx-auto", mode === "mobile" ? "w-full" : "w-[300px]")}>
       <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-slate-900 text-white">
         {video ? (
-          <MediaThumb media={video} className="absolute inset-0 h-full w-full" />
+          <MediaThumb playable media={video} className="absolute inset-0 h-full w-full" />
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-400">
             <VideoOff className="h-8 w-8" aria-hidden />
             <span className="text-sm">Нет вертикального видео</span>
           </div>
         )}
-        <div aria-hidden className="absolute bottom-24 right-2 flex flex-col items-center gap-4 text-white drop-shadow">
+        <div aria-hidden className="pointer-events-none absolute bottom-24 right-2 flex flex-col items-center gap-4 text-white drop-shadow">
           <ThumbsUp className="h-6 w-6" />
           <MessageCircle className="h-6 w-6" />
           <Repeat2 className="h-6 w-6" />
           <Share2 className="h-6 w-6" />
         </div>
-        <div className="absolute inset-x-0 bottom-0 space-y-1.5 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-3 pr-12">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 space-y-1.5 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-3 pr-12">
           <div className="flex items-center gap-2 text-sm font-semibold">
             <AccountAvatar name={account.name} avatarUrl={account.avatarUrl} size={24} />
             <span className="truncate">{account.name}</span>
@@ -264,7 +264,7 @@ export function ShortsPreview({ network, text, title, media, account, mode }: Ne
             limit={title.trim() ? meta.limits.title ?? null : meta.limits.text}
             foldAt={meta.limits.foldAt}
             moreLabel="ещё"
-            className="text-sm leading-snug"
+            className="pointer-events-auto text-sm leading-snug"
             linkClassName="text-white/80"
           />
         </div>
@@ -290,7 +290,7 @@ export function ListingPreview({ network, text, title, media, account, date, lim
       {photos.length > 0 ? (
         <div className={cn("grid gap-0.5", mode === "mobile" ? "grid-cols-3" : "grid-cols-4")}>
           {photos.slice(0, mode === "mobile" ? 3 : 4).map((m, i) => (
-            <MediaThumb key={m.id ?? i} media={m} index={i} className={cn("aspect-square", i === 0 && "col-span-2 row-span-2")} />
+            <MediaThumb playable key={m.id ?? i} media={m} index={i} className={cn("aspect-square", i === 0 && "col-span-2 row-span-2")} />
           ))}
         </div>
       ) : (

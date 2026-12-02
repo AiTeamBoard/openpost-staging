@@ -86,6 +86,9 @@ export interface NotesPanelProps {
   onNew: (kind: VideoNoteKind) => void;
   userNames: Record<number, string>;
   workerNames: Record<number, string>;
+  /** «Отправить правки агенту»: the open edits go to the agent as one revise task. */
+  onSendEdits?: (comment: string) => Promise<void>;
+  sendDisabledReason?: string | null;
 }
 
 export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps) {
@@ -105,11 +108,11 @@ export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps)
     <div className="flex min-h-0 flex-col rounded-lg border bg-card">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <h2 className="text-sm font-semibold">
-          Метки <span className="font-normal text-muted-foreground">({notes.length}{open ? `, открыто ${open}` : ""})</span>
+          Правки <span className="font-normal text-muted-foreground">({notes.length}{open ? `, открыто ${open}` : ""})</span>
         </h2>
         <Segmented<Filter>
           className="ml-auto"
-          label="Фильтр меток"
+          label="Фильтр правок"
           value={filter}
           onChange={setFilter}
           items={[
@@ -139,21 +142,81 @@ export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps)
 
       {draft && <NoteEditor {...props} draft={draft} />}
 
-      <ul ref={listRef} className="min-h-0 flex-1 divide-y overflow-y-auto" aria-label="Список меток">
+      <ul ref={listRef} className="min-h-0 flex-1 divide-y overflow-y-auto" aria-label="Список правок">
         {shown.length === 0 && (
           <li className="px-3 py-6 text-center text-sm text-muted-foreground">
             {notes.length === 0
-              ? "Меток пока нет. Поставьте видео на паузу и нажмите M — замечание в этот момент, или выделите отрезок на таймлайне."
-              : "Нет меток с таким статусом."}
+              ? "Правок пока нет. Поставьте видео на паузу и нажмите M — замечание в этот момент, или выделите отрезок на таймлайне."
+              : "Нет правок с таким статусом."}
           </li>
         )}
         {shown.map((n) => (
           <NoteItem key={n.id} note={n} {...props} />
         ))}
       </ul>
+
+      {props.onSendEdits && <SendEdits open={open} total={notes.length} onSend={props.onSendEdits} disabledReason={props.sendDisabledReason ?? null} drafting={!!draft} />}
     </div>
   );
 });
+
+/** Footer: how many edits are waiting and one button to hand them all to the agent. */
+function SendEdits({
+  open,
+  total,
+  onSend,
+  disabledReason,
+  drafting,
+}: {
+  open: number;
+  total: number;
+  onSend: (comment: string) => Promise<void>;
+  disabledReason: string | null;
+  drafting: boolean;
+}) {
+  const [comment, setComment] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const blocked = open === 0 || !!disabledReason || drafting;
+  return (
+    <div className="space-y-1.5 border-t bg-muted/30 px-3 py-2">
+      <p className="text-xs text-muted-foreground">
+        {open > 0
+          ? `Правок к отправке: ${open}. Каждая уже сохранена — агент получит их все одним заданием.`
+          : total > 0
+            ? "Новых правок нет: все отправленные агент уже разобрал."
+            : "Добавьте правки — они сохраняются сразу, потом отправьте их агенту."}
+      </p>
+      {open > 0 && !disabledReason && (
+        <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Общий комментарий (необязательно)" className="h-8 text-xs" />
+      )}
+      {disabledReason && open > 0 && <p className="text-xs text-amber-800 dark:text-amber-200">{disabledReason}</p>}
+      {drafting && open > 0 && <p className="text-xs text-muted-foreground">Сначала сохраните или отмените правку, которую редактируете.</p>}
+      {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
+      <Button
+        type="button"
+        size="sm"
+        className="w-full"
+        disabled={blocked || busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await onSend(comment.trim());
+            setComment("");
+          } catch (e) {
+            setError(e instanceof Error ? e.message : "Не удалось отправить");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
+        Отправить правки агенту{open > 0 ? ` (${open})` : ""}
+      </Button>
+    </div>
+  );
+}
 
 // ---- one note ------------------------------------------------------------------------------
 
@@ -226,7 +289,7 @@ function NoteItem({
         </button>
         {canEdit && n.status === "open" && !answered && !draft && (
           <span className="flex shrink-0 gap-0.5">
-            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="Изменить метку" onClick={() => onEdit(n)}>
+            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="Изменить правку" onClick={() => onEdit(n)}>
               <Pencil className="h-3.5 w-3.5" />
             </Button>
             <Button
@@ -234,7 +297,7 @@ function NoteItem({
               variant="ghost"
               size="icon"
               className="h-7 w-7 text-red-700 dark:text-red-300"
-              aria-label="Удалить метку"
+              aria-label="Удалить правку"
               disabled={busy !== null}
               onClick={() => void run("delete", () => onDelete(n))}
             >
@@ -313,7 +376,7 @@ function NoteItem({
           <div className="flex gap-1">
             <Button type="submit" size="sm" className="h-7 text-xs" disabled={busy !== null || (mode === "reply" && !text.trim())}>
               {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
-              {mode === "reopen" ? "Переоткрыть" : mode === "close" ? "Закрыть метку" : "Отправить"}
+              {mode === "reopen" ? "Переоткрыть" : mode === "close" ? "Закрыть правку" : "Отправить"}
             </Button>
             <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setMode(null)}>
               Отмена
@@ -387,7 +450,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
   return (
     <form
       className="grid gap-2 border-b bg-muted/30 px-3 py-3"
-      aria-label={draft.id ? "Изменение метки" : "Новая метка"}
+      aria-label={draft.id ? "Изменение правки" : "Новая правка"}
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -404,10 +467,10 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
       }}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold">{draft.id ? "Изменить метку" : "Новая метка"}</span>
+        <span className="text-sm font-semibold">{draft.id ? "Изменить правку" : "Новая правка"}</span>
         {!draft.id && (
           <Segmented<VideoNoteKind>
-            label="Вид метки"
+            label="Вид правки"
             value={draft.kind}
             onChange={(kind) =>
               setDraft({
@@ -528,7 +591,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
       <div className="flex items-center gap-2">
         <Button type="submit" size="sm" disabled={busy}>
           {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />}
-          {draft.id ? "Сохранить" : "Поставить метку"}
+          {draft.id ? "Сохранить" : "Сохранить правку"}
         </Button>
         <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(null)}>
           <X aria-hidden />

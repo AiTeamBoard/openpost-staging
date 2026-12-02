@@ -193,7 +193,7 @@ export function ApprovalBar({
 
   const spinner = (a: Action) => (pending === a ? <Loader2 className="animate-spin" aria-hidden /> : null);
   const commentMissing = comment.trim().length === 0 && openNotes === 0;
-  const notesWord = plural(openNotes, "метка", "метки", "меток");
+  const notesWord = plural(openNotes, "правка", "правки", "правок");
   const scheduleText = formatLongDateTime(variant.scheduledAt);
 
   return (
@@ -436,16 +436,16 @@ export function ApprovalBar({
         </DialogContent>
       </Dialog>
 
-      {/* Утвердить, когда на видео остались открытые метки */}
+      {/* Утвердить, когда на видео остались открытые правки */}
       <Dialog open={dialog === "confirmNotes"} onOpenChange={(o) => !o && !pending && setDialog(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden />
-              На видео {openNotes} {plural(openNotes, "открытая метка", "открытые метки", "открытых меток")}
+              На видео {openNotes} {plural(openNotes, "открытая правка", "открытые правки", "открытых правок")}
             </DialogTitle>
             <DialogDescription>
-              Агент их ещё не получил или не ответил. Утвердить видео как есть? Метки останутся в истории.
+              Агент их ещё не получил или не ответил. Утвердить видео как есть? Правки останутся в истории.
             </DialogDescription>
           </DialogHeader>
           {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
@@ -497,7 +497,7 @@ export function ApprovalBar({
   );
 }
 
-/** 1 метка, 2 метки, 5 меток. */
+/** 1 правка, 2 правки, 5 правок. */
 function plural(n: number, one: string, few: string, many: string): string {
   const m10 = n % 10;
   const m100 = n % 100;

@@ -5,10 +5,10 @@
  */
 import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
-import { Bot, ExternalLink, User } from "lucide-react";
+import { Bot, Clapperboard, ExternalLink, Eye, Loader2, PencilLine, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
-import { ApprovalBar, MediaThumb, NetworkIcon, PostPreviewPanel } from "@/components/v2";
+import { ApprovalBar, MediaThumb, NetworkIcon, PostPreviewPanel, VideoEditsContext } from "@/components/v2";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
@@ -20,6 +20,7 @@ import {
   errorMessage,
   fetchProjectRefs,
   fetchReviewQueue,
+  fetchVariantFull,
   fetchWorkers,
   mutations,
   numParam,
@@ -27,9 +28,18 @@ import {
   type GQueueGroup,
   type GTopic,
   type GVariant,
+  type GVariantFull,
 } from "./api";
+import { VideoReview } from "./video/VideoReview";
 import { G2Page, useReloadShell } from "./G2Page";
-import { EmptyState, ErrorState, LoadingState, NativeSelect, networkOf, previewAccount, previewMediaList } from "./ui";
+import { EmptyState, ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
+
+type Panel = "video" | "post";
+
+/** The variant's current revision has a video → the queue shows the video review. */
+function hasVideoNow(v: GVariant): boolean {
+  return (v.currentRevision?.media ?? v.media).some((m) => m.kind === "video");
+}
 
 interface Row {
   variant: GVariant;
@@ -66,6 +76,12 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   const [workerNames, setWorkerNames] = React.useState<Record<number, string>>({});
   const [selectedId, setSelectedId] = React.useState<number | null>(null);
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
+  /** Video variants: timeline review (default) or the post preview. */
+  const [panel, setPanel] = React.useState<Panel>("video");
+  const [userNames] = React.useState<Record<number, string>>(() => {
+    const id = Number(server.user.id);
+    return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
+  });
   const listRef = React.useRef<HTMLOListElement>(null);
 
   const rows: Row[] = React.useMemo(() => (groups ?? []).flatMap((group) => group.variants.map((variant) => ({ variant, group }))), [groups]);
@@ -111,6 +127,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
 
   const index = rows.findIndex((r) => r.variant.id === selectedId);
   const selected = index >= 0 ? rows[index] : null;
+  const videoMode = !!selected && panel === "video" && hasVideoNow(selected.variant);
 
   const select = React.useCallback(
     (i: number) => {
@@ -123,6 +140,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   );
 
   // → / ↓ / J next, ← / ↑ / K previous, Enter opens the editor. A / R come from ApprovalBar.
+  // Video review: ←/→ and J/K belong to the player (frames, seek), the queue keeps ↑/↓.
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -130,10 +148,12 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
       if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
       if (document.querySelector("[role=dialog]")) return;
       const key = e.key.toLowerCase();
-      if (key === "arrowright" || key === "arrowdown" || key === "j" || key === "о") {
+      const next = videoMode ? key === "arrowdown" : key === "arrowright" || key === "arrowdown" || key === "j" || key === "о";
+      const prev = videoMode ? key === "arrowup" : key === "arrowleft" || key === "arrowup" || key === "k" || key === "л";
+      if (next) {
         e.preventDefault();
         select(Math.min(index + 1, rows.length - 1));
-      } else if (key === "arrowleft" || key === "arrowup" || key === "k" || key === "л") {
+      } else if (prev) {
         e.preventDefault();
         select(Math.max(index - 1, 0));
       } else if (key === "enter" && selected) {
@@ -143,7 +163,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [index, rows.length, select, selected, projectId]);
+  }, [index, rows.length, select, selected, projectId, videoMode]);
 
   /** Decision → reload queue, keep the cursor position (= next variant), refresh shell counters. */
   const decide = async (fn: () => Promise<unknown>, success: string) => {
@@ -189,7 +209,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
       </span>
       <span className="ml-auto hidden text-xs text-muted-foreground md:inline">
         <kbd className="rounded border px-1">A</kbd> утвердить · <kbd className="rounded border px-1">R</kbd> на доработку ·{" "}
-        <kbd className="rounded border px-1">→</kbd> следующий · <kbd className="rounded border px-1">Enter</kbd> открыть
+        <kbd className="rounded border px-1">{videoMode ? "↓" : "→"}</kbd> следующий · <kbd className="rounded border px-1">Enter</kbd> открыть
       </span>
     </div>
   );
@@ -205,7 +225,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
           {accountId || topicId ? "Сбросьте фильтры, чтобы увидеть всю очередь." : "Новые варианты появятся здесь, когда агент отправит их на согласование."}
         </EmptyState>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <div className={cn("grid gap-4", videoMode ? "lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]" : "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]")}>
           <ol ref={listRef} aria-label="Ждут согласования" className="space-y-4">
             {groups.map((g) => (
               <li key={g.publication.id} className="overflow-hidden rounded-xl border bg-card">
@@ -231,6 +251,10 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
                       now={server.now}
                       workerNames={workerNames}
                       onSelect={() => setSelectedId(v.id)}
+                      onEdits={() => {
+                        setSelectedId(v.id);
+                        setPanel("video");
+                      }}
                       href={editorHref(projectId, v)}
                     />
                   ))}
@@ -240,7 +264,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
           </ol>
 
           {selected && (
-            <div className="lg:sticky lg:top-0 lg:self-start">
+            <div className={videoMode ? "min-w-0" : "lg:sticky lg:top-0 lg:self-start"}>
               <QuickReview
                 key={selected.variant.id}
                 row={selected}
@@ -249,6 +273,10 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
                 setMode={setMode}
                 position={`${index + 1} из ${rows.length}`}
                 decide={decide}
+                panel={panel}
+                setPanel={setPanel}
+                userNames={userNames}
+                workerNames={workerNames}
               />
             </div>
           )}
@@ -269,6 +297,7 @@ function QueueRow({
   now,
   workerNames,
   onSelect,
+  onEdits,
   href,
 }: {
   variant: GVariant;
@@ -277,6 +306,8 @@ function QueueRow({
   now: string;
   workerNames: Record<number, string>;
   onSelect: () => void;
+  /** Video variants: open the video review with its edits. */
+  onEdits: () => void;
   href: string;
 }) {
   const network = networkOf(variant);
@@ -339,6 +370,20 @@ function QueueRow({
             <span title={formatLongDateTime(variant.waitingSince)}>ждёт {formatAgo(variant.waitingSince, now).replace(" назад", "")}</span>
           </div>
         </div>
+        {hasVideoNow(variant) && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onEdits();
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs hover:bg-accent"
+            title="Проверить видео и добавить правки"
+          >
+            <PencilLine className="h-3.5 w-3.5" aria-hidden />
+            Правки
+          </button>
+        )}
         <a
           href={href}
           onClick={(e) => e.stopPropagation()}
@@ -360,6 +405,10 @@ function QuickReview({
   setMode,
   position,
   decide,
+  panel,
+  setPanel,
+  userNames,
+  workerNames,
 }: {
   row: Row;
   projectId: number;
@@ -367,6 +416,10 @@ function QuickReview({
   setMode: (m: PreviewMode) => void;
   position: string;
   decide: (fn: () => Promise<unknown>, success: string) => Promise<void>;
+  panel: Panel;
+  setPanel: (p: Panel) => void;
+  userNames: Record<number, string>;
+  workerNames: Record<number, string>;
 }) {
   const v = row.variant;
   const network = networkOf(v);
@@ -374,9 +427,50 @@ function QuickReview({
   const rev = v.currentRevision;
   const mediaById = Object.fromEntries([...(rev?.media ?? []), ...v.media].map((m) => [m.id, m]));
   const mediaIds = rev?.mediaIds ?? v.mediaIds;
+  const withVideo = hasVideoNow(v);
+  const showVideo = withVideo && panel === "video";
+  const [focusMediaId, setFocusMediaId] = React.useState<number | null>(null);
+
+  // The video review needs the whole variant (revisions, notes): loaded here, refreshed live.
+  const [full, setFull] = React.useState<GVariantFull | null>(null);
+  const [fullError, setFullError] = React.useState<string | null>(null);
+  const loadFull = React.useCallback(async () => {
+    try {
+      setFull(await fetchVariantFull(v.id));
+      setFullError(null);
+    } catch (e) {
+      setFullError(errorMessage(e));
+    }
+  }, [v.id]);
+  React.useEffect(() => {
+    if (withVideo) void loadFull();
+  }, [withVideo, loadFull, v.currentRevisionId]);
+  useLiveRefresh(() => void loadFull(), withVideo);
+  const openNotes = (full?.videoNotes ?? []).filter((n) => n.status === "open").length;
+
+  const tabs = withVideo ? (
+    <Segmented<Panel>
+      label="Что показать"
+      value={panel}
+      onChange={setPanel}
+      items={[
+        {
+          value: "video",
+          label: (
+            <>
+              <Clapperboard className="h-3.5 w-3.5" aria-hidden />
+              Видео
+              {openNotes > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{openNotes}</span>}
+            </>
+          ),
+        },
+        { value: "post", label: <><Eye className="h-3.5 w-3.5" aria-hidden />Пост</> },
+      ]}
+    />
+  ) : null;
 
   return (
-    <section aria-label={`Предпросмотр: ${name}`} className="overflow-hidden rounded-xl border bg-card">
+    <section aria-label={`Предпросмотр: ${name}`} className="overflow-clip rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
         <NetworkIcon network={network} size="sm" decorative />
         <span className="font-medium">{name}</span>
@@ -386,7 +480,41 @@ function QuickReview({
           Открыть в редакторе <ExternalLink className="h-3 w-3" aria-hidden />
         </a>
       </div>
+      {showVideo ? (
+        full ? (
+          <VideoReview
+            variant={full}
+            projectId={projectId}
+            network={network}
+            userNames={userNames}
+            workerNames={workerNames}
+            reload={loadFull}
+            header={tabs}
+            compact
+            focusMediaId={focusMediaId}
+            onSendEdits={(comment) => decide(() => mutations.requestChanges(v.id, comment), `${name}: правки отправлены агенту`)}
+            sendDisabledReason={v.status === "pending_review" ? null : "Отправить правки можно, когда вариант на согласовании."}
+          />
+        ) : fullError ? (
+          <ErrorState message={fullError} onRetry={() => void loadFull()} />
+        ) : (
+          <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            Загружаем видео…
+          </div>
+        )
+      ) : (
       <div className="max-h-[calc(100vh-260px)] overflow-auto bg-muted/30 p-3">
+        {tabs && <div className="mb-3 flex justify-center">{tabs}</div>}
+        <VideoEditsContext.Provider
+          value={{
+            onEdits: (mediaId) => {
+              setFocusMediaId(mediaId ?? null);
+              setPanel("video");
+            },
+            openCount: openNotes,
+          }}
+        >
         <PostPreviewPanel
           network={network}
           content={rev?.content ?? v.content}
@@ -397,9 +525,13 @@ function QuickReview({
           mode={mode}
           onModeChange={setMode}
         />
+        </VideoEditsContext.Provider>
       </div>
+      )}
       <ApprovalBar
         key={`${v.id}-${v.currentRevisionId}`}
+        // Video review is tall: the decision stays at the bottom of the screen.
+        className={showVideo ? "sticky bottom-0 z-30 shadow-[0_-4px_12px_-8px_rgba(0,0,0,0.25)]" : undefined}
         variant={{
           id: v.id,
           status: v.status,
@@ -409,6 +541,7 @@ function QuickReview({
         }}
         networkLabel={name}
         hotkeys
+        openNotes={openNotes}
         onApprove={({ variantId, expectedRevisionId }) => decide(() => mutations.approve(variantId, expectedRevisionId), `${name}: утверждено`)}
         onRequestChanges={({ variantId, comment }) => decide(() => mutations.requestChanges(variantId, comment), `${name}: отправлено на доработку`)}
         onReject={({ variantId, comment, redo }) =>

@@ -489,7 +489,7 @@ type Media {
   mimeType: String!
   size: Int!
   status: String!
-  "GET /media/<id> (cookie auth)."
+  "GET /media/<id> (cookie auth); ?download=1 saves the original."
   url: String!
   previewUrl: String
   generationPrompt: String
@@ -524,6 +524,18 @@ type MediaAv {
   videoCodec: String
   audioCodec: String
   storyboard: MediaStoryboard
+  "Light copy for playback in the review (same timeline); null → play the original url."
+  proxy: MediaProxy
+  "The light copy is being made right now."
+  proxyBuilding: Boolean!
+}
+
+type MediaProxy {
+  "GET: MP4 (H.264/AAC), Range supported."
+  url: String!
+  width: Int!
+  height: Int!
+  size: Float!
 }
 
 type Waveform {

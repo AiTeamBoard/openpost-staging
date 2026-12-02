@@ -202,3 +202,49 @@ export async function frame(file: string, atSec: number, out: string, width: num
     { timeoutMs: 60_000 },
   );
 }
+
+// ---- light copy for playback ---------------------------------------------------------------
+
+export interface ProxyInfo {
+  width: number;
+  height: number;
+  size: number;
+}
+
+/** Short side of the playback copy (VIDEO_PREVIEW_SHORT_SIDE, default 540: 540×960 for 9:16). */
+export function proxyShortSide(): number {
+  const n = Number(process.env.VIDEO_PREVIEW_SHORT_SIDE);
+  return Number.isFinite(n) && n >= 144 ? Math.round(n) : 540;
+}
+
+/** Is the original already light enough to play as is? */
+export function needsProxy(info: Pick<ProbeResult, "width" | "height" | "bitRate" | "videoCodec">, shortSide = proxyShortSide()): boolean {
+  if (!info.width || !info.height) return false;
+  const short = Math.min(info.width, info.height);
+  return short > shortSide || (info.bitRate ?? 0) > 2_500_000 || (info.videoCodec !== null && info.videoCodec !== "h264");
+}
+
+/** Size of the copy: the short side shrinks to `shortSide` (never upscales), both sides even. */
+export function proxySize(width: number, height: number, shortSide = proxyShortSide()): { width: number; height: number } {
+  const scale = Math.min(1, shortSide / Math.min(width, height));
+  const even = (n: number) => Math.max(2, Math.round((n * scale) / 2) * 2);
+  return { width: even(width), height: even(height) };
+}
+
+/**
+ * H.264 + AAC MP4 with faststart (plays while loading), same timeline as the original, so review
+ * timecodes mean the same in both.
+ */
+export async function proxy(file: string, out: string, info: Pick<ProbeResult, "width" | "height" | "hasAudio">): Promise<{ width: number; height: number }> {
+  const size = proxySize(info.width!, info.height!);
+  const args = [
+    "-v", "error", "-y", "-i", file,
+    "-map", "0:v:0", ...(info.hasAudio ? ["-map", "0:a:0"] : []),
+    "-vf", `scale=${size.width}:${size.height}`,
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p",
+    ...(info.hasAudio ? ["-c:a", "aac", "-b:a", "96k", "-ac", "2"] : ["-an"]),
+    "-movflags", "+faststart", out,
+  ];
+  await run(FFMPEG(), args, { timeoutMs: 30 * 60_000 });
+  return size;
+}

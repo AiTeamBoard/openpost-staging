@@ -503,6 +503,13 @@ export interface MediaAvSummary {
   hasAudio: boolean | null;
   videoCodec: string | null;
   audioCodec: string | null;
+  /**
+   * Light copy for playback (GET /media/<id>/preview): same timeline, smaller. null = play the
+   * original (it is light already, or the copy is not ready / failed — see proxyBuilding).
+   */
+  proxy: { url: string; width: number; height: number; size: number } | null;
+  /** The light copy is being made right now. */
+  proxyBuilding: boolean;
   /** Filmstrip sprite at GET /media/<id>/storyboard: tile i = frame at i × intervalSec. */
   storyboard: { intervalSec: number; count: number; cols: number; rows: number; tileW: number; tileH: number } | null;
 }

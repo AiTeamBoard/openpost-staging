@@ -100,16 +100,19 @@ export function toMediaDTO(row: MediaFileModel): MediaDTO {
     url: mediaUrl(Number(row.id)),
     previewUrl: row.previewUrl ?? null,
     generationPrompt: row.generationPrompt ?? null,
-    av: avSummaryOf(row.metadata),
+    av: avSummaryOf(row.metadata, Number(row.id)),
     createdAt: new Date(row.createdAt).toISOString(),
   };
 }
 
 /** metadata.av without the bulky waveform: what lists and the agent need about a video/audio file. */
-export function avSummaryOf(metadata: unknown): MediaAvSummary | null {
+export function avSummaryOf(metadata: unknown, mediaId?: number): MediaAvSummary | null {
   const av = avMetaOf(metadata);
   if (!av) return null;
+  const p = av.proxy;
   return {
+    proxy: p && p.status === "ready" && mediaId != null ? { url: `${mediaUrl(mediaId)}/preview`, width: p.width, height: p.height, size: p.size } : null,
+    proxyBuilding: p?.status === "building",
     status: av.status,
     error: av.error ?? null,
     durationSec: av.durationSec ?? null,

@@ -293,6 +293,19 @@ export interface MediaAv {
   hasVideo: boolean | null;
   hasAudio: boolean | null;
   storyboard: { url: string; intervalSec: number; count: number; cols: number; rows: number; tileW: number; tileH: number } | null;
+  /** Light copy for playback (same timeline); null → play the original. */
+  proxy?: { url: string; width: number; height: number; size: number } | null;
+  proxyBuilding?: boolean;
+}
+
+/** What a player should load: the light copy when there is one. */
+export function playUrlOf(m: Pick<MediaDTO, "url" | "av">): string {
+  return m.av?.proxy?.url ?? m.url;
+}
+
+/** «Скачать оригинал»: the file in full quality, saved instead of played. */
+export function downloadUrlOf(m: Pick<MediaDTO, "url">): string {
+  return `${m.url}${m.url.includes("?") ? "&" : "?"}download=1`;
 }
 
 // ---- UI-only shapes ----------------------------------------------------------------------
@@ -305,6 +318,12 @@ export interface PreviewMedia {
   /** Poster for videos / thumbnail for images. */
   previewUrl?: string | null;
   name?: string;
+  /** Videos: what to play (a light copy when the original is heavy). */
+  playUrl?: string;
+  /** Videos: the original in full quality, as a download. */
+  downloadUrl?: string;
+  /** Original size, bytes (shown on «Скачать оригинал»). */
+  size?: number;
 }
 
 /** The account (площадка) a preview is rendered for. Listing fields are only used by listing cards. */
@@ -323,5 +342,6 @@ export type PreviewMode = "mobile" | "desktop";
 /** Maps a MediaDTO to the preview shape. */
 export function toPreviewMedia(m: MediaDTO): PreviewMedia {
   const kind: MediaKind = m.kind === "image" || m.kind === "video" ? m.kind : "other";
-  return { id: m.id, url: m.url, kind, previewUrl: m.previewUrl, name: m.name };
+  const video = kind === "video" ? { playUrl: playUrlOf(m), downloadUrl: downloadUrlOf(m), size: m.size } : {};
+  return { id: m.id, url: m.url, kind, previewUrl: m.previewUrl, name: m.name, ...video };
 }
