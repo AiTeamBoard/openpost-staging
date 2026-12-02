@@ -10,6 +10,7 @@ import { PublicationModel } from "../../models/Publication.js";
 import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { VariantRevisionModel } from "../../models/VariantRevision.js";
+import { VideoNoteModel } from "../../models/VideoNote.js";
 import {
   TASK_STATUSES,
   TASK_TYPES,
@@ -22,6 +23,8 @@ import {
 } from "../../models/enums.js";
 import { normalizePublishMode } from "../../models/enums.js";
 import { createProjectAccess } from "./access.js";
+import { normalizeRevisionVideo } from "../video/revisionVideo.js";
+import { notesOfVariant, openNotesBrief } from "../video/notes.js";
 import { normalizeFeedbackReport } from "./feedback.js";
 import {
   ENV_DEFAULTS,
@@ -469,7 +472,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     const mediaIds = Array.isArray(input.mediaIds) ? input.mediaIds.map(Number) : [];
     if (mediaIds.some((id) => !Number.isFinite(id))) throw validation("mediaIds must be numbers");
     if (input.content.trim() === "" && mediaIds.length === 0) throw validation("content or media is required", { field: "content" });
-    return { ...input, mediaIds };
+    return { ...input, mediaIds, video: normalizeRevisionVideo(input.video) };
   }
 
   function assertCan(variant: PostVariantModel, to: VariantStatus, actorType: ActorType) {
@@ -907,6 +910,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       variant: variant ? await variantDTO(variant) : null,
       currentRevision: currentRevision ? toRevisionDTO(currentRevision) : null,
       lastFeedback,
+      videoNotes: variant ? await notesOfVariant(num(variant.id), ["open"]) : [],
     };
   }
 
@@ -947,6 +951,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         content: rev.content,
         title: rev.title ?? null,
         mediaIds: rev.mediaIds,
+        video: rev.video ?? null,
         authorType: f.actorType,
         authorUserId: f.userId,
         authorWorkerId: f.workerId,
@@ -1328,6 +1333,13 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           if (actor.type === "agent") assertHolder(actor, task);
         }
 
+        // No edit data given and the same media (a text-only edit): keep the previous scenes/subtitles.
+        let video = rev.video ?? null;
+        if (input.video === undefined && variant.currentRevisionId != null) {
+          const prev = await VariantRevisionModel.findByPk(variant.currentRevisionId, { attributes: ["id", "mediaIds", "video"], transaction: t });
+          if (prev && jsonArray(prev.mediaIds).join(",") === rev.mediaIds.join(",")) video = prev.video ?? null;
+        }
+
         const f = actorFields(actor);
         const revision = await VariantRevisionModel.create(
           {
@@ -1336,6 +1348,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             content: rev.content,
             title: rev.title ?? null,
             mediaIds: rev.mediaIds,
+            video,
             authorType: f.actorType,
             authorUserId: f.userId,
             authorWorkerId: f.workerId,
@@ -1532,22 +1545,35 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
 
     async requestChanges(actor, variantId, comment) {
       assertHuman(actor);
-      const text = nonEmpty(comment, "comment");
+      const given = typeof comment === "string" ? comment.trim() : "";
+      // Without a comment there must be open video notes to send (checked again inside the transaction).
+      if (!given && !(await VideoNoteModel.count({ where: { variantId, status: "open" } }))) nonEmpty(comment, "comment");
       const variant = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
         assertCan(variant, "changes_requested", "user");
+        // Video review: the open timecoded notes go to the agent with the task; then a comment is optional.
+        const notes = await openNotesBrief(num(variant.id), t);
+        const text = given || (notes.ids.length ? null : nonEmpty(comment, "comment"));
         await cancelOpenTasks(t, num(variant.id), "superseded by change request");
         const task = await insertTask(t, actor, {
           projectId: num(publication.projectId),
           type: "revise",
           title: `Доработка: ${publication.name} — ${await accountName(numOrNull(variant.accountId), t)}`,
-          instructions: text,
+          instructions: [text, notes.text].filter(Boolean).join("\n\n"),
           publicationId: num(publication.id),
           variantId: num(variant.id),
           accountIds: variant.accountId == null ? [] : [num(variant.accountId)],
-          payload: { revisionId: numOrNull(variant.currentRevisionId), topicId: numOrNull(publication.rubricId) },
+          payload: {
+            revisionId: numOrNull(variant.currentRevisionId),
+            topicId: numOrNull(publication.rubricId),
+            ...(notes.ids.length ? { videoNoteIds: notes.ids } : {}),
+          },
         });
-        await move(t, variant, "changes_requested", actor, "changes_requested", { comment: text, taskId: num(task.id) });
+        await move(t, variant, "changes_requested", actor, "changes_requested", {
+          comment: text ?? `Метки на видео: ${notes.ids.length}`,
+          taskId: num(task.id),
+          data: notes.ids.length ? { videoNoteIds: notes.ids } : undefined,
+        });
         return variant;
       });
       return variantDTO(variant);

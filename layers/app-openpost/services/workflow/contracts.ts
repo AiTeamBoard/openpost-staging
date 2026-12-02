@@ -28,6 +28,8 @@ import type {
   VariantStatus,
 } from "../../models/enums.js";
 import type { Readable } from "node:stream";
+import type { RevisionVideo } from "../../models/VariantRevision.js";
+import type { VideoNoteDTO } from "../video/notes.js";
 
 // ---- actors ------------------------------------------------------------------------------
 
@@ -144,6 +146,8 @@ export interface RevisionInput {
   mediaIds?: number[];
   /** Agent's note: what changed and why. */
   note?: string | null;
+  /** Video edit data (scenes, subtitles) shown on the review timeline. Unvalidated input. */
+  video?: unknown;
 }
 
 export interface VariantDTO {
@@ -183,6 +187,8 @@ export interface RevisionDTO {
   authorUserId: number | null;
   authorWorkerId: number | null;
   note: string | null;
+  /** Video edit data from the agent: scenes and subtitles on the timeline. */
+  video: RevisionVideo | null;
   createdAt: string;
 }
 
@@ -262,6 +268,8 @@ export interface TaskContext {
   variant: VariantDTO | null;
   currentRevision: RevisionDTO | null;
   lastFeedback: string | null;
+  /** Video review: the variant's open timecoded notes (answer each with openpost.video.notes.resolve). */
+  videoNotes: VideoNoteDTO[];
 }
 
 export interface CreateTaskInput {
@@ -397,7 +405,10 @@ export interface WorkflowService {
   submitForReview(actor: Actor, variantId: number, opts?: { taskId?: number; comment?: string }): Promise<VariantDTO>;
   /** Human only. Approves the CURRENT revision (expectedRevisionId guards against approving something unseen). Creates the publish task at max(now, scheduledAt). */
   approve(actor: UserActor, variantId: number, expectedRevisionId: number, comment?: string): Promise<VariantDTO>;
-  /** Human only; comment required. Creates a revise task for this variant only. */
+  /**
+   * Human only. Creates a revise task for this variant only. The comment is required unless the
+   * variant has open video notes: they go into the task (instructions + payload.videoNoteIds).
+   */
   requestChanges(actor: UserActor, variantId: number, comment: string): Promise<VariantDTO>;
   /** Human only. redo=true → new generate task for this platform. */
   reject(actor: UserActor, variantId: number, opts?: { comment?: string; redo?: boolean }): Promise<VariantDTO>;
@@ -447,6 +458,11 @@ export interface MediaStorage {
   get(storagePath: string, range?: { start: number; end?: number }): Promise<{ stream: Readable; size: number }>;
   stat(storagePath: string): Promise<{ size: number } | null>;
   remove(storagePath: string): Promise<void>;
+  /**
+   * Absolute path of a stored file on this machine, for tools that need a real file (ffmpeg).
+   * Local disk only; a remote storage leaves it out and video processing is skipped.
+   */
+  localPath?(storagePath: string): string;
 }
 
 export interface UploadSlot {
@@ -471,7 +487,24 @@ export interface MediaDTO {
   url: string; // /media/<id>
   previewUrl: string | null;
   generationPrompt: string | null;
+  /** video/audio: what ffmpeg found (null until processed, or for images). */
+  av: MediaAvSummary | null;
   createdAt: string;
+}
+
+export interface MediaAvSummary {
+  status: "running" | "done" | "failed";
+  error: string | null;
+  durationSec: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  hasVideo: boolean | null;
+  hasAudio: boolean | null;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  /** Filmstrip sprite at GET /media/<id>/storyboard: tile i = frame at i × intervalSec. */
+  storyboard: { intervalSec: number; count: number; cols: number; rows: number; tileW: number; tileH: number } | null;
 }
 
 export interface MediaService {

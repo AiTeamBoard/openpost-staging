@@ -2,6 +2,11 @@ import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Au
 import type { ActorType } from "./enums.js";
 import { PostVariantModel } from "./PostVariant.js";
 
+export interface RevisionVideo {
+  scenes: Array<{ start: number; end: number; label: string }>;
+  subtitles: Array<{ start: number; end: number; text: string }>;
+}
+
 /** Immutable version of a variant's content. Never updated after insert. */
 @Table({ tableName: "variant_revisions", timestamps: true, updatedAt: false, underscored: true })
 export class VariantRevisionModel extends Model {
@@ -37,6 +42,10 @@ export class VariantRevisionModel extends Model {
 
   @Column({ type: DataType.BIGINT, allowNull: true, field: "author_worker_id" })
   declare authorWorkerId: number | null;
+
+  /** Video edit data from the agent: {scenes: [{start, end, label}], subtitles: [{start, end, text}]}. */
+  @Column({ type: DataType.JSON, allowNull: true })
+  declare video: RevisionVideo | null;
 
   /** Agent's note on what changed. */
   @Column({ type: DataType.TEXT, allowNull: true })

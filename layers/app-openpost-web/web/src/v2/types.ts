@@ -124,6 +124,8 @@ export const REVIEW_ACTIONS = [
   "generation_returned",
   "scheduled",
   "unschedule_requested",
+  "note_resolved",
+  "note_reopened",
 ] as const;
 export type ReviewAction = (typeof REVIEW_ACTIONS)[number];
 
@@ -202,7 +204,14 @@ export interface RevisionDTO {
   authorUserId: number | null;
   authorWorkerId: number | null;
   note: string | null;
+  /** Video edit data from the agent (seconds). */
+  video?: RevisionVideo | null;
   createdAt: string;
+}
+
+export interface RevisionVideo {
+  scenes: Array<{ start: number; end: number; label: string }>;
+  subtitles: Array<{ start: number; end: number; text: string }>;
 }
 
 export interface ReviewEventDTO {
@@ -269,7 +278,21 @@ export interface MediaDTO {
   url: string;
   previewUrl: string | null;
   generationPrompt: string | null;
+  /** video / audio, once ffmpeg processed it. */
+  av?: MediaAv | null;
   createdAt: string;
+}
+
+export interface MediaAv {
+  status: "running" | "done" | "failed";
+  error: string | null;
+  durationSec: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  hasVideo: boolean | null;
+  hasAudio: boolean | null;
+  storyboard: { url: string; intervalSec: number; count: number; cols: number; rows: number; tileW: number; tileH: number } | null;
 }
 
 // ---- UI-only shapes ----------------------------------------------------------------------

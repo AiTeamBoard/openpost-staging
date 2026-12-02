@@ -9,6 +9,7 @@ import { PublicationModel } from "./Publication.js";
 import { ReviewEventModel } from "./ReviewEvent.js";
 import { RubricModel } from "./Rubric.js";
 import { VariantRevisionModel } from "./VariantRevision.js";
+import { VideoNoteModel } from "./VideoNote.js";
 
 /**
  * Models with an adminizer section (/admin). The UI reaches all models through graphql/v2
@@ -30,6 +31,7 @@ const OPENPOST_INTERNAL_MODELS = [
   AgentTaskModel,
   VariantRevisionModel,
   ReviewEventModel,
+  VideoNoteModel,
 ];
 
 export const ALL_OPENPOST_MODELS = [...OPENPOST_ADMIN_MODELS, ...OPENPOST_INTERNAL_MODELS];

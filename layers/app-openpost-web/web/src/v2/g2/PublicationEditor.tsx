@@ -4,7 +4,7 @@
  */
 import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
-import { ArrowLeft, CalendarClock, History as HistoryIcon, Loader2, MessageSquare, Plus, Eye } from "lucide-react";
+import { ArrowLeft, CalendarClock, Clapperboard, History as HistoryIcon, Loader2, MessageSquare, Plus, Eye } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,8 @@ import { G2Page, useReloadShell } from "./G2Page";
 import { HistoryPanel } from "./HistoryPanel";
 import { DiscussionPanel, PublishResult, ScheduledBanner, SchedulePassedNote } from "./Panels";
 import { ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
+import { hasVideo, VideoReview } from "./video/VideoReview";
+import { VIDEO_FIRST } from "./video/platform";
 
 // ---- drafts ------------------------------------------------------------------------------
 
@@ -89,10 +91,15 @@ function collectMedia(pub: GPublication): Record<number, GMedia> {
   return map;
 }
 
-function setUrlVariant(variantId: number) {
+function setUrlVariant(variantId: number, video: boolean) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   url.searchParams.set("variant", String(variantId));
+  if (video) url.searchParams.set("video", "1");
+  else {
+    url.searchParams.delete("video");
+    url.searchParams.delete("t");
+  }
   window.history.replaceState(window.history.state, "", url.toString());
 }
 
@@ -112,7 +119,7 @@ export function PublicationEditorPage({ server }: { server: V2ServerProps }) {
   );
 }
 
-type RightTab = "preview" | "discussion" | "history";
+type RightTab = "preview" | "discussion" | "history" | "video";
 
 function PublicationEditor({ server, projectId, publicationId }: { server: V2ServerProps; projectId: number; publicationId: number }) {
   const reloadShell = useReloadShell();
@@ -125,7 +132,19 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   const [activeId, setActiveId] = React.useState<number | null>(numParam(server.query.variant));
   const [drafts, setDrafts] = React.useState<Record<number, Draft>>({});
   const [knownMedia, setKnownMedia] = React.useState<Record<number, GMedia>>({});
-  const [rightTab, setRightTab] = React.useState<RightTab>(server.query.tab === "history" ? "history" : "preview");
+  const [rightTab, setRightTabState] = React.useState<RightTab>(
+    server.query.video === "1" ? "video" : server.query.tab === "history" ? "history" : "preview",
+  );
+  /** The human picked a tab (or the link did): don't switch to «Видео» on their behalf. */
+  const tabChosen = React.useRef(server.query.video != null || server.query.tab != null);
+  const setRightTab = React.useCallback((t: RightTab) => {
+    tabChosen.current = true;
+    setRightTabState(t);
+  }, []);
+  const initialTime = React.useMemo(() => {
+    const t = Number(Array.isArray(server.query.t) ? server.query.t[0] : server.query.t);
+    return Number.isFinite(t) && t >= 0 ? t : null;
+  }, [server.query.t]);
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
   const [addOpen, setAddOpen] = React.useState(false);
 
@@ -174,8 +193,8 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   }, [load, projectId]);
 
   React.useEffect(() => {
-    if (activeId !== null) setUrlVariant(activeId);
-  }, [activeId]);
+    if (activeId !== null) setUrlVariant(activeId, rightTab === "video");
+  }, [activeId, rightTab]);
 
   // Warn before leaving with unsaved edits.
   const anyDirty = Object.values(drafts).some(isDirty);
@@ -318,6 +337,12 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           onKnownMedia={(list) => setKnownMedia((m) => ({ ...m, ...Object.fromEntries(list.map((x) => [x.id, x])) }))}
           rightTab={rightTab}
           setRightTab={setRightTab}
+          initialTime={initialTime}
+          reload={() => load({ silent: true })}
+          // Shorts / TikTok / Reels: the post is the video — open its review first (unless a tab was picked).
+          autoVideo={() => {
+            if (!tabChosen.current) setRightTabState("video");
+          }}
           mode={mode}
           setMode={setMode}
           userNames={userNames}
@@ -364,6 +389,9 @@ interface WorkspaceProps {
   onKnownMedia: (m: GMedia[]) => void;
   rightTab: RightTab;
   setRightTab: (t: RightTab) => void;
+  initialTime: number | null;
+  reload: () => Promise<void>;
+  autoVideo: () => void;
   mode: PreviewMode;
   setMode: (m: PreviewMode) => void;
   userNames: Record<number, string>;
@@ -386,6 +414,9 @@ function VariantWorkspace({
   onKnownMedia,
   rightTab,
   setRightTab,
+  initialTime,
+  reload,
+  autoVideo,
   mode,
   setMode,
   userNames,
@@ -393,6 +424,12 @@ function VariantWorkspace({
   fromReview,
   act,
 }: WorkspaceProps) {
+  const withVideo = hasVideo(variant);
+  const openNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open").length;
+  React.useEffect(() => {
+    if (withVideo && VIDEO_FIRST.has(networkOf(variant))) autoVideo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per variant (the workspace is keyed by it)
+  }, [withVideo]);
   const value = draft?.value ?? baseOf(variant);
   const dirty = isDirty(draft);
   const stale = dirty && draft!.baseRevisionId !== variant.currentRevisionId;
@@ -437,8 +474,48 @@ function VariantWorkspace({
       { forceVariant: variant.id, success: `Ревизия ${r.number} возвращена как новая` },
     );
 
+  const tabs = (
+    <Segmented<RightTab>
+      label="Правая панель"
+      value={rightTab === "video" && !withVideo ? "preview" : rightTab}
+      onChange={setRightTab}
+      items={[
+        { value: "preview", label: <><Eye className="h-3.5 w-3.5" aria-hidden />Предпросмотр</> },
+        ...(withVideo
+          ? [{
+              value: "video" as RightTab,
+              label: (
+                <>
+                  <Clapperboard className="h-3.5 w-3.5" aria-hidden />
+                  Видео
+                  {openNotes > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{openNotes}</span>}
+                </>
+              ),
+            }]
+          : []),
+        {
+          value: "discussion",
+          label: <><MessageSquare className="h-3.5 w-3.5" aria-hidden />Обсуждение</>,
+        },
+        { value: "history", label: <><HistoryIcon className="h-3.5 w-3.5" aria-hidden />История</> },
+      ]}
+    />
+  );
+
   return (
     <>
+      {rightTab === "video" && withVideo ? (
+        <VideoReview
+          variant={variant}
+          projectId={projectId}
+          network={network}
+          userNames={userNames}
+          workerNames={workerNames}
+          initialTime={initialTime}
+          reload={reload}
+          header={tabs}
+        />
+      ) : (
       <div className="grid flex-1 gap-0 lg:grid-cols-2">
         {/* left: editor */}
         <div className="space-y-4 border-b p-4 lg:border-b-0 lg:border-r">
@@ -535,22 +612,8 @@ function VariantWorkspace({
 
         {/* right: preview / discussion / history */}
         <div className="space-y-4 bg-muted/30 p-4">
-          <div className="flex justify-center">
-            <Segmented<RightTab>
-              label="Правая панель"
-              value={rightTab}
-              onChange={setRightTab}
-              items={[
-                { value: "preview", label: <><Eye className="h-3.5 w-3.5" aria-hidden />Предпросмотр</> },
-                {
-                  value: "discussion",
-                  label: <><MessageSquare className="h-3.5 w-3.5" aria-hidden />Обсуждение</>,
-                },
-                { value: "history", label: <><HistoryIcon className="h-3.5 w-3.5" aria-hidden />История</> },
-              ]}
-            />
-          </div>
-          {rightTab === "preview" && (
+          <div className="flex justify-center">{tabs}</div>
+          {(rightTab === "preview" || (rightTab === "video" && !withVideo)) && (
             <PostPreviewPanel
               network={network}
               content={value.content}
@@ -582,6 +645,7 @@ function VariantWorkspace({
           )}
         </div>
       </div>
+      )}
 
       <ApprovalBar
         // Remount on a new revision: a stale confirm dialog must not approve what the human has not seen.
@@ -599,6 +663,7 @@ function VariantWorkspace({
         dirty={dirty && editable}
         now={now}
         hotkeys={fromReview}
+        openNotes={openNotes}
         onApprove={({ variantId, expectedRevisionId }) =>
           act(() => mutations.approve(variantId, expectedRevisionId), { success: `${name}: утверждено`, decided: variantId })
         }

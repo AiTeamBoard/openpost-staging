@@ -35,6 +35,10 @@ export function createLocalDiskStorage(root: string = process.env.MEDIA_ROOT ?? 
   }
 
   return {
+    localPath(storagePath: string): string {
+      return resolveSafe(storagePath);
+    },
+
     async put(storagePath: string, body: Readable, opts: { maxBytes: number }): Promise<StoredFile> {
       const full = resolveSafe(storagePath);
       await mkdir(path.dirname(full), { recursive: true });

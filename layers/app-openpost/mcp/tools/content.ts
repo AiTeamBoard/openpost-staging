@@ -55,6 +55,7 @@ function revisionOf(p: Params, prefix = ""): RevisionInput {
     title: str(p, "title", { nullable: true, max: 500 }) ?? null,
     mediaIds: intList(p, "mediaIds") ?? [],
     note: str(p, "note", { nullable: true }) ?? null,
+    video: p.video,
   };
 }
 
@@ -92,6 +93,33 @@ const revisionProps = {
     description: "Media ids (from `openpost.content.media.uploadSlot` after the PUT) in display order.",
   },
   note: { type: ["string", "null"], description: "Your note to the reviewer: what you did / changed and why." },
+  video: {
+    type: ["object", "null"],
+    description:
+      "Video posts: edit data shown on the reviewer's timeline, times in seconds. `scenes` let the human say «scene 3», " +
+      "`subtitles` are checked against the picture. Omit on a text-only edit to keep the previous ones.",
+    properties: {
+      scenes: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { start: { type: "number", minimum: 0 }, end: { type: "number", minimum: 0 }, label: { type: "string" } },
+          required: ["start", "end", "label"],
+          additionalProperties: false,
+        },
+      },
+      subtitles: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { start: { type: "number", minimum: 0 }, end: { type: "number", minimum: 0 }, text: { type: "string" } },
+          required: ["start", "end", "text"],
+          additionalProperties: false,
+        },
+      },
+    },
+    additionalProperties: false,
+  },
 };
 
 const variantItemSchema = {
@@ -254,8 +282,8 @@ export const contentTools: IMcpTool[] = [
       const content = contentParam(p);
       const title = str(p, "title", { nullable: true, max: 500 });
       const mediaIds = intList(p, "mediaIds");
-      if (content === undefined && title === undefined && mediaIds === undefined) {
-        throw invalid("Nothing to change: give content, title or mediaIds");
+      if (content === undefined && title === undefined && mediaIds === undefined && p.video === undefined) {
+        throw invalid("Nothing to change: give content, title, mediaIds or video");
       }
       const current = await currentRevisionOf(actor, variantId);
       return writeRevision(
@@ -266,6 +294,7 @@ export const contentTools: IMcpTool[] = [
           title: title === undefined ? current.title : title,
           mediaIds: mediaIds ?? current.mediaIds,
           note: str(p, "note", { nullable: true }) ?? null,
+          video: p.video,
         },
         { taskId: int(p, "taskId") ?? undefined, submit: bool(p, "submit") ?? false, comment: str(p, "comment", { nullable: true }) },
       );
@@ -296,7 +325,7 @@ export const contentTools: IMcpTool[] = [
     name: "openpost.content.media.uploadSlot",
     group: GROUP,
     description:
-      "Reserve an upload for one file (image/video/pdf) and get `uploadUrl`. The file bytes are NOT sent in JSON or " +
+      "Reserve an upload for one file (image/video/audio/pdf) and get `uploadUrl`. The file bytes are NOT sent in JSON or " +
       "through MCP: send them with an HTTP `PUT <OpenPost base URL><uploadUrl>` (e.g. `/api/agent/v1/uploads/42` on " +
       "the same host as /mcp), with the same `Authorization: Bearer <your opw_ key>` header, `Content-Type` equal to " +
       "`mimeType`, and the raw bytes as the body. Example: `curl -X PUT -H \"Authorization: Bearer $KEY\" " +
@@ -409,7 +438,9 @@ export const contentTools: IMcpTool[] = [
   defineTool({
     name: "openpost.content.media.get",
     group: GROUP,
-    description: "One media file: name, kind, mimeType, size, status (`pending` until the PUT arrives, then `ready`), url.",
+    description:
+      "One media file: name, kind, mimeType, size, status (`pending` until the PUT arrives, then `ready`), url. " +
+      "Video / audio also get `av` once processed: durationSec, width, height, fps, hasAudio (see `openpost.video.probe`).",
     inputSchema: {
       type: "object",
       properties: { mediaId: idSchema("Media") },
@@ -429,7 +460,7 @@ export const contentTools: IMcpTool[] = [
       type: "object",
       properties: {
         projectId: idSchema("Project"),
-        kind: { type: "string", enum: [...MEDIA_KINDS], description: "image | video | other." },
+        kind: { type: "string", enum: [...MEDIA_KINDS], description: "image | video | audio | other." },
         ...pagingSchema,
       },
       required: ["projectId"],

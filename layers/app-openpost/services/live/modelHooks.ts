@@ -9,6 +9,7 @@ import { PublicationModel } from "../../models/Publication.js";
 import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { VariantRevisionModel } from "../../models/VariantRevision.js";
+import { VideoNoteModel } from "../../models/VideoNote.js";
 import { liveBus, type LiveBus, type LiveEntity } from "./bus.js";
 
 /**
@@ -40,6 +41,8 @@ function targets(): Target[] {
     { model: PostVariantModel, entity: "variant" },
     { model: VariantRevisionModel, entity: "revision" },
     { model: ReviewEventModel, entity: "review" },
+    // video notes are part of the review: same refetch as the journal
+    { model: VideoNoteModel, entity: "review" },
     { model: MediaFileModel, entity: "media" },
     { model: AgentTaskModel, entity: "task" },
     { model: ContentPlanModel, entity: "plan" },

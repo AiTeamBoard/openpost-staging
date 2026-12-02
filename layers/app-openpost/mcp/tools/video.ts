@@ -1,0 +1,201 @@
+import type { IMcpTool } from "@nodeknit/app-mcp";
+import { VIDEO_NOTE_STATUSES } from "../../models/enums.js";
+import { avMetaOf } from "../../services/video/processor.js";
+import { AccountModel } from "../../models/Account.js";
+import { MediaFileModel } from "../../models/MediaFile.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
+import type { Actor } from "../../services/workflow/contracts.js";
+import { defineTool, enumList, idSchema, int, invalid, oneOf, service, str, type Params } from "../util.js";
+
+/**
+ * Video review, the agent's side: read the human's timecoded notes (with frames and insert files),
+ * answer each one after making the new revision, look at frames of a video, get its parameters.
+ * Notes are placed and reopened only by a human (GraphQL).
+ */
+
+const GROUP = "openpost.video";
+const GROUP_DESCRIPTION =
+  "Video review. A human watches a video variant and leaves timecoded notes: `comment` (what to change at " +
+  "startSec–endSec) or inserts — `text`, `image`, `audio` with position/style in `props` (x, y = centre of the box in % " +
+  "of the frame, w = width in %, fontSize in % of the frame height). «Changes requested» hands you the open notes in the " +
+  "revise task (`videoNotes` in the task context). Edit the video yourself, upload it, write the new revision, then " +
+  "answer EVERY note with `openpost.video.notes.resolve` (done, or declined with the reason), then submit.";
+
+function seconds(p: Params, key: string): number | null | undefined {
+  const value = p[key];
+  if (value === undefined || value === null) return value as null | undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw invalid(`${key} must be seconds ≥ 0`);
+  return value;
+}
+
+export const videoTools: IMcpTool[] = [
+  defineTool({
+    name: "openpost.video.notes.list",
+    group: GROUP,
+    groupDescription: GROUP_DESCRIPTION,
+    description:
+      "Notes on a video variant, by time. Each: id, kind (comment | text | image | audio), startSec, endSec (null = a " +
+      "point), text, props, `asset` (the insert's file: url, mimeType, av.durationSec), status (open | done | declined), " +
+      "thread (the conversation), `frameUrl` / `endFrameUrl` (JPEG of the video at the note — GET with your key to see " +
+      "what the human means), revisionNumber (which version it was placed on). Default: open notes only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        variantId: idSchema("Variant"),
+        status: {
+          type: "array",
+          items: { type: "string", enum: [...VIDEO_NOTE_STATUSES] },
+          description: "Statuses to return; default [\"open\"]. Pass all three for the full history.",
+        },
+      },
+      required: ["variantId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const status = enumList(p, "status", VIDEO_NOTE_STATUSES) ?? ["open"];
+      return { notes: await service("videoNotes").list(actor, int(p, "variantId", { required: true }), { status }) };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.video.notes.resolve",
+    group: GROUP,
+    description:
+      "Answer one note after writing the new revision (`content.variants.upsert` with the new video, before submit): " +
+      "`done` (reply optional: what you did) or `declined` (reply required: why not — e.g. «the source clip is only 2 s»). " +
+      "If your edit moved this moment, give `newStartSec` / `newEndSec` in the new video so the reviewer jumps to the " +
+      "right place. `revisionId` defaults to the variant's current revision. Only while you hold the variant's task.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        noteId: idSchema("Note"),
+        status: { type: "string", enum: ["done", "declined"] },
+        reply: { type: "string", description: "Your answer to the reviewer (required for declined)." },
+        revisionId: { ...idSchema("Revision"), description: "The new revision that addresses the note (default: current)." },
+        newStartSec: { type: "number", minimum: 0, description: "Where the moment starts in the new video, seconds." },
+        newEndSec: { type: "number", minimum: 0, description: "Where it ends in the new video, seconds." },
+      },
+      required: ["noteId", "status"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("videoNotes").resolve(actor, int(p, "noteId", { required: true }), {
+        status: oneOf(p, "status", ["done", "declined"] as const, { required: true })!,
+        reply: str(p, "reply", { nullable: true }) ?? null,
+        revisionId: int(p, "revisionId") ?? null,
+        newStartSec: seconds(p, "newStartSec") ?? null,
+        newEndSec: seconds(p, "newEndSec") ?? null,
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.video.notes.reply",
+    group: GROUP,
+    description: "A question or remark in a note's thread without closing it (e.g. «which logo — top left or the watermark?»).",
+    inputSchema: {
+      type: "object",
+      properties: { noteId: idSchema("Note"), text: { type: "string" } },
+      required: ["noteId", "text"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("videoNotes").reply(actor, int(p, "noteId", { required: true }), str(p, "text", { required: true }));
+    },
+  }),
+
+  defineTool({
+    name: "openpost.video.frame",
+    group: GROUP,
+    description:
+      "URL of a JPEG frame of a video at `t` seconds (GET it with your `Authorization` header). Use it to check your " +
+      "edit or to see the context of a note. `width` 160 / 320 / 640 / 1280 (nearest is used).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mediaId: idSchema("Media (video)"),
+        t: { type: "number", minimum: 0, description: "Time, seconds." },
+        width: { type: "integer", enum: [160, 320, 640, 1280], default: 640 },
+      },
+      required: ["mediaId", "t"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const media = await service("media").get(actor, int(p, "mediaId", { required: true }));
+      if (media.kind !== "video") throw invalid("mediaId must be a video");
+      const t = seconds(p, "t");
+      if (t == null) throw invalid("t is required");
+      const width = typeof p.width === "number" ? p.width : 640;
+      return { mediaId: media.id, t, url: `/media/${media.id}/frame?t=${t.toFixed(2)}&w=${width}`, method: "GET" };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.video.probe",
+    group: GROUP,
+    description:
+      "Parameters of a video / audio file found by ffmpeg: durationSec, width, height, fps, hasAudio, codecs, " +
+      "the storyboard layout, and `checks` for the variant's platform when `variantId` is given (duration limit, 9:16). " +
+      "`status: running` → processing is still going, ask again in a few seconds.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mediaId: idSchema("Media"),
+        variantId: { ...idSchema("Variant"), description: "Check against this variant's platform limits." },
+      },
+      required: ["mediaId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const media = await service("media").get(actor, int(p, "mediaId", { required: true }));
+      if (media.kind !== "video" && media.kind !== "audio") throw invalid("mediaId must be a video or audio file");
+      const row = await MediaFileModel.findByPk(media.id, { attributes: ["id", "metadata"] });
+      const av = avMetaOf(row?.metadata);
+      const { waveform: _w, ...rest } = av ?? ({} as Record<string, unknown>);
+      let checks: Array<{ ok: boolean; message: string }> = [];
+      const variantId = int(p, "variantId");
+      if (variantId && av?.status === "done") {
+        const network = await networkOfVariant(actor, variantId);
+        checks = platformChecks(network, av.durationSec ?? 0, av.width ?? null, av.height ?? null);
+      }
+      return { mediaId: media.id, kind: media.kind, mimeType: media.mimeType, size: media.size, av: av ? rest : null, checks };
+    },
+  }),
+];
+
+/** The platform of a variant (access-checked through its publication). */
+async function networkOfVariant(actor: Actor, variantId: number): Promise<string | null> {
+  const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId"] });
+  if (!row) throw invalid("variantId: no such variant");
+  const publication = await service("workflow").getPublication(actor, Number(row.publicationId));
+  const accountId = publication.variants.find((v) => v.id === variantId)?.accountId;
+  if (accountId == null) return null;
+  const account = await AccountModel.findByPk(accountId, { attributes: ["id", "socialNetwork"] });
+  return account?.socialNetwork ?? null;
+}
+
+/** Rough limits of vertical-video platforms; the UI shows the same (web: v2/g2/video/platform.ts). */
+export const VIDEO_LIMITS: Record<string, { maxSec: number; vertical: boolean; label: string }> = {
+  youtube: { maxSec: 180, vertical: true, label: "YouTube Shorts" },
+  tiktok: { maxSec: 600, vertical: true, label: "TikTok" },
+  instagram: { maxSec: 180, vertical: true, label: "Reels" },
+  vk: { maxSec: 180, vertical: true, label: "VK Клипы" },
+  telegram: { maxSec: 60, vertical: false, label: "Telegram (кружок до 60 с)" },
+};
+
+export function platformChecks(network: string | null, durationSec: number, width: number | null, height: number | null) {
+  const limit = network ? VIDEO_LIMITS[network] : undefined;
+  if (!limit) return [];
+  const checks: Array<{ ok: boolean; message: string }> = [];
+  if (network !== "telegram") {
+    checks.push({
+      ok: durationSec <= limit.maxSec,
+      message: `${limit.label}: длительность ${Math.round(durationSec)} с (максимум ${limit.maxSec} с)`,
+    });
+  }
+  if (limit.vertical && width && height) {
+    const ratio = width / height;
+    checks.push({ ok: Math.abs(ratio - 9 / 16) < 0.02, message: `${limit.label}: соотношение ${width}×${height} (нужно 9:16)` });
+  }
+  return checks;
+}

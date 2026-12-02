@@ -94,6 +94,14 @@ You write social-media posts; **humans approve them**; you publish what they app
 3. Use \`mediaId\` in \`mediaIds\` (publications.create, variants.upsert, media.attach) or as \`screenshotMediaId\`.
 One PUT per slot; the slot expires in an hour. Reuse existing files via \`openpost.content.media.list\`.
 
+## Video posts and video review
+- Upload the video (\`mimeType\` video/mp4…) like any media; OpenPost measures it (duration, size, fps) and makes a filmstrip and a sound wave for the reviewer. \`openpost.video.probe\` { mediaId, variantId } shows the parameters and platform checks (Shorts ≤ 3 min, 9:16…).
+- Pass \`video: { scenes: [{start, end, label}], subtitles: [{start, end, text}] }\` (seconds) with the revision: the reviewer sees them on the timeline.
+- The human leaves **timecoded notes**: \`comment\` (what to change at startSec–endSec) or inserts \`text\` / \`image\` / \`audio\` with \`props\` (x, y = centre in % of the frame, w = width %, fontSize = % of frame height, color, background, bold; audio: audioMode overlay | replace | duck, duckDb, volume). Inserts are the human's wish with exact place and time — follow them unless you can't.
+- A **revise** task of a video variant carries the open notes in \`videoNotes\` (also \`openpost.video.notes.list\`). Each has \`frameUrl\` (GET with your key) and the insert file in \`asset.url\`.
+- Revise loop: edit the video → upload → \`content.variants.upsert\` { variantId, taskId, mediaIds: [new video], note } (no submit yet) → \`openpost.video.notes.resolve\` for **every** note (done / declined + reply; newStartSec/newEndSec when your edit moved the moment) → \`openpost.review.submit\` { variantId, taskId }. Questions → \`openpost.video.notes.reply\`.
+- \`openpost.video.frame\` { mediaId, t } gives a frame URL to check your result.
+
 ## Overview
 \`openpost.overview.publications.list\` / \`variants.list\` (filter by status, needsHuman); \`openpost.content.variants.history\` for revisions and the review journal.
 `;

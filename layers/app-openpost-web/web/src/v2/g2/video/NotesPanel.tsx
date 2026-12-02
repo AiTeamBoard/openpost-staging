@@ -1,0 +1,639 @@
+import * as React from "react";
+import {
+  Bot,
+  Check,
+  CornerDownRight,
+  Image as ImageIcon,
+  Loader2,
+  MessageSquare,
+  Music,
+  Pencil,
+  RotateCcw,
+  Send,
+  Trash2,
+  Type,
+  User,
+  X,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { formatAgo } from "@/v2/format";
+import type { AudioMode, GMedia, GVideoNote, VideoNoteKind, VideoNoteProps } from "../api";
+import { MediaPicker } from "../MediaPicker";
+import { NativeSelect, Segmented } from "../ui";
+import { formatRange, formatTime, parseTime } from "./time";
+
+/** A note being placed or edited (id null = new). */
+export interface NoteDraft {
+  id: number | null;
+  kind: VideoNoteKind;
+  startSec: number;
+  endSec: number | null;
+  text: string;
+  assetMediaId: number | null;
+  asset: GMedia | null;
+  props: VideoNoteProps;
+}
+
+export const KIND_META: Record<VideoNoteKind, { label: string; icon: typeof MessageSquare; tone: string }> = {
+  comment: { label: "Замечание", icon: MessageSquare, tone: "text-violet-700 dark:text-violet-300" },
+  text: { label: "Текст", icon: Type, tone: "text-sky-700 dark:text-sky-300" },
+  image: { label: "Фото", icon: ImageIcon, tone: "text-emerald-700 dark:text-emerald-300" },
+  audio: { label: "Аудио", icon: Music, tone: "text-orange-700 dark:text-orange-300" },
+};
+
+export const DEFAULT_PROPS: Record<VideoNoteKind, VideoNoteProps> = {
+  comment: {},
+  text: { x: 50, y: 20, w: 80, fontSize: 5, color: "#ffffff", background: null, bold: true },
+  image: { x: 50, y: 50, w: 30, fullFrame: false },
+  audio: { volume: 1, audioMode: "overlay" },
+};
+
+const AUDIO_MODES: Array<{ value: AudioMode; label: string }> = [
+  { value: "overlay", label: "Поверх звука видео" },
+  { value: "duck", label: "Поверх, приглушить звук видео" },
+  { value: "replace", label: "Вместо звука видео" },
+];
+
+type Filter = "all" | "open" | "closed";
+
+export interface NotesPanelProps {
+  notes: GVideoNote[];
+  projectId: number;
+  selectedId: number | null;
+  /** The revision on screen; notes of other revisions are marked. */
+  viewedRevisionId: number | null;
+  /** Notes can be placed (viewing the current revision of a live variant). */
+  canEdit: boolean;
+  /** Why canEdit is false. */
+  readOnlyReason?: string | null;
+  draft: NoteDraft | null;
+  setDraft: (d: NoteDraft | null) => void;
+  onSaveDraft: () => Promise<void>;
+  /** Current playhead (for «взять текущее»). */
+  getTime: () => number;
+  duration: number;
+  onPick: (note: GVideoNote) => void;
+  onEdit: (note: GVideoNote) => void;
+  onDelete: (note: GVideoNote) => Promise<void>;
+  onReopen: (note: GVideoNote, comment: string) => Promise<void>;
+  onResolve: (note: GVideoNote, status: "done" | "declined", reply: string) => Promise<void>;
+  onReply: (note: GVideoNote, text: string) => Promise<void>;
+  onNew: (kind: VideoNoteKind) => void;
+  userNames: Record<number, string>;
+  workerNames: Record<number, string>;
+}
+
+export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps) {
+  const { notes, selectedId, draft, canEdit, onNew } = props;
+  const [filter, setFilter] = React.useState<Filter>("all");
+  const listRef = React.useRef<HTMLUListElement>(null);
+
+  const open = notes.filter((n) => n.status === "open").length;
+  const shown = notes.filter((n) => (filter === "all" ? true : filter === "open" ? n.status === "open" : n.status !== "open"));
+
+  React.useEffect(() => {
+    if (selectedId == null) return;
+    listRef.current?.querySelector(`[data-note="${selectedId}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
+
+  return (
+    <div className="flex min-h-0 flex-col rounded-lg border bg-card">
+      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+        <h2 className="text-sm font-semibold">
+          Метки <span className="font-normal text-muted-foreground">({notes.length}{open ? `, открыто ${open}` : ""})</span>
+        </h2>
+        <Segmented<Filter>
+          className="ml-auto"
+          label="Фильтр меток"
+          value={filter}
+          onChange={setFilter}
+          items={[
+            { value: "all", label: "Все" },
+            { value: "open", label: "Открытые" },
+            { value: "closed", label: "Решённые" },
+          ]}
+        />
+      </div>
+
+      {canEdit && !draft && (
+        <div className="flex flex-wrap gap-1 border-b px-3 py-2">
+          {(Object.keys(KIND_META) as VideoNoteKind[]).map((k) => {
+            const M = KIND_META[k];
+            return (
+              <Button key={k} type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onNew(k)}>
+                <M.icon className={cn("h-3.5 w-3.5", M.tone)} aria-hidden />
+                {k === "comment" ? "+ Замечание" : `+ ${M.label}`}
+                {k === "comment" && <kbd className="ml-1 rounded border px-1 text-[10px] text-muted-foreground">M</kbd>}
+                {k === "text" && <kbd className="ml-1 rounded border px-1 text-[10px] text-muted-foreground">T</kbd>}
+              </Button>
+            );
+          })}
+        </div>
+      )}
+      {!canEdit && props.readOnlyReason && <p className="border-b px-3 py-2 text-xs text-muted-foreground">{props.readOnlyReason}</p>}
+
+      {draft && <NoteEditor {...props} draft={draft} />}
+
+      <ul ref={listRef} className="min-h-0 flex-1 divide-y overflow-y-auto" aria-label="Список меток">
+        {shown.length === 0 && (
+          <li className="px-3 py-6 text-center text-sm text-muted-foreground">
+            {notes.length === 0
+              ? "Меток пока нет. Поставьте видео на паузу и нажмите M — замечание в этот момент, или выделите отрезок на таймлайне."
+              : "Нет меток с таким статусом."}
+          </li>
+        )}
+        {shown.map((n) => (
+          <NoteItem key={n.id} note={n} {...props} />
+        ))}
+      </ul>
+    </div>
+  );
+});
+
+// ---- one note ------------------------------------------------------------------------------
+
+function NoteItem({
+  note: n,
+  selectedId,
+  viewedRevisionId,
+  canEdit,
+  draft,
+  onPick,
+  onEdit,
+  onDelete,
+  onReopen,
+  onResolve,
+  onReply,
+  userNames,
+  workerNames,
+}: NotesPanelProps & { note: GVideoNote }) {
+  const M = KIND_META[n.kind];
+  const selected = n.id === selectedId;
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [mode, setMode] = React.useState<"reply" | "reopen" | "close" | null>(null);
+  const [text, setText] = React.useState("");
+  const [error, setError] = React.useState<string | null>(null);
+  const otherRevision = viewedRevisionId != null && n.revisionId != null && n.revisionId !== viewedRevisionId && n.resolvedRevisionId !== viewedRevisionId;
+  const editing = draft?.id === n.id;
+  const answered = n.thread.length > 0;
+
+  const who = (actorType: string, userId: number | null, workerId: number | null) =>
+    actorType === "agent" ? (workerId != null && workerNames[workerId]) || "агент" : (userId != null && userNames[userId]) || "человек";
+
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    setError(null);
+    try {
+      await fn();
+      setMode(null);
+      setText("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <li data-note={n.id} className={cn("px-3 py-2 text-sm", selected && "bg-sky-50 dark:bg-sky-950/40", editing && "opacity-50")}>
+      <div className="flex items-start gap-2">
+        <button
+          type="button"
+          onClick={() => onPick(n)}
+          className="flex min-w-0 flex-1 items-start gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={`${M.label} ${formatRange(n.startSec, n.endSec)}`}
+        >
+          <M.icon className={cn("mt-0.5 h-4 w-4 shrink-0", M.tone)} aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-mono text-xs tabular-nums text-sky-700 underline-offset-2 hover:underline dark:text-sky-300">
+                {formatRange(n.startSec, n.endSec)}
+              </span>
+              <StatusPill status={n.status} />
+              {otherRevision && n.revisionNumber && (
+                <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground" title="Поставлена на другой версии">
+                  v{n.revisionNumber}
+                </span>
+              )}
+            </span>
+            <span className="mt-0.5 block whitespace-pre-wrap break-words">{noteSummary(n)}</span>
+          </span>
+        </button>
+        {canEdit && n.status === "open" && !answered && !draft && (
+          <span className="flex shrink-0 gap-0.5">
+            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="Изменить метку" onClick={() => onEdit(n)}>
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-red-700 dark:text-red-300"
+              aria-label="Удалить метку"
+              disabled={busy !== null}
+              onClick={() => void run("delete", () => onDelete(n))}
+            >
+              {busy === "delete" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            </Button>
+          </span>
+        )}
+      </div>
+
+      {n.thread.length > 0 && (
+        <ol className="ml-6 mt-1.5 space-y-1 border-l pl-2">
+          {n.thread.map((m, i) => (
+            <li key={i} className="text-xs">
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                {m.actorType === "agent" ? <Bot className="h-3 w-3" aria-hidden /> : <User className="h-3 w-3" aria-hidden />}
+                {who(m.actorType, m.userId, m.workerId)} · {formatAgo(m.at, new Date())}
+                {m.status === "done" && <span className="text-emerald-700 dark:text-emerald-300">· сделано</span>}
+                {m.status === "declined" && <span className="text-red-700 dark:text-red-300">· не сделано</span>}
+                {m.status === "reopened" && <span className="text-amber-700 dark:text-amber-300">· переоткрыто</span>}
+              </span>
+              <p className="whitespace-pre-wrap break-words">{m.text}</p>
+            </li>
+          ))}
+          {n.newStartSec != null && (
+            <li className="text-[11px] text-muted-foreground">
+              <CornerDownRight className="mr-1 inline h-3 w-3" aria-hidden />в новой версии: {formatRange(n.newStartSec, n.newEndSec)}
+            </li>
+          )}
+        </ol>
+      )}
+
+      {/* actions */}
+      {canEdit && !draft && (
+        <div className="ml-6 mt-1 flex flex-wrap gap-1">
+          {n.status !== "open" && mode === null && (
+            <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-xs" onClick={() => setMode("reopen")}>
+              <RotateCcw className="h-3 w-3" aria-hidden />
+              Переоткрыть
+            </Button>
+          )}
+          {n.status === "open" && mode === null && (
+            <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-xs" onClick={() => setMode("close")}>
+              <Check className="h-3 w-3" aria-hidden />
+              Закрыть
+            </Button>
+          )}
+          {mode === null && (
+            <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-xs" onClick={() => setMode("reply")}>
+              <MessageSquare className="h-3 w-3" aria-hidden />
+              Ответить
+            </Button>
+          )}
+        </div>
+      )}
+      {mode && (
+        <form
+          className="ml-6 mt-1.5 grid gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (mode === "reply") {
+              if (!text.trim()) return;
+              void run("reply", () => onReply(n, text.trim()));
+            } else if (mode === "reopen") void run("reopen", () => onReopen(n, text.trim()));
+            else void run("close", () => onResolve(n, "done", text.trim()));
+          }}
+        >
+          <Textarea
+            autoFocus
+            rows={2}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={mode === "reopen" ? "Что не так (необязательно)" : mode === "close" ? "Почему закрываете (необязательно)" : "Сообщение агенту"}
+            className="text-xs"
+          />
+          {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
+          <div className="flex gap-1">
+            <Button type="submit" size="sm" className="h-7 text-xs" disabled={busy !== null || (mode === "reply" && !text.trim())}>
+              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+              {mode === "reopen" ? "Переоткрыть" : mode === "close" ? "Закрыть метку" : "Отправить"}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setMode(null)}>
+              Отмена
+            </Button>
+          </div>
+        </form>
+      )}
+      {error && !mode && <p role="alert" className="ml-6 text-xs text-red-700 dark:text-red-300">{error}</p>}
+    </li>
+  );
+}
+
+function StatusPill({ status }: { status: GVideoNote["status"] }) {
+  if (status === "open") return <span className="rounded-full bg-amber-100 px-1.5 text-[10px] text-amber-900 dark:bg-amber-950 dark:text-amber-200">открыта</span>;
+  if (status === "done") return <span className="rounded-full bg-emerald-100 px-1.5 text-[10px] text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">✓ сделано</span>;
+  return <span className="rounded-full bg-red-100 px-1.5 text-[10px] text-red-900 dark:bg-red-950 dark:text-red-200">✗ не сделано</span>;
+}
+
+export function noteSummary(n: Pick<GVideoNote, "kind" | "text" | "asset" | "props">): string {
+  const p = n.props;
+  if (n.kind === "comment") return n.text ?? "";
+  if (n.kind === "text") return `«${n.text ?? ""}»`;
+  if (n.kind === "image") return `${n.asset?.name ?? "фото"}${p.fullFrame ? " · на весь кадр" : ""}${n.text ? ` — ${n.text}` : ""}`;
+  const mode = p.audioMode === "replace" ? "вместо звука" : p.audioMode === "duck" ? `звук видео −${p.duckDb ?? 12} дБ` : "поверх";
+  return `${n.asset?.name ?? "аудио"} · ${mode}${n.text ? ` — ${n.text}` : ""}`;
+}
+
+// ---- editor --------------------------------------------------------------------------------
+
+function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId }: NotesPanelProps & { draft: NoteDraft }) {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [picker, setPicker] = React.useState(false);
+  const set = (patch: Partial<NoteDraft>) => setDraft({ ...draft, ...patch });
+  const setProps = (patch: VideoNoteProps) => setDraft({ ...draft, props: { ...draft.props, ...patch } });
+  const p = draft.props;
+  const needsRange = draft.kind === "text" || draft.kind === "image";
+  const needsAsset = draft.kind === "image" || draft.kind === "audio";
+
+  const problem =
+    draft.endSec != null && draft.endSec <= draft.startSec
+      ? "Конец должен быть позже начала"
+      : needsRange && draft.endSec == null
+        ? "Для вставки нужен отрезок: укажите конец"
+        : (draft.kind === "comment" || draft.kind === "text") && !draft.text.trim()
+          ? draft.kind === "comment"
+            ? "Напишите, что поменять"
+            : "Введите текст вставки"
+          : needsAsset && !draft.assetMediaId
+            ? draft.kind === "image"
+              ? "Выберите картинку"
+              : "Выберите аудиофайл"
+            : null;
+
+  const save = async () => {
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await onSaveDraft();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось сохранить");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="grid gap-2 border-b bg-muted/30 px-3 py-3"
+      aria-label={draft.id ? "Изменение метки" : "Новая метка"}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          setDraft(null);
+        }
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          void save();
+        }
+      }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold">{draft.id ? "Изменить метку" : "Новая метка"}</span>
+        {!draft.id && (
+          <Segmented<VideoNoteKind>
+            label="Вид метки"
+            value={draft.kind}
+            onChange={(kind) =>
+              setDraft({
+                ...draft,
+                kind,
+                props: DEFAULT_PROPS[kind],
+                assetMediaId: null,
+                asset: null,
+                endSec: draft.endSec ?? (kind === "text" || kind === "image" ? Math.min(duration, draft.startSec + 3) : null),
+              })
+            }
+            items={(Object.keys(KIND_META) as VideoNoteKind[]).map((k) => ({ value: k, label: KIND_META[k].label }))}
+          />
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <TimeField label="Начало" value={draft.startSec} onChange={(v) => set({ startSec: v ?? 0 })} onNow={() => set({ startSec: round1(getTime()) })} />
+        <TimeField
+          label={needsRange ? "Конец" : "Конец (необязательно)"}
+          value={draft.endSec}
+          optional={!needsRange}
+          onChange={(v) => set({ endSec: v })}
+          onNow={() => set({ endSec: round1(getTime()) })}
+        />
+      </div>
+
+      {(draft.kind === "comment" || draft.kind === "text") && (
+        <div className="grid gap-1">
+          <Label htmlFor="note-text" className="text-xs">
+            {draft.kind === "comment" ? "Что поменять" : "Текст на видео"}
+          </Label>
+          <Textarea
+            id="note-text"
+            autoFocus
+            rows={draft.kind === "comment" ? 3 : 2}
+            value={draft.text}
+            placeholder={draft.kind === "comment" ? "Например: убрать логотип в углу, кадр темноват" : "Скидка −20% до 31.12"}
+            onChange={(e) => set({ text: e.target.value })}
+          />
+          {draft.kind === "comment" && (
+            <p className="text-[11px] text-muted-foreground">
+              {p.x != null ? (
+                <>
+                  Точка на кадре: {Math.round(p.x)}% / {Math.round(p.y ?? 0)}%.{" "}
+                  <button type="button" className="underline" onClick={() => setDraft({ ...draft, props: {} })}>
+                    Убрать
+                  </button>
+                </>
+              ) : (
+                "Можно кликнуть по кадру, чтобы показать место."
+              )}
+            </p>
+          )}
+        </div>
+      )}
+
+      {draft.kind === "text" && (
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <RangeField label="Размер" value={p.fontSize ?? 5} min={2} max={15} step={0.5} suffix="% высоты" onChange={(v) => setProps({ fontSize: v })} />
+          <RangeField label="Ширина блока" value={p.w ?? 80} min={10} max={100} step={1} suffix="%" onChange={(v) => setProps({ w: v })} />
+          <label className="flex items-center gap-2">
+            Цвет
+            <input type="color" value={p.color ?? "#ffffff"} onChange={(e) => setProps({ color: e.target.value })} className="h-7 w-10 rounded border" />
+          </label>
+          <label className="flex items-center gap-2">
+            <Checkbox checked={p.background != null} onCheckedChange={(v) => setProps({ background: v === true ? "#000000" : null })} />
+            Фон
+            {p.background != null && (
+              <input type="color" value={p.background.slice(0, 7)} onChange={(e) => setProps({ background: e.target.value })} className="h-7 w-10 rounded border" />
+            )}
+          </label>
+          <label className="flex items-center gap-2">
+            <Checkbox checked={p.bold !== false} onCheckedChange={(v) => setProps({ bold: v === true })} />
+            Жирный
+          </label>
+          <span className="text-muted-foreground">Позиция: тяните блок на видео</span>
+        </div>
+      )}
+
+      {needsAsset && (
+        <div className="grid gap-1.5 text-xs">
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => setPicker(true)}>
+              {draft.kind === "image" ? <ImageIcon className="h-3.5 w-3.5" /> : <Music className="h-3.5 w-3.5" />}
+              {draft.asset ? "Заменить файл" : draft.kind === "image" ? "Выбрать картинку" : "Выбрать аудио"}
+            </Button>
+            <span className="truncate">{draft.asset?.name ?? "файл не выбран"}</span>
+            {draft.asset?.av?.durationSec ? <span className="text-muted-foreground">{formatTime(draft.asset.av.durationSec)}</span> : null}
+          </div>
+          {draft.kind === "image" && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center gap-2">
+                <Checkbox checked={!!p.fullFrame} onCheckedChange={(v) => setProps({ fullFrame: v === true, w: v === true ? 100 : 30 })} />
+                На весь кадр
+              </label>
+              {!p.fullFrame && <RangeField label="Ширина" value={p.w ?? 30} min={5} max={100} step={1} suffix="%" onChange={(v) => setProps({ w: v })} />}
+            </div>
+          )}
+          {draft.kind === "audio" && (
+            <div className="grid grid-cols-2 gap-2">
+              <NativeSelect aria-label="Как смешать со звуком видео" className="col-span-2 h-8 text-xs" value={p.audioMode ?? "overlay"} onChange={(e) => setProps({ audioMode: e.target.value as AudioMode, duckDb: e.target.value === "duck" ? (p.duckDb ?? 12) : undefined })}>
+                {AUDIO_MODES.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </NativeSelect>
+              <RangeField label="Громкость" value={Math.round((p.volume ?? 1) * 100)} min={0} max={200} step={5} suffix="%" onChange={(v) => setProps({ volume: v / 100 })} />
+              {p.audioMode === "duck" && <RangeField label="Приглушить" value={p.duckDb ?? 12} min={3} max={40} step={1} suffix=" дБ" onChange={(v) => setProps({ duckDb: v })} />}
+            </div>
+          )}
+          <Input value={draft.text} onChange={(e) => set({ text: e.target.value })} placeholder="Комментарий для агента (необязательно)" className="h-8 text-xs" />
+        </div>
+      )}
+
+      {error && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{error}</p>}
+      <div className="flex items-center gap-2">
+        <Button type="submit" size="sm" disabled={busy}>
+          {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />}
+          {draft.id ? "Сохранить" : "Поставить метку"}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(null)}>
+          <X aria-hidden />
+          Отмена
+        </Button>
+        <span className="ml-auto text-[11px] text-muted-foreground">Ctrl+Enter · Esc</span>
+      </div>
+
+      {needsAsset && (
+        <MediaPicker
+          projectId={projectId}
+          open={picker}
+          onOpenChange={setPicker}
+          selectedIds={draft.assetMediaId ? [draft.assetMediaId] : []}
+          kind={draft.kind === "image" ? "image" : "audio"}
+          single
+          title={draft.kind === "image" ? "Картинка для вставки" : "Аудио для вставки"}
+          onConfirm={(ids, known) => {
+            const asset = known.find((m) => m.id === ids[0]) ?? null;
+            set({ assetMediaId: ids[0] ?? null, asset });
+          }}
+        />
+      )}
+    </form>
+  );
+}
+
+function TimeField({
+  label,
+  value,
+  onChange,
+  onNow,
+  optional,
+}: {
+  label: string;
+  value: number | null;
+  onChange: (v: number | null) => void;
+  onNow: () => void;
+  optional?: boolean;
+}) {
+  const [text, setText] = React.useState(value == null ? "" : formatTime(value));
+  const [bad, setBad] = React.useState(false);
+  React.useEffect(() => {
+    setText(value == null ? "" : formatTime(value));
+    setBad(false);
+  }, [value]);
+  const id = React.useId();
+  return (
+    <div className="grid gap-1">
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
+      <div className="flex gap-1">
+        <Input
+          id={id}
+          value={text}
+          aria-invalid={bad}
+          placeholder={optional ? "точка" : "0:00.0"}
+          className={cn("h-8 font-mono text-xs", bad && "border-red-500")}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => {
+            if (!text.trim() && optional) return onChange(null);
+            const v = parseTime(text);
+            if (v == null) setBad(true);
+            else onChange(v);
+          }}
+        />
+        <Button type="button" variant="outline" size="sm" className="h-8 shrink-0 px-2 text-[11px]" onClick={onNow} title="Взять время плейхеда">
+          сейчас
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function RangeField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  suffix,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  suffix: string;
+  onChange: (v: number) => void;
+}) {
+  const id = React.useId();
+  return (
+    <div className="grid gap-0.5">
+      <label htmlFor={id} className="flex justify-between text-xs">
+        <span>{label}</span>
+        <span className="tabular-nums text-muted-foreground">
+          {value}
+          {suffix}
+        </span>
+      </label>
+      <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-sky-600" />
+    </div>
+  );
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;

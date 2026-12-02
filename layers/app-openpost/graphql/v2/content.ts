@@ -316,11 +316,10 @@ export const contentMutations: Record<string, Resolver> = {
   approveVariant: authed((actor, args) =>
     wf().approve(actor, id(args.variantId, "variantId"), id(args.expectedRevisionId, "expectedRevisionId"), str(args.comment, "comment", { nullable: true }) ?? undefined),
   ),
-  requestChanges: authed((actor, args) => {
-    const comment = str(args.comment, "comment")?.trim();
-    if (!comment) throw invalid("comment is required", { field: "comment" });
-    return wf().requestChanges(actor, id(args.variantId, "variantId"), comment);
-  }),
+  requestChanges: authed((actor, args) =>
+    // Empty comment: allowed when the variant has open video notes (the service checks).
+    wf().requestChanges(actor, id(args.variantId, "variantId"), str(args.comment, "comment", { nullable: true })?.trim() ?? ""),
+  ),
   rejectVariant: authed((actor, args) =>
     wf().reject(actor, id(args.variantId, "variantId"), {
       comment: str(args.comment, "comment", { nullable: true }) ?? undefined,

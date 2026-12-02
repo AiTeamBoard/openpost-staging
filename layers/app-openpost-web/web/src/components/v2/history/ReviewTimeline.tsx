@@ -21,6 +21,7 @@ import {
   Cog,
   X,
   type LucideIcon,
+  MessageSquareReply,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ActorType, ReviewEventDTO, RevisionDTO } from "@/v2/types";
@@ -45,6 +46,8 @@ const ACTION_ICONS: Record<string, LucideIcon> = {
   cancelled: Ban,
   scheduled: Clock,
   unschedule_requested: CalendarX2,
+  note_resolved: MessageSquareReply,
+  note_reopened: RotateCcw,
 };
 
 const ACTOR_ICONS: Record<ActorType, LucideIcon> = { user: User, agent: Bot, system: Cog };

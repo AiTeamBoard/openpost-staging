@@ -4,6 +4,7 @@ import { down as downV2, up as upV2 } from "./umzug/1764600000000_v2.js";
 import { down as downV3, up as upV3 } from "./umzug/1764700000000_v3_scheduling.js";
 import { down as downV5, up as upV5 } from "./umzug/1764800000000_v5_drop_legacy.js";
 import { down as downV6, up as upV6 } from "./umzug/1764900000000_v6_accounts.js";
+import { down as downV7, up as upV7 } from "./umzug/1765000000000_v7_video_notes.js";
 
 /**
  * The layer's schema. A model change needs a new migration here: ORM_ALTER=false, so nothing
@@ -15,4 +16,5 @@ export const migrations: Migration[] = [
   { name: "v3_scheduling", timestamp: 1764700000000, up: upV3, down: downV3 },
   { name: "v5_drop_legacy", timestamp: 1764800000000, up: upV5, down: downV5 },
   { name: "v6_accounts", timestamp: 1764900000000, up: upV6, down: downV6 },
+  { name: "v7_video_notes", timestamp: 1765000000000, up: upV7, down: downV7 },
 ];

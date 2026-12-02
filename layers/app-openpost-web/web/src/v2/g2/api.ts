@@ -63,7 +63,120 @@ export interface GVariant {
 export interface GVariantFull extends GVariant {
   revisions: GRevision[];
   events: GEvent[];
+  videoNotes: GVideoNote[];
 }
+
+// ---- video review ------------------------------------------------------------------------
+
+export type VideoNoteKind = "comment" | "text" | "image" | "audio";
+export type VideoNoteStatus = "open" | "done" | "declined";
+export type AudioMode = "overlay" | "replace" | "duck";
+
+export interface VideoNoteProps {
+  x?: number;
+  y?: number;
+  w?: number;
+  fullFrame?: boolean;
+  fontSize?: number;
+  color?: string;
+  background?: string | null;
+  bold?: boolean;
+  volume?: number;
+  audioMode?: AudioMode;
+  duckDb?: number;
+}
+
+export interface GVideoNoteMessage {
+  actorType: ActorType;
+  userId: number | null;
+  workerId: number | null;
+  text: string;
+  status: VideoNoteStatus | "reopened" | null;
+  revisionId: number | null;
+  at: string;
+}
+
+export interface GVideoNote {
+  id: number;
+  variantId: number;
+  revisionId: number | null;
+  revisionNumber: number | null;
+  mediaId: number | null;
+  kind: VideoNoteKind;
+  startSec: number;
+  endSec: number | null;
+  text: string | null;
+  assetMediaId: number | null;
+  asset: GMedia | null;
+  props: VideoNoteProps;
+  status: VideoNoteStatus;
+  reply: string | null;
+  resolvedRevisionId: number | null;
+  newStartSec: number | null;
+  newEndSec: number | null;
+  thread: GVideoNoteMessage[];
+  authorType: ActorType;
+  authorUserId: number | null;
+  authorWorkerId: number | null;
+  frameUrl: string | null;
+  endFrameUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VideoNoteInput {
+  kind?: VideoNoteKind;
+  startSec?: number;
+  endSec?: number | null;
+  text?: string | null;
+  assetMediaId?: number | null;
+  mediaId?: number | null;
+  props?: VideoNoteProps;
+}
+
+export interface GWaveform {
+  bucketSec: number;
+  peaks: number[];
+}
+
+/** Sound waves of the variant's media (all revisions), by media id. Fetched apart: they are bulky. */
+export function fetchWaveforms(variantId: number) {
+  return graphqlRequest<{ variant: { revisions: Array<{ media: Array<{ id: number; waveform: GWaveform | null }> }> } }>(
+    `query G2Waveforms($id: Int!) { variant(id: $id) { revisions { media { id waveform { bucketSec peaks } } } } }`,
+    { id: variantId },
+  ).then((d) => {
+    const out: Record<number, GWaveform> = {};
+    for (const r of d.variant.revisions) for (const m of r.media) if (m.waveform) out[m.id] = m.waveform;
+    return out;
+  });
+}
+
+export const videoNoteMutations = {
+  add: (variantId: number, input: VideoNoteInput) =>
+    graphqlRequest<{ addVideoNote: GVideoNote }>(
+      `mutation G2AddNote($variantId: Int!, $input: VideoNoteInput!) { addVideoNote(variantId: $variantId, input: $input) { ${VIDEO_NOTE} } }`,
+      { variantId, input },
+    ).then((d) => d.addVideoNote),
+  update: (id: number, input: VideoNoteInput) =>
+    graphqlRequest<{ updateVideoNote: GVideoNote }>(
+      `mutation G2UpdateNote($id: Int!, $input: VideoNoteInput!) { updateVideoNote(id: $id, input: $input) { ${VIDEO_NOTE} } }`,
+      { id, input },
+    ).then((d) => d.updateVideoNote),
+  remove: (id: number) => graphqlRequest(`mutation G2DeleteNote($id: Int!) { deleteVideoNote(id: $id) }`, { id }),
+  resolve: (id: number, status: "done" | "declined", reply?: string | null) =>
+    graphqlRequest(`mutation G2ResolveNote($id: Int!, $status: String!, $reply: String) { resolveVideoNote(id: $id, status: $status, reply: $reply) { id status } }`, {
+      id,
+      status,
+      reply: reply ?? null,
+    }),
+  reopen: (id: number, comment?: string | null) =>
+    graphqlRequest(`mutation G2ReopenNote($id: Int!, $comment: String) { reopenVideoNote(id: $id, comment: $comment) { id status } }`, {
+      id,
+      comment: comment ?? null,
+    }),
+  reply: (id: number, text: string) =>
+    graphqlRequest(`mutation G2ReplyNote($id: Int!, $text: String!) { replyVideoNote(id: $id, text: $text) { id } }`, { id, text }),
+};
 
 export interface GPublication {
   id: number;
@@ -88,15 +201,19 @@ export interface GWorker {
 
 // ---- fragments ---------------------------------------------------------------------------
 
-const MEDIA = `id projectId variantId name kind source mimeType size status url previewUrl generationPrompt createdAt`;
-const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId note createdAt media { ${MEDIA} }`;
+const MEDIA = `id projectId variantId name kind source mimeType size status url previewUrl generationPrompt createdAt
+  av { status error durationSec width height fps hasVideo hasAudio storyboard { url intervalSec count cols rows tileW tileH } }`;
+const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId note video createdAt media { ${MEDIA} }`;
+export const VIDEO_NOTE = `id variantId revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
+  props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
+  authorType authorUserId authorWorkerId frameUrl endFrameUrl createdAt updatedAt`;
 const ACCOUNT = `id name socialNetwork category url isActive`;
 const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status content mediaIds media { ${MEDIA} }
   scheduledAt effectiveScheduledAt currentRevisionId currentRevisionNumber currentRevision { ${REVISION} }
   approvedRevisionId approvedAt approvedByUserId externalUrl screenshotUrl publishedAt platformScheduledAt publishMode
   errorReason needsHuman openTaskId waitingSince`;
 const EVENT = `id variantId revisionId action fromStatus toStatus comment actorType userId workerId taskId data createdAt`;
-const VARIANT_FULL = `${VARIANT} revisions { ${REVISION} } events { ${EVENT} }`;
+const VARIANT_FULL = `${VARIANT} revisions { ${REVISION} } events { ${EVENT} } videoNotes { ${VIDEO_NOTE} }`;
 
 // ---- errors ------------------------------------------------------------------------------
 
@@ -194,7 +311,7 @@ export const mutations = {
       rev: expectedRevisionId,
     }),
   requestChanges: (variantId: number, comment: string) =>
-    graphqlRequest(`mutation G2Changes($variantId: Int!, $comment: String!) { requestChanges(variantId: $variantId, comment: $comment) { id status } }`, {
+    graphqlRequest(`mutation G2Changes($variantId: Int!, $comment: String) { requestChanges(variantId: $variantId, comment: $comment) { id status } }`, {
       variantId,
       comment,
     }),

@@ -144,10 +144,12 @@ export const REVIEW_ACTIONS = [
   "generation_returned", // generating → previous status when its task ended without a submit
   "scheduled", // queued on the platform for a time (agent) or in OpenPost's sender (system)
   "unschedule_requested", // human cancelled/revoked a scheduled post; agent must remove it from the platform
+  "note_resolved", // video note answered by the agent (done / declined) or closed by a human
+  "note_reopened", // human reopened a video note
 ] as const;
 export type ReviewAction = (typeof REVIEW_ACTIONS)[number];
 
-export const MEDIA_KINDS = ["image", "video", "other"] as const;
+export const MEDIA_KINDS = ["image", "video", "audio", "other"] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
 export const MEDIA_SOURCES = ["agent", "user"] as const;
@@ -168,3 +170,17 @@ export type ContentFormat = (typeof CONTENT_FORMATS)[number];
  */
 export const FEEDBACK_CHECKS = ["off", "daily", "twice_weekly", "weekly", "biweekly"] as const;
 export type FeedbackCheck = (typeof FEEDBACK_CHECKS)[number];
+
+// ---- video review: timecoded notes on a video variant (services/video) ---------------------
+
+/** comment = «what to change»; text / image / audio = an insert the human wants at that time. */
+export const VIDEO_NOTE_KINDS = ["comment", "text", "image", "audio"] as const;
+export type VideoNoteKind = (typeof VIDEO_NOTE_KINDS)[number];
+
+/** open → done (the agent did it) / declined (could not, explained why); a human may reopen. */
+export const VIDEO_NOTE_STATUSES = ["open", "done", "declined"] as const;
+export type VideoNoteStatus = (typeof VIDEO_NOTE_STATUSES)[number];
+
+/** How an audio insert mixes with the video's own sound. */
+export const AUDIO_MODES = ["overlay", "replace", "duck"] as const;
+export type AudioMode = (typeof AUDIO_MODES)[number];

@@ -1,3 +1,5 @@
+import type { VideoNotesService } from "./video/notes.js";
+import type { VideoProcessor } from "./video/processor.js";
 import type { MediaService, MediaStorage, PlanScheduler, ProjectAccess, WorkerKeys, WorkflowService } from "./workflow/contracts.js";
 
 /**
@@ -11,6 +13,10 @@ export interface OpenPostServices {
   storage: MediaStorage;
   scheduler: PlanScheduler;
   workerKeys: WorkerKeys;
+  /** Timecoded review notes on video variants. */
+  videoNotes: VideoNotesService;
+  /** ffmpeg: probe, storyboard, waveform, frames. */
+  video: VideoProcessor;
 }
 
 let current: Partial<OpenPostServices> = {};

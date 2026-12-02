@@ -36,8 +36,10 @@ export interface ApprovalBarProps {
   hotkeys?: boolean;
   /** Approve the CURRENT revision; `expectedRevisionId` = variant.currentRevisionId at render time. */
   onApprove?: (p: { variantId: number; expectedRevisionId: number }) => MaybePromise;
-  /** Comment is required (non-empty, trimmed). */
+  /** Comment is required (non-empty, trimmed) unless there are open video notes (then it may be ""). */
   onRequestChanges?: (p: { variantId: number; comment: string }) => MaybePromise;
+  /** Video review: open timecoded notes. They go to the agent with «На доработку»; approving asks first. */
+  openNotes?: number;
   /** redo = «Сделать заново»: a new generate task for this platform. */
   onReject?: (p: { variantId: number; comment?: string; redo: boolean }) => MaybePromise;
   /**
@@ -58,7 +60,7 @@ export interface ApprovalBarProps {
 }
 
 type Action = "approve" | "changes" | "reject" | "revoke" | "save" | "saveApprove" | "submit";
-type DialogKind = "changes" | "reject" | "revoke" | "confirmApprove" | "confirmSaveApprove" | null;
+type DialogKind = "changes" | "reject" | "revoke" | "confirmApprove" | "confirmSaveApprove" | "confirmNotes" | null;
 
 /** Statuses where a human edit can be saved (and approved). */
 const EDITABLE: VariantStatus[] = ["draft", "generating", "pending_review", "changes_requested", "approved"];
@@ -87,6 +89,7 @@ export function ApprovalBar({
   onSave,
   onSaveAndApprove,
   onSubmitForReview,
+  openNotes = 0,
   className,
 }: ApprovalBarProps) {
   const [pending, setPending] = React.useState<Action | null>(null);
@@ -150,10 +153,15 @@ export function ApprovalBar({
   };
 
   // Past schedule → confirm in a modal (UI-v2 «Время публикации»), otherwise act right away.
-  const startApprove = () => {
-    if (!canApprove || busy) return;
+  const approveAfterNotes = () => {
     if (variant.scheduledAt && isPast(variant.scheduledAt, now ?? new Date())) openDialog("confirmApprove");
     else doApprove();
+  };
+  // Open video notes → «утвердить без них?» first.
+  const startApprove = () => {
+    if (!canApprove || busy) return;
+    if (openNotes > 0) openDialog("confirmNotes");
+    else approveAfterNotes();
   };
   const startSaveApprove = () => {
     if (busy) return;
@@ -184,7 +192,8 @@ export function ApprovalBar({
   }, [hotkeys, dialog, onApprove, onRequestChanges, canRequestChanges, busy]);
 
   const spinner = (a: Action) => (pending === a ? <Loader2 className="animate-spin" aria-hidden /> : null);
-  const commentMissing = comment.trim().length === 0;
+  const commentMissing = comment.trim().length === 0 && openNotes === 0;
+  const notesWord = plural(openNotes, "метка", "метки", "меток");
   const scheduleText = formatLongDateTime(variant.scheduledAt);
 
   return (
@@ -247,7 +256,7 @@ export function ApprovalBar({
               aria-keyshortcuts={hotkeys ? "R" : undefined}
             >
               <RotateCcw aria-hidden />
-              На доработку
+              На доработку{openNotes > 0 ? ` (${openNotes} ${notesWord})` : ""}
             </Button>
           )}
           {onReject && (
@@ -300,16 +309,20 @@ export function ApprovalBar({
           >
             <DialogHeader>
               <DialogTitle>На доработку{networkLabel ? ` · ${networkLabel}` : ""}</DialogTitle>
-              <DialogDescription>Агент получит задание доработать только этот вариант. Напишите, что исправить.</DialogDescription>
+              <DialogDescription>
+                {openNotes > 0
+                  ? `Агент получит задание доработать только этот вариант и ${openNotes} ${notesWord} на видео. Общий комментарий — по желанию.`
+                  : "Агент получит задание доработать только этот вариант. Напишите, что исправить."}
+              </DialogDescription>
             </DialogHeader>
             <div className="grid gap-1.5">
-              <Label htmlFor={`changes-comment-${variant.id}`}>Комментарий (обязательно)</Label>
+              <Label htmlFor={`changes-comment-${variant.id}`}>Комментарий {openNotes > 0 ? "(необязательно)" : "(обязательно)"}</Label>
               <Textarea
                 id={`changes-comment-${variant.id}`}
                 autoFocus
                 rows={4}
                 value={comment}
-                required
+                required={openNotes === 0}
                 aria-invalid={commentTouched && commentMissing}
                 aria-describedby={commentTouched && commentMissing ? `changes-err-${variant.id}` : undefined}
                 placeholder="Например: короче, без эмодзи, добавить цену"
@@ -423,6 +436,31 @@ export function ApprovalBar({
         </DialogContent>
       </Dialog>
 
+      {/* Утвердить, когда на видео остались открытые метки */}
+      <Dialog open={dialog === "confirmNotes"} onOpenChange={(o) => !o && !pending && setDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden />
+              На видео {openNotes} {plural(openNotes, "открытая метка", "открытые метки", "открытых меток")}
+            </DialogTitle>
+            <DialogDescription>
+              Агент их ещё не получил или не ответил. Утвердить видео как есть? Метки останутся в истории.
+            </DialogDescription>
+          </DialogHeader>
+          {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
+              Отмена
+            </Button>
+            <Button type="button" className="bg-emerald-700 text-white hover:bg-emerald-800" disabled={!!pending} onClick={approveAfterNotes}>
+              {spinner("approve")}
+              Утвердить без них
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Утвердить, когда время публикации прошло */}
       <Dialog
         open={dialog === "confirmApprove" || dialog === "confirmSaveApprove"}
@@ -457,4 +495,13 @@ export function ApprovalBar({
       </Dialog>
     </section>
   );
+}
+
+/** 1 метка, 2 метки, 5 меток. */
+function plural(n: number, one: string, few: string, many: string): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
 }

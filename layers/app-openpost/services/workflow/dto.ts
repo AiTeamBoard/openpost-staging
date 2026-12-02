@@ -3,6 +3,7 @@ import type { PostVariantModel } from "../../models/PostVariant.js";
 import type { PublicationModel } from "../../models/Publication.js";
 import type { ReviewEventModel } from "../../models/ReviewEvent.js";
 import type { VariantRevisionModel } from "../../models/VariantRevision.js";
+import { revisionVideoOf } from "../video/revisionVideo.js";
 import type { VariantStatus } from "../../models/enums.js";
 import type {
   PublicationDTO,
@@ -83,6 +84,7 @@ export function toRevisionDTO(r: VariantRevisionModel): RevisionDTO {
     authorUserId: numOrNull(r.authorUserId),
     authorWorkerId: numOrNull(r.authorWorkerId),
     note: r.note ?? null,
+    video: revisionVideoOf(r.video),
     createdAt: iso(r.createdAt)!,
   };
 }

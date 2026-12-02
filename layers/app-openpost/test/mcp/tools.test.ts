@@ -73,6 +73,8 @@ describe("OpenPost MCP config tools", () => {
         "openpost.publish",
         "openpost.overview",
         "openpost.help",
+        // video review (agent side: read notes, answer them; no add/reopen)
+        "openpost.video",
       ]),
     );
     for (const tool of OPENPOST_MCP_TOOLS) {

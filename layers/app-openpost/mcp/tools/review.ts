@@ -32,10 +32,16 @@ export const reviewTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").submitForReview(actor, int(p, "variantId", { required: true }), {
+      const variantId = int(p, "variantId", { required: true });
+      const variant = await service("workflow").submitForReview(actor, variantId, {
         taskId: int(p, "taskId") ?? undefined,
         comment: str(p, "comment", { nullable: true }) ?? undefined,
       });
+      // Not an error (the human sees which notes are unanswered), but the agent should know.
+      const open = await service("videoNotes").list(actor, variantId, { status: ["open"] });
+      return open.length
+        ? { ...variant, warnings: [`${open.length} video note(s) still open without an answer: ${open.map((n) => `#${n.id}`).join(", ")}. Answer them with openpost.video.notes.resolve.`] }
+        : variant;
     },
   }),
 

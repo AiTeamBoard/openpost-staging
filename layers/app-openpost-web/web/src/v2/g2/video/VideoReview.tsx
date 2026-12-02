@@ -1,0 +1,804 @@
+/*
+ * «Проверка видео» (ai-notes/VIDEO-REVIEW.md): the video of a variant with a timeline, timecoded
+ * notes and text / image / audio inserts drawn over the picture. «На доработку» (ApprovalBar) hands the
+ * open notes to the agent; its answers come back on the same notes.
+ */
+import * as React from "react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Link2, Loader2, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { toast } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { formatAgo } from "@/v2/format";
+import {
+  errorMessage,
+  fetchWaveforms,
+  videoNoteMutations,
+  type GMedia,
+  type GRevision,
+  type GVariantFull,
+  type GVideoNote,
+  type GWaveform,
+  type VideoNoteInput,
+  type VideoNoteKind,
+  type VideoNoteProps,
+} from "../api";
+import { EmptyState, NativeSelect } from "../ui";
+import { DEFAULT_PROPS, NotesPanel, noteSummary, type NoteDraft } from "./NotesPanel";
+import { Player, type Overlay } from "./Player";
+import { platformChecks, VIDEO_PLATFORMS } from "./platform";
+import { clamp, formatTime } from "./time";
+import { Timeline, type Selection, type TimelineNote } from "./Timeline";
+
+export interface VideoReviewProps {
+  variant: GVariantFull;
+  projectId: number;
+  network: string;
+  userNames: Record<number, string>;
+  workerNames: Record<number, string>;
+  /** `?t=` from the link. */
+  initialTime?: number | null;
+  /** Refetch the publication after a change. */
+  reload: () => Promise<void>;
+  /** Tabs (Предпросмотр | Видео | …) shown in the header. */
+  header?: React.ReactNode;
+}
+
+/** Statuses where the human still reviews the content (notes can be placed). */
+const REVIEWABLE = new Set(["draft", "generating", "pending_review", "changes_requested", "approved"]);
+const RATES = [0.25, 0.5, 1, 1.5, 2];
+
+const videosOf = (r: GRevision | null | undefined) => (r ? r.media.filter((m) => m.kind === "video") : []);
+
+/** Does the variant have a video in any revision? (decides whether the «Видео» tab exists). */
+export function hasVideo(v: GVariantFull): boolean {
+  return v.revisions.some((r) => videosOf(r).length > 0) || v.media.some((m) => m.kind === "video");
+}
+
+export function VideoReview({ variant, projectId, network, userNames, workerNames, initialTime, reload, header }: VideoReviewProps) {
+  const revisions = React.useMemo(() => variant.revisions.filter((r) => videosOf(r).length > 0), [variant.revisions]);
+  const currentId = variant.currentRevisionId;
+  const [viewRevId, setViewRevId] = React.useState<number | null>(() => (revisions.some((r) => r.id === currentId) ? currentId : (revisions.at(-1)?.id ?? null)));
+  const [compareRevId, setCompareRevId] = React.useState<number | null>(null);
+  const [videoIdx, setVideoIdx] = React.useState(0);
+
+  // A new revision arrived while looking at the latest one → follow it.
+  const lastCurrent = React.useRef(currentId);
+  React.useEffect(() => {
+    if (currentId !== lastCurrent.current) {
+      if (viewRevId === lastCurrent.current && revisions.some((r) => r.id === currentId)) setViewRevId(currentId);
+      lastCurrent.current = currentId;
+    }
+  }, [currentId, viewRevId, revisions]);
+
+  const viewRev = revisions.find((r) => r.id === viewRevId) ?? revisions.at(-1) ?? null;
+  const videos = videosOf(viewRev);
+  const video: GMedia | null = videos[videoIdx] ?? videos[0] ?? null;
+  const compareRev = compareRevId != null ? (revisions.find((r) => r.id === compareRevId) ?? null) : null;
+  const compareVideo = videosOf(compareRev)[0] ?? null;
+
+  const videoRef = React.useRef<HTMLVideoElement>(null);
+  const compareRef = React.useRef<HTMLVideoElement>(null);
+  const [time, setTime] = React.useState(0);
+  const timeRef = React.useRef(0);
+  const [elementDuration, setElementDuration] = React.useState(0);
+  const [playing, setPlaying] = React.useState(false);
+  const [rate, setRate] = React.useState(1);
+  const [muted, setMuted] = React.useState(false);
+  const [loop, setLoop] = React.useState(false);
+  const [showZones, setShowZones] = React.useState(false);
+  const [showInserts, setShowInserts] = React.useState(true);
+  const [selection, setSelection] = React.useState<Selection | null>(null);
+  const [selectedId, setSelectedId] = React.useState<number | null>(null);
+  const [draft, setDraft] = React.useState<NoteDraft | null>(null);
+  const [dragProps, setDragProps] = React.useState<Record<number, VideoNoteProps>>({});
+  const [waveforms, setWaveforms] = React.useState<Record<number, GWaveform>>({});
+
+  const av = video?.av ?? null;
+  const duration = av?.durationSec || elementDuration || 0;
+  const fps = av?.fps || 30;
+  const platform = VIDEO_PLATFORMS[network];
+  const canEdit = !!viewRev && viewRev.id === currentId && REVIEWABLE.has(variant.status);
+  const readOnlyReason = !viewRev
+    ? null
+    : viewRev.id !== currentId
+      ? `Вы смотрите версию ${viewRev.number}. Метки ставятся на текущую версию.`
+      : !REVIEWABLE.has(variant.status)
+        ? "Вариант уже не на согласовании: метки только для чтения."
+        : null;
+
+  // Waves are bulky: fetched apart, again when a revision is added.
+  React.useEffect(() => {
+    let off = false;
+    fetchWaveforms(variant.id)
+      .then((w) => !off && setWaveforms(w))
+      .catch(() => undefined);
+    return () => {
+      off = true;
+    };
+  }, [variant.id, variant.revisions.length, revisions.map((r) => r.media.map((m) => m.av?.status).join()).join()]);
+
+  // ---- playback ------------------------------------------------------------------------------
+
+  const seek = React.useCallback((t: number) => {
+    const v = videoRef.current;
+    const d = v?.duration && Number.isFinite(v.duration) ? v.duration : Infinity;
+    const next = clamp(t, 0, d);
+    if (v) v.currentTime = next;
+    timeRef.current = next;
+    setTime(next);
+  }, []);
+
+  const togglePlay = React.useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) void v.play().catch(() => undefined);
+    else v.pause();
+  }, []);
+
+  const pause = () => videoRef.current?.pause();
+
+  React.useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    let raf = 0;
+    const tick = () => {
+      timeRef.current = v.currentTime;
+      setTime(v.currentTime);
+      raf = requestAnimationFrame(tick);
+    };
+    const onPlay = () => {
+      setPlaying(true);
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(tick);
+    };
+    const onPause = () => {
+      setPlaying(false);
+      cancelAnimationFrame(raf);
+      timeRef.current = v.currentTime;
+      setTime(v.currentTime);
+    };
+    const onSeeked = () => {
+      timeRef.current = v.currentTime;
+      setTime(v.currentTime);
+    };
+    const onMeta = () => setElementDuration(Number.isFinite(v.duration) ? v.duration : 0);
+    v.addEventListener("play", onPlay);
+    v.addEventListener("pause", onPause);
+    v.addEventListener("ended", onPause);
+    v.addEventListener("seeked", onSeeked);
+    v.addEventListener("loadedmetadata", onMeta);
+    return () => {
+      cancelAnimationFrame(raf);
+      v.removeEventListener("play", onPlay);
+      v.removeEventListener("pause", onPause);
+      v.removeEventListener("ended", onPause);
+      v.removeEventListener("seeked", onSeeked);
+      v.removeEventListener("loadedmetadata", onMeta);
+    };
+  }, [video?.id]);
+
+  // Start at `?t=` once.
+  const startedAt = React.useRef(false);
+  React.useEffect(() => {
+    const v = videoRef.current;
+    if (!v || startedAt.current || initialTime == null) return;
+    const go = () => {
+      startedAt.current = true;
+      seek(initialTime);
+    };
+    if (v.readyState >= 1) go();
+    else v.addEventListener("loadedmetadata", go, { once: true });
+  }, [video?.id, initialTime, seek]);
+
+  React.useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = rate;
+    if (compareRef.current) compareRef.current.playbackRate = rate;
+  }, [rate, video?.id, compareVideo?.id]);
+  React.useEffect(() => {
+    if (videoRef.current) videoRef.current.muted = muted;
+  }, [muted, video?.id]);
+
+  // Loop the selected range.
+  React.useEffect(() => {
+    if (loop && selection && playing && time >= selection.end) seek(selection.start);
+  }, [loop, selection, playing, time, seek]);
+
+  // The compare video follows the main one.
+  React.useEffect(() => {
+    const c = compareRef.current;
+    if (!c) return;
+    if (Math.abs(c.currentTime - time) > (playing ? 0.25 : 0.03)) c.currentTime = Math.min(time, c.duration || time);
+    if (playing && c.paused) void c.play().catch(() => undefined);
+    if (!playing && !c.paused) c.pause();
+  }, [time, playing, compareVideo?.id]);
+
+  // ---- notes on screen ----------------------------------------------------------------------
+
+  const notes = variant.videoNotes ?? [];
+  /** Where a note is in the viewed revision (the agent may have moved it). */
+  const timeOf = React.useCallback(
+    (n: GVideoNote) =>
+      n.resolvedRevisionId === viewRev?.id && n.newStartSec != null
+        ? { start: n.newStartSec, end: n.newEndSec }
+        : { start: n.startSec, end: n.endSec },
+    [viewRev?.id],
+  );
+  const ghostOf = (n: GVideoNote) => !!viewRev && n.revisionId !== viewRev.id && n.resolvedRevisionId !== viewRev.id;
+  const audioEnd = (start: number, end: number | null, asset: GMedia | null) => end ?? (asset?.av?.durationSec ? start + asset.av.durationSec : start + 5);
+
+  const timelineNotes: TimelineNote[] = React.useMemo(() => {
+    const list: TimelineNote[] = notes
+      .filter((n) => n.id !== draft?.id)
+      .map((n) => {
+        const t = timeOf(n);
+        return {
+          key: String(n.id),
+          kind: n.kind,
+          start: t.start,
+          end: n.kind === "audio" ? audioEnd(t.start, t.end, n.asset) : t.end,
+          status: n.status,
+          label: noteSummary(n),
+          selected: n.id === selectedId,
+          editable: canEdit && n.status === "open" && !ghostOf(n),
+          ghost: ghostOf(n),
+        };
+      });
+    if (draft) {
+      list.push({
+        key: "draft",
+        kind: draft.kind,
+        start: draft.startSec,
+        end: draft.kind === "audio" ? audioEnd(draft.startSec, draft.endSec, draft.asset) : draft.endSec,
+        status: "draft",
+        label: draft.text || "новая метка",
+        selected: true,
+        editable: true,
+        ghost: false,
+      });
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notes, draft, selectedId, canEdit, timeOf]);
+
+  const activeAt = (start: number, end: number | null, t: number) => t >= start - 0.001 && t <= (end ?? start + 1);
+
+  const overlays: Overlay[] = [];
+  if (showInserts) {
+    for (const n of notes) {
+      if (n.id === draft?.id || (n.kind !== "text" && n.kind !== "image" && n.kind !== "comment")) continue;
+      const tt = timeOf(n);
+      if (!activeAt(tt.start, tt.end, time)) continue;
+      // Answered inserts are in the new video already: only the selected one is drawn (to compare).
+      if (n.status !== "open" && n.id !== selectedId) continue;
+      overlays.push({
+        key: String(n.id),
+        kind: n.kind,
+        text: n.text,
+        imageUrl: n.asset?.url ?? null,
+        props: dragProps[n.id] ?? n.props,
+        selected: n.id === selectedId,
+        editable: canEdit && n.status === "open" && !ghostOf(n),
+        ghost: ghostOf(n) || n.status !== "open",
+      });
+    }
+  }
+  if (draft && draft.kind !== "audio" && activeAt(draft.startSec, draft.endSec, time)) {
+    overlays.push({ key: "draft", kind: draft.kind, text: draft.text, imageUrl: draft.asset?.url ?? null, props: draft.props, selected: true, editable: true, ghost: false });
+  }
+
+  // Audio inserts play along with the video.
+  const audioItems = React.useMemo(() => {
+    if (!showInserts) return [];
+    const items = notes
+      .filter((n) => n.kind === "audio" && n.asset && n.id !== draft?.id && (n.status === "open" || n.id === selectedId) && !ghostOf(n))
+      .map((n) => ({ key: String(n.id), url: n.asset!.url, start: timeOf(n).start, end: timeOf(n).end, props: n.props }));
+    if (draft?.kind === "audio" && draft.asset) items.push({ key: "draft", url: draft.asset.url, start: draft.startSec, end: draft.endSec, props: draft.props });
+    return items;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notes, draft, selectedId, showInserts, timeOf]);
+  useInsertAudio(videoRef, audioItems, playing, time, muted);
+
+  // ---- actions ------------------------------------------------------------------------------
+
+  const guard = async (fn: () => Promise<unknown>, success?: string) => {
+    try {
+      await fn();
+    } catch (e) {
+      const msg = errorMessage(e);
+      toast.error(msg);
+      throw new Error(msg);
+    }
+    await reload();
+    if (success) toast.success(success);
+  };
+
+  const startNote = React.useCallback(
+    (kind: VideoNoteKind) => {
+      if (!canEdit || !video) return;
+      videoRef.current?.pause();
+      const t = timeRef.current;
+      const d = duration || t + 3;
+      const start = selection ? selection.start : Math.round(t * 10) / 10;
+      const end = selection ? selection.end : kind === "text" || kind === "image" ? Math.min(d, Math.round((t + 3) * 10) / 10) : null;
+      setDraft({ id: null, kind, startSec: start, endSec: end, text: "", assetMediaId: null, asset: null, props: DEFAULT_PROPS[kind] });
+      setSelectedId(null);
+    },
+    [canEdit, video, selection, duration],
+  );
+
+  const saveDraft = async () => {
+    if (!draft) return;
+    const input: VideoNoteInput = {
+      startSec: draft.startSec,
+      endSec: draft.endSec,
+      text: draft.text.trim() || null,
+      assetMediaId: draft.assetMediaId,
+      props: draft.props,
+    };
+    let savedId = draft.id;
+    await guard(async () => {
+      if (draft.id == null) savedId = (await videoNoteMutations.add(variant.id, { ...input, kind: draft.kind, mediaId: video?.id ?? null })).id;
+      else await videoNoteMutations.update(draft.id, input);
+    }, draft.id == null ? "Метка поставлена" : "Метка изменена");
+    setDraft(null);
+    setSelection(null);
+    if (savedId) setSelectedId(savedId);
+  };
+
+  const pickNote = React.useCallback(
+    (n: GVideoNote) => {
+      setSelectedId(n.id);
+      seek(timeOf(n).start);
+      videoRef.current?.pause();
+    },
+    [seek, timeOf],
+  );
+
+  const editNote = React.useCallback(
+    (n: GVideoNote) => {
+      setDraft({ id: n.id, kind: n.kind, startSec: n.startSec, endSec: n.endSec, text: n.text ?? "", assetMediaId: n.assetMediaId, asset: n.asset, props: n.props });
+      setSelectedId(n.id);
+      seek(n.startSec);
+      videoRef.current?.pause();
+    },
+    [seek],
+  );
+
+  const onOverlayMove = (key: string, props: VideoNoteProps) => {
+    if (key === "draft") setDraft((d) => (d ? { ...d, props } : d));
+    else setDragProps((m) => ({ ...m, [Number(key)]: props }));
+  };
+  const onOverlayCommit = (key: string, props: VideoNoteProps) => {
+    if (key === "draft") return;
+    const id = Number(key);
+    void guard(() => videoNoteMutations.update(id, { props }))
+      .catch(() => undefined)
+      .finally(() => setDragProps((m) => {
+        const { [id]: _drop, ...rest } = m;
+        return rest;
+      }));
+  };
+  const onNoteTime = (key: string, start: number, end: number | null) => {
+    if (key === "draft") {
+      setDraft((d) => (d ? { ...d, startSec: start, endSec: d.kind === "audio" ? d.endSec : end } : d));
+      return;
+    }
+    const n = notes.find((x) => String(x.id) === key);
+    if (!n) return;
+    void guard(() => videoNoteMutations.update(n.id, n.kind === "audio" ? { startSec: start } : { startSec: start, endSec: end })).catch(() => undefined);
+  };
+
+  const panelHandlers = {
+    onDelete: (n: GVideoNote) => guard(() => videoNoteMutations.remove(n.id), "Метка удалена"),
+    onReopen: (n: GVideoNote, c: string) => guard(() => videoNoteMutations.reopen(n.id, c || null), "Метка переоткрыта"),
+    onResolve: (n: GVideoNote, status: "done" | "declined", reply: string) => guard(() => videoNoteMutations.resolve(n.id, status, reply || null), "Метка закрыта"),
+    onReply: (n: GVideoNote, text: string) => guard(() => videoNoteMutations.reply(n.id, text)),
+  };
+
+  // ---- hotkeys -----------------------------------------------------------------------------
+
+  const keyState = { togglePlay, seek, startNote, selection, duration, fps, notes, timeOf, pickNote, draft };
+  const keyRef = React.useRef(keyState);
+  keyRef.current = keyState;
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      if (document.querySelector("[role=dialog]")) return;
+      const k = keyRef.current;
+      const now = timeRef.current;
+      const v = videoRef.current;
+      const handled = (() => {
+        switch (e.code) {
+          case "Space":
+            k.togglePlay();
+            return true;
+          case "KeyK":
+            v?.pause();
+            return true;
+          case "KeyJ":
+            k.seek(now - 5);
+            return true;
+          case "KeyL":
+            k.seek(now + 5);
+            return true;
+          case "ArrowLeft":
+          case "ArrowRight": {
+            v?.pause();
+            const dir = e.code === "ArrowLeft" ? -1 : 1;
+            k.seek(now + dir * (e.shiftKey ? 1 : 1 / k.fps));
+            return true;
+          }
+          case "KeyI":
+            setSelection((s) => ({ start: now, end: s && s.end > now ? s.end : Math.min(k.duration || now + 2, now + 2) }));
+            return true;
+          case "KeyO":
+            setSelection((s) => ({ start: s && s.start < now ? s.start : Math.max(0, now - 2), end: now }));
+            return true;
+          case "KeyM":
+            k.startNote("comment");
+            return true;
+          case "KeyT":
+            k.startNote("text");
+            return true;
+          case "BracketLeft":
+          case "BracketRight": {
+            const sorted = [...k.notes].sort((a, b) => k.timeOf(a).start - k.timeOf(b).start);
+            const next =
+              e.code === "BracketRight"
+                ? sorted.find((n) => k.timeOf(n).start > now + 0.05)
+                : [...sorted].reverse().find((n) => k.timeOf(n).start < now - 0.05);
+            if (next) k.pickNote(next);
+            return true;
+          }
+          case "Escape":
+            if (k.draft) setDraft(null);
+            else setSelection(null);
+            return true;
+          default:
+            return false;
+        }
+      })();
+      if (handled) e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ---- render ------------------------------------------------------------------------------
+
+  if (!viewRev || !video) {
+    return (
+      <div className="space-y-3 p-4">
+        {header}
+        <EmptyState title="В варианте нет видео">Когда агент загрузит ролик, здесь появится проверка с таймлайном и метками.</EmptyState>
+      </div>
+    );
+  }
+
+  const checks = platformChecks(network, duration || null, av?.width ?? null, av?.height ?? null);
+  const author = (r: GRevision) =>
+    r.authorType === "agent" ? (r.authorWorkerId != null && workerNames[r.authorWorkerId]) || "агент" : (r.authorUserId != null && userNames[r.authorUserId]) || "человек";
+  const revLabel = (r: GRevision) => `v${r.number} · ${author(r)} · ${formatAgo(r.createdAt, new Date())}${r.id === currentId ? " (текущая)" : ""}`;
+
+  const copyLink = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("variant", String(variant.id));
+    url.searchParams.set("video", "1");
+    url.searchParams.set("t", time.toFixed(1));
+    void navigator.clipboard?.writeText(url.toString()).then(
+      () => toast.success(`Ссылка на ${formatTime(time)} скопирована`),
+      () => toast.error("Не удалось скопировать"),
+    );
+  };
+
+  return (
+    <div className="flex flex-1 flex-col gap-3 bg-muted/30 p-3">
+      {/* header: tabs, version, compare */}
+      <div className="flex flex-wrap items-center gap-2">
+        {header}
+        <label className="ml-2 flex items-center gap-1.5 text-xs">
+          Версия
+          <NativeSelect className="h-8 text-xs" value={viewRev.id} onChange={(e) => { setViewRevId(Number(e.target.value)); setVideoIdx(0); setDraft(null); }}>
+            {[...revisions].reverse().map((r) => (
+              <option key={r.id} value={r.id}>
+                {revLabel(r)}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
+        {revisions.length > 1 && (
+          <label className="flex items-center gap-1.5 text-xs">
+            сравнить с
+            <NativeSelect className="h-8 text-xs" value={compareRevId ?? ""} onChange={(e) => setCompareRevId(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">—</option>
+              {[...revisions].reverse().filter((r) => r.id !== viewRev.id).map((r) => (
+                <option key={r.id} value={r.id}>
+                  v{r.number}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+        )}
+        {videos.length > 1 && (
+          <label className="flex items-center gap-1.5 text-xs">
+            Ролик
+            <NativeSelect className="h-8 text-xs" value={videoIdx} onChange={(e) => setVideoIdx(Number(e.target.value))}>
+              {videos.map((m, i) => (
+                <option key={m.id} value={i}>
+                  {i + 1}. {m.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+        )}
+        {viewRev.note && (
+          <span className="max-w-full truncate rounded bg-card px-2 py-1 text-xs text-muted-foreground" title={viewRev.note}>
+            {author(viewRev)}: {viewRev.note}
+          </span>
+        )}
+      </div>
+
+      <div className="grid min-h-0 gap-3 lg:grid-cols-[minmax(0,1fr)_380px]">
+        {/* player column */}
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className={cn("grid gap-2", compareVideo && "grid-cols-2")}>
+            {compareVideo && compareRev && (
+              <figure className="min-w-0">
+                <figcaption className="mb-1 text-center text-xs text-muted-foreground">v{compareRev.number} · было</figcaption>
+                <Player
+                  src={compareVideo.url}
+                  poster={compareVideo.previewUrl}
+                  width={compareVideo.av?.width ?? null}
+                  height={compareVideo.av?.height ?? null}
+                  videoRef={compareRef}
+                  overlays={[]}
+                  zones={platform?.zones ?? []}
+                  showZones={showZones}
+                  onSelect={() => undefined}
+                  onMove={() => undefined}
+                  onCommit={() => undefined}
+                  maxHeightRatio={0.4}
+                />
+              </figure>
+            )}
+            <figure className="min-w-0">
+              {compareVideo && <figcaption className="mb-1 text-center text-xs text-muted-foreground">v{viewRev.number} · стало</figcaption>}
+              <Player
+                key={video.id}
+                src={video.url}
+                poster={video.previewUrl}
+                width={av?.width ?? null}
+                height={av?.height ?? null}
+                videoRef={videoRef}
+                overlays={overlays}
+                zones={platform?.zones ?? []}
+                showZones={showZones}
+                onSelect={(key) => key !== "draft" && setSelectedId(Number(key))}
+                onMove={onOverlayMove}
+                onCommit={onOverlayCommit}
+                onPictureClick={(x, y) => {
+                  if (draft?.kind === "comment") setDraft({ ...draft, props: { x: Math.round(x), y: Math.round(y) } });
+                  else togglePlay();
+                }}
+                maxHeightRatio={compareVideo ? 0.4 : 0.45}
+              >
+                {!playing && time === 0 && !draft && (
+                  <button
+                    type="button"
+                    aria-label="Воспроизвести"
+                    onClick={togglePlay}
+                    className="absolute left-1/2 top-1/2 flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white"
+                  >
+                    <Play className="h-7 w-7" />
+                  </button>
+                )}
+              </Player>
+            </figure>
+          </div>
+
+          {/* transport */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5">
+            <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label="Кадр назад" title="Кадр назад (←)" onClick={() => { pause(); seek(time - 1 / fps); }}>
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Button type="button" size="icon" className="h-8 w-8" aria-label={playing ? "Пауза" : "Воспроизвести"} title="Пробел" onClick={togglePlay}>
+              {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            </Button>
+            <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label="Кадр вперёд" title="Кадр вперёд (→)" onClick={() => { pause(); seek(time + 1 / fps); }}>
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <span className="px-1 font-mono text-sm tabular-nums">
+              {formatTime(time)} <span className="text-muted-foreground">/ {formatTime(duration)}</span>
+            </span>
+            <NativeSelect aria-label="Скорость" className="h-8 text-xs" value={rate} onChange={(e) => setRate(Number(e.target.value))}>
+              {RATES.map((r) => (
+                <option key={r} value={r}>
+                  {r}×
+                </option>
+              ))}
+            </NativeSelect>
+            <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={muted ? "Включить звук" : "Выключить звук"} onClick={() => setMuted((m) => !m)}>
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </Button>
+            <Button
+              type="button"
+              variant={loop ? "secondary" : "ghost"}
+              size="sm"
+              className="h-8 text-xs"
+              disabled={!selection}
+              aria-pressed={loop}
+              title="Повторять выделенный отрезок"
+              onClick={() => setLoop((l) => !l)}
+            >
+              <Repeat className="h-3.5 w-3.5" />
+              Повтор
+            </Button>
+            <label className="ml-1 flex items-center gap-1.5 text-xs">
+              <Checkbox checked={showInserts} onCheckedChange={(v) => setShowInserts(v === true)} />
+              Вставки
+            </label>
+            {platform?.zones.length ? (
+              <label className="flex items-center gap-1.5 text-xs">
+                <Checkbox checked={showZones} onCheckedChange={(v) => setShowZones(v === true)} />
+                Зоны {platform.label}
+              </label>
+            ) : null}
+            <Button type="button" variant="ghost" size="sm" className="ml-auto h-8 text-xs" onClick={copyLink} title="Ссылка на этот момент">
+              <Link2 className="h-3.5 w-3.5" />
+              Ссылка на {formatTime(time, { tenths: false })}
+            </Button>
+          </div>
+
+          {/* parameters and platform checks */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {av?.status === "done" && (
+              <span>
+                {av.width}×{av.height} · {av.fps ? `${av.fps} fps · ` : ""}
+                {formatTime(av.durationSec, { tenths: false })}
+                {av.hasAudio === false ? " · без звука" : ""}
+              </span>
+            )}
+            {(!av || av.status === "running") && (
+              <span className="inline-flex items-center gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                Готовим раскадровку и звуковую дорожку…
+              </span>
+            )}
+            {av?.status === "failed" && (
+              <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="h-3 w-3" aria-hidden />
+                Не удалось разобрать видео: {av.error}
+              </span>
+            )}
+            {checks.map((c) => (
+              <span key={c.text} className={cn("inline-flex items-center gap-1", c.ok ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300")}>
+                {c.ok ? <CheckCircle2 className="h-3 w-3" aria-hidden /> : <AlertTriangle className="h-3 w-3" aria-hidden />}
+                {c.text}
+              </span>
+            ))}
+            <span className="ml-auto hidden xl:inline">
+              Пробел · J/L ±5 с · ←/→ кадр · I/O отрезок · M замечание · T текст · [ ] метки
+            </span>
+          </div>
+        </div>
+
+        {/* notes column */}
+        <NotesPanel
+          notes={notes}
+          projectId={projectId}
+          selectedId={selectedId}
+          viewedRevisionId={viewRev.id}
+          canEdit={canEdit}
+          readOnlyReason={readOnlyReason}
+          draft={draft}
+          setDraft={setDraft}
+          onSaveDraft={saveDraft}
+          getTime={() => timeRef.current}
+          duration={duration}
+          onPick={pickNote}
+          onEdit={editNote}
+          onNew={startNote}
+          userNames={userNames}
+          workerNames={workerNames}
+          {...panelHandlers}
+        />
+      </div>
+
+      <Timeline
+        duration={duration}
+        time={time}
+        onSeek={seek}
+        storyboard={av?.storyboard ?? null}
+        waveform={waveforms[video.id] ?? null}
+        edit={viewRev.video ?? null}
+        notes={timelineNotes}
+        selection={selection}
+        onSelection={setSelection}
+        onSelectNote={(key) => (key === "draft" ? undefined : setSelectedId(Number(key)))}
+        onNoteTime={onNoteTime}
+        onSceneNote={
+          canEdit
+            ? (s, label) => {
+                pause();
+                setDraft({ id: null, kind: "comment", startSec: s.start, endSec: s.end, text: `Сцена «${label}»: `, assetMediaId: null, asset: null, props: {} });
+              }
+            : undefined
+        }
+      />
+    </div>
+  );
+}
+
+// ---- audio inserts ---------------------------------------------------------------------------
+
+interface AudioItem {
+  key: string;
+  url: string;
+  start: number;
+  end: number | null;
+  props: VideoNoteProps;
+}
+
+/**
+ * Plays audio inserts in sync with the video: each one from its start (to its end or the file's
+ * end), with its volume; `replace` silences the video, `duck` lowers it by duckDb.
+ */
+function useInsertAudio(videoRef: React.RefObject<HTMLVideoElement>, items: AudioItem[], playing: boolean, time: number, muted: boolean) {
+  const els = React.useRef(new Map<string, HTMLAudioElement>());
+
+  React.useEffect(() => {
+    const map = els.current;
+    const keys = new Set(items.map((i) => `${i.key}|${i.url}`));
+    for (const [k, el] of map) {
+      if (!keys.has(k)) {
+        el.pause();
+        el.src = "";
+        map.delete(k);
+      }
+    }
+    for (const i of items) {
+      const k = `${i.key}|${i.url}`;
+      if (!map.has(k)) {
+        const el = new Audio(i.url);
+        el.preload = "auto";
+        map.set(k, el);
+      }
+    }
+  }, [items]);
+
+  React.useEffect(() => () => {
+    for (const el of els.current.values()) {
+      el.pause();
+      el.src = "";
+    }
+    els.current.clear();
+  }, []);
+
+  React.useEffect(() => {
+    const video = videoRef.current;
+    let videoVolume = 1;
+    for (const i of items) {
+      const el = els.current.get(`${i.key}|${i.url}`);
+      if (!el) continue;
+      const len = Number.isFinite(el.duration) ? el.duration : Infinity;
+      const end = i.end ?? i.start + len;
+      const on = time >= i.start && time < end;
+      el.volume = clamp(i.props.volume ?? 1, 0, 1);
+      el.muted = muted;
+      if (on) {
+        const target = time - i.start;
+        if (Math.abs(el.currentTime - target) > 0.3) el.currentTime = target;
+        if (playing && el.paused) void el.play().catch(() => undefined);
+        if (!playing && !el.paused) el.pause();
+        if (i.props.audioMode === "replace") videoVolume = 0;
+        else if (i.props.audioMode === "duck") videoVolume = Math.min(videoVolume, Math.pow(10, -(i.props.duckDb ?? 12) / 20));
+      } else if (!el.paused) {
+        el.pause();
+      }
+    }
+    if (video) video.volume = videoVolume;
+  }, [items, playing, time, muted, videoRef]);
+}

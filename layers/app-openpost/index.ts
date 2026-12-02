@@ -21,6 +21,8 @@ import { installLiveHooks } from "./services/live/modelHooks.js";
 import { SERVER_VERSION } from "./services/live/version.js";
 import { resolveActorFromRequest } from "./services/actorFromRequest.js";
 import { createLocalDiskStorage, createMediaService } from "./services/media/index.js";
+import { createVideoNotesService } from "./services/video/notes.js";
+import { createVideoProcessor } from "./services/video/processor.js";
 import { getServices, setServices } from "./services/registry.js";
 import { createPlanScheduler } from "./services/scheduler/PlanSchedulerImpl.js";
 import { createWorkerKeys } from "./services/workerKeys.js";
@@ -139,11 +141,21 @@ export default class AppOpenPost extends AbstractApp {
     // v2 services (services/registry.ts): GraphQL v2, MCP tools and routes read them at call time.
     const access = createProjectAccess();
     const storage = createLocalDiskStorage();
+    const video = createVideoProcessor({ storage });
     setServices({
       access,
       workflow: createWorkflowService({ access }),
       storage,
-      media: createMediaService({ storage, access }),
+      media: createMediaService({
+        storage,
+        access,
+        onReady: (m) => {
+          if (m.kind === "video" || m.kind === "audio") video.enqueue(m.id);
+        },
+        onRemoved: (id) => void video.removeDerived(id).catch(() => undefined),
+      }),
+      video,
+      videoNotes: createVideoNotesService({ access }),
       workerKeys: createWorkerKeys(),
       scheduler: createPlanScheduler({
         workflow: () => getServices().workflow,
@@ -156,7 +168,10 @@ export default class AppOpenPost extends AbstractApp {
       resolveActor: resolveActorFromRequest,
       media: () => getServices().media,
       storage: () => getServices().storage,
+      video: () => getServices().video,
     }));
+    // Videos uploaded before ffmpeg processing existed (or while it was off): process them now.
+    setTimeout(() => void video.sweep().catch((e) => console.warn("[openpost/video] sweep failed", e)), 5_000).unref?.();
 
     // Live updates: model hooks → bus → GET /graphql/live (SSE); the UI refetches its GraphQL
     // queries on each «changes» event, so agent/scheduler writes show up without a page reload.

@@ -284,6 +284,8 @@ type TaskContext {
   variant: Variant
   currentRevision: Revision
   lastFeedback: String
+  "Open video review notes handed to the agent with the task."
+  videoNotes: [VideoNote!]!
   "Result publication (generate: the one created for the task; revise/publish: the variant's)."
   publication: Publication
   "Journal entries written while working on this task."
@@ -327,6 +329,8 @@ type Revision {
   authorUserId: Int
   authorWorkerId: Int
   note: String
+  "Video edit data from the agent: {scenes: [{start, end, label}], subtitles: [{start, end, text}]} (seconds)."
+  video: JSON
   createdAt: String!
 }
 
@@ -393,6 +397,8 @@ type Variant {
   revisions: [Revision!]!
   "Journal, oldest first."
   events: [ReviewEvent!]!
+  "Video review notes, by time (all statuses; open ones carry over between revisions)."
+  videoNotes: [VideoNote!]!
 }
 
 type VariantPage {
@@ -476,7 +482,7 @@ type Media {
   projectId: Int!
   variantId: Int
   name: String!
-  "image | video | other"
+  "image | video | audio | other"
   kind: String!
   "agent | user"
   source: String!
@@ -487,7 +493,106 @@ type Media {
   url: String!
   previewUrl: String
   generationPrompt: String
+  "video / audio: what ffmpeg found (null until processed)."
+  av: MediaAv
+  "Sound wave for the timeline (null without sound or before processing)."
+  waveform: Waveform
   createdAt: String!
+}
+
+type MediaStoryboard {
+  "GET: JPEG sprite, tile i (row-major) = frame at i × intervalSec."
+  url: String!
+  intervalSec: Float!
+  count: Int!
+  cols: Int!
+  rows: Int!
+  tileW: Int!
+  tileH: Int!
+}
+
+type MediaAv {
+  "running | done | failed"
+  status: String!
+  error: String
+  durationSec: Float
+  width: Int
+  height: Int
+  fps: Float
+  hasVideo: Boolean
+  hasAudio: Boolean
+  videoCodec: String
+  audioCodec: String
+  storyboard: MediaStoryboard
+}
+
+type Waveform {
+  bucketSec: Float!
+  "Peak per bucket, 0..1."
+  peaks: [Float!]!
+}
+
+# ---- video review -----------------------------------------------------------------------------
+
+type VideoNoteMessage {
+  "user | agent | system"
+  actorType: String!
+  userId: Int
+  workerId: Int
+  text: String!
+  "done | declined | reopened when the message changed the status"
+  status: String
+  revisionId: Int
+  at: String!
+}
+
+"A timecoded note on a video variant: what to change, or a text / image / audio insert."
+type VideoNote {
+  id: Int!
+  variantId: Int!
+  "The revision the note was placed on."
+  revisionId: Int
+  revisionNumber: Int
+  "The video of that revision."
+  mediaId: Int
+  "comment | text | image | audio"
+  kind: String!
+  startSec: Float!
+  "null = a point in time"
+  endSec: Float
+  text: String
+  assetMediaId: Int
+  asset: Media
+  "{x, y, w, fullFrame, fontSize, color, background, bold, volume, audioMode, duckDb}"
+  props: JSON!
+  "open | done | declined"
+  status: String!
+  "The agent's latest answer."
+  reply: String
+  resolvedRevisionId: Int
+  "Where the moment is in the new revision, when the edit shifted it."
+  newStartSec: Float
+  newEndSec: Float
+  thread: [VideoNoteMessage!]!
+  authorType: String!
+  authorUserId: Int
+  authorWorkerId: Int
+  frameUrl: String
+  endFrameUrl: String
+  createdAt: String!
+  updatedAt: String!
+}
+
+input VideoNoteInput {
+  "comment | text | image | audio"
+  kind: String
+  startSec: Float
+  endSec: Float
+  text: String
+  assetMediaId: Int
+  "Video of the current revision (default: its first video)."
+  mediaId: Int
+  props: JSON
 }
 
 type MediaPage {
@@ -585,6 +690,7 @@ extend type Query {
 
   media(projectId: Int!, kind: String, limit: Int, offset: Int): MediaPage!
   mediaUploadInfo(projectId: Int!): MediaUploadInfo!
+  videoNotes(variantId: Int!): [VideoNote!]!
 
   "The user's workers (admin: all)."
   workers: [Worker!]!
@@ -626,7 +732,8 @@ extend type Mutation {
   completeTask(id: Int!, result: JSON): Task!
 
   approveVariant(variantId: Int!, expectedRevisionId: Int!, comment: String): Variant!
-  requestChanges(variantId: Int!, comment: String!): Variant!
+  "comment is optional when the variant has open video notes: they go to the agent with the task."
+  requestChanges(variantId: Int!, comment: String): Variant!
   "redo=true → a new generate task for this platform («Сделать заново»)."
   rejectVariant(variantId: Int!, comment: String, redo: Boolean): Variant!
   revokeApproval(variantId: Int!, comment: String): Variant!
@@ -646,6 +753,15 @@ extend type Mutation {
   cancelVariant(variantId: Int!, comment: String): Variant!
 
   deleteMedia(id: Int!): Boolean!
+
+  "Video review (human): place / change / delete an open note."
+  addVideoNote(variantId: Int!, input: VideoNoteInput!): VideoNote!
+  updateVideoNote(id: Int!, input: VideoNoteInput!): VideoNote!
+  deleteVideoNote(id: Int!): Boolean!
+  "Close a note yourself: done | declined."
+  resolveVideoNote(id: Int!, status: String!, reply: String): VideoNote!
+  reopenVideoNote(id: Int!, comment: String): VideoNote!
+  replyVideoNote(id: Int!, text: String!): VideoNote!
 
   issueWorkerKey(name: String!, allowedProjectIds: [Int!]): IssuedWorkerKey!
   rotateWorkerKey(id: Int!): IssuedWorkerKey!

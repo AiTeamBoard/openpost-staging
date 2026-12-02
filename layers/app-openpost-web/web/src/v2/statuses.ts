@@ -90,6 +90,8 @@ export const REVIEW_ACTION_META: Record<ReviewAction, ReviewActionMeta> = {
   generation_returned: { label: "Генерация не завершена", tone: "warning" },
   scheduled: { label: "Запланировано", tone: "scheduled" },
   unschedule_requested: { label: "Запрошено снятие с площадки", tone: "warning" },
+  note_resolved: { label: "Ответ по метке на видео", tone: "neutral" },
+  note_reopened: { label: "Метка на видео переоткрыта", tone: "warning" },
 };
 
 /** Unknown/new actions (e.g. a comment-only event) fall back to this. */

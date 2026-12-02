@@ -1,6 +1,7 @@
 import { configMutations, configQueries, configTypes } from "./config.js";
 import { contentMutations, contentQueries, contentTypes } from "./content.js";
 import type { Resolver } from "./context.js";
+import { videoMutations, videoQueries, videoTypes } from "./video.js";
 
 /**
  * OpenPost v2 GraphQL: a thin adapter over getServices() for the v2 UI (user session only).
@@ -12,8 +13,8 @@ import type { Resolver } from "./context.js";
  */
 export { OPENPOST_V2_GRAPHQL_TYPES, OPENPOST_V2_SDL } from "./schema.js";
 
-export const OPENPOST_V2_QUERIES: Record<string, Resolver> = { ...configQueries, ...contentQueries };
-export const OPENPOST_V2_MUTATIONS: Record<string, Resolver> = { ...configMutations, ...contentMutations };
+export const OPENPOST_V2_QUERIES: Record<string, Resolver> = { ...configQueries, ...contentQueries, ...videoQueries };
+export const OPENPOST_V2_MUTATIONS: Record<string, Resolver> = { ...configMutations, ...contentMutations, ...videoMutations };
 
 /** One customResolvers entry: { Query, Mutation, <Type>: field resolvers }. */
 export function buildV2Resolvers(): Record<string, Record<string, Resolver>> {
@@ -22,6 +23,9 @@ export function buildV2Resolvers(): Record<string, Record<string, Resolver>> {
     Mutation: { ...OPENPOST_V2_MUTATIONS },
     ...configTypes,
     ...contentTypes,
+    // field resolvers of the same type are merged, not replaced
+    Variant: { ...contentTypes.Variant, ...videoTypes.Variant },
+    Media: videoTypes.Media,
   };
 }
 

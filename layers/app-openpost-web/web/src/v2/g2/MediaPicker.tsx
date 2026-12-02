@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLiveRefresh } from "@/lib/live";
-import { Check, ImagePlus, Loader2, Upload } from "lucide-react";
+import { Check, ImagePlus, Loader2, Music, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -21,7 +21,7 @@ export function validateUpload(file: File, info: MediaUploadInfo | null): string
   if (info.allowedMimeTypes.length && !info.allowedMimeTypes.includes(file.type)) {
     return `«${file.name}»: формат ${file.type || "неизвестен"} не поддерживается`;
   }
-  const max = file.type.startsWith("video/") ? info.maxVideoBytes : info.maxImageBytes;
+  const max = file.type.startsWith("video/") || file.type.startsWith("audio/") ? info.maxVideoBytes : info.maxImageBytes;
   if (max && file.size > max) return `«${file.name}»: файл больше ${formatBytes(max)}`;
   return null;
 }
@@ -53,14 +53,22 @@ export interface MediaPickerProps {
   selectedIds: number[];
   /** New ordered selection + every media object seen (so the caller can render thumbnails). */
   onConfirm: (ids: number[], known: GMedia[]) => void;
+  /** Only this kind of file (image / video / audio): the filter is fixed and uploads are limited to it. */
+  kind?: "image" | "video" | "audio";
+  /** Pick exactly one file (video review inserts). */
+  single?: boolean;
+  title?: string;
 }
 
+const KIND_ACCEPT: Record<string, string> = { image: "image/", video: "video/", audio: "audio/" };
+
 /** «Медиатека проекта»: pick files to attach or upload new ones. */
-export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConfirm }: MediaPickerProps) {
+export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConfirm, kind: fixedKind, single, title }: MediaPickerProps) {
   const [items, setItems] = React.useState<GMedia[] | null>(null);
   const [info, setInfo] = React.useState<MediaUploadInfo | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [kind, setKind] = React.useState<string>("");
+  const [pickedKind, setKind] = React.useState<string>("");
+  const kind = fixedKind ?? pickedKind;
   const [selected, setSelected] = React.useState<number[]>(selectedIds);
   const [uploading, setUploading] = React.useState(false);
   const [uploadErrors, setUploadErrors] = React.useState<string[]>([]);
@@ -92,7 +100,11 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
     if (open) load();
   }, [open, load]);
 
-  const toggle = (id: number) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const toggle = (id: number) =>
+    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : single ? [id] : [...s, id]));
+  const accept = fixedKind
+    ? (info?.allowedMimeTypes.filter((m) => m.startsWith(KIND_ACCEPT[fixedKind])).join(",") || `${KIND_ACCEPT[fixedKind]}*`)
+    : info?.allowedMimeTypes.join(",") || "image/*,video/*";
 
   const onFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -102,7 +114,7 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
     setUploadErrors(errors);
     if (uploaded.length) {
       setItems((list) => [...uploaded, ...(list ?? [])]);
-      setSelected((s) => [...s, ...uploaded.map((m) => m.id)]);
+      setSelected((s) => (single ? [uploaded[0].id] : [...s, ...uploaded.map((m) => m.id)]));
     }
     if (fileRef.current) fileRef.current.value = "";
   };
@@ -111,20 +123,25 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Медиатека проекта</DialogTitle>
-          <DialogDescription>Отметьте файлы, которые нужно прикрепить. Порядок выбора = порядок в посте.</DialogDescription>
+          <DialogTitle>{title ?? "Медиатека проекта"}</DialogTitle>
+          <DialogDescription>
+            {single ? "Выберите файл из медиатеки или загрузите новый." : "Отметьте файлы, которые нужно прикрепить. Порядок выбора = порядок в посте."}
+          </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect aria-label="Тип файлов" value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="">Все файлы</option>
-            <option value="image">Фото</option>
-            <option value="video">Видео</option>
-          </NativeSelect>
+          {!fixedKind && (
+            <NativeSelect aria-label="Тип файлов" value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">Все файлы</option>
+              <option value="image">Фото</option>
+              <option value="video">Видео</option>
+              <option value="audio">Аудио</option>
+            </NativeSelect>
+          )}
           <input
             ref={fileRef}
             type="file"
-            multiple
-            accept={info?.allowedMimeTypes.join(",") || "image/*,video/*"}
+            multiple={!single}
+            accept={accept}
             className="sr-only"
             id={`g2-upload-${projectId}`}
             onChange={(e) => void onFiles(e.target.files)}
@@ -169,7 +186,14 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
                         on && "ring-2 ring-primary",
                       )}
                     >
-                      <MediaThumb media={toPreviewMedia(m)} className="aspect-square w-full" />
+                      {m.kind === "audio" ? (
+                        <span className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-muted text-muted-foreground">
+                          <Music className="h-6 w-6" aria-hidden />
+                          {m.av?.durationSec ? <span className="text-[11px]">{Math.round(m.av.durationSec)} с</span> : null}
+                        </span>
+                      ) : (
+                        <MediaThumb media={toPreviewMedia(m)} className="aspect-square w-full" />
+                      )}
                       {on && (
                         <span className="absolute right-1 top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-foreground">
                           {pos + 1}
@@ -191,13 +215,14 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
             Отмена
           </Button>
           <Button
+            disabled={single && selected.length === 0}
             onClick={() => {
               onConfirm(selected, items ?? []);
               onOpenChange(false);
             }}
           >
             <Check aria-hidden />
-            Прикрепить ({selected.length})
+            {single ? "Выбрать" : `Прикрепить (${selected.length})`}
           </Button>
         </DialogFooter>
       </DialogContent>

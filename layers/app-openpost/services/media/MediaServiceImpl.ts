@@ -9,6 +9,7 @@ import {
   WorkflowError,
   notFound,
   type Actor,
+  type MediaAvSummary,
   type MediaDTO,
   type MediaService,
   type MediaStorage,
@@ -16,6 +17,8 @@ import {
   type UploadSlot,
 } from "../workflow/contracts.js";
 import { TOO_LARGE } from "./LocalDiskStorage.js";
+import { avMetaOf } from "../video/processor.js";
+import { VideoNoteModel } from "../../models/VideoNote.js";
 
 /** Whitelisted MIME types → file extension and kind. */
 export const MEDIA_MIME_TYPES: Record<string, { ext: string; kind: MediaKind }> = {
@@ -26,6 +29,14 @@ export const MEDIA_MIME_TYPES: Record<string, { ext: string; kind: MediaKind }> 
   "video/mp4": { ext: "mp4", kind: "video" },
   "video/webm": { ext: "webm", kind: "video" },
   "video/quicktime": { ext: "mov", kind: "video" },
+  "audio/mpeg": { ext: "mp3", kind: "audio" },
+  "audio/mp4": { ext: "m4a", kind: "audio" },
+  "audio/x-m4a": { ext: "m4a", kind: "audio" },
+  "audio/aac": { ext: "aac", kind: "audio" },
+  "audio/wav": { ext: "wav", kind: "audio" },
+  "audio/x-wav": { ext: "wav", kind: "audio" },
+  "audio/ogg": { ext: "ogg", kind: "audio" },
+  "audio/webm": { ext: "weba", kind: "audio" },
   "application/pdf": { ext: "pdf", kind: "other" },
 };
 
@@ -47,9 +58,9 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
-/** Max bytes for a kind; read at call time so env changes apply. `other` (pdf) shares the image limit. */
+/** Max bytes for a kind; read at call time so env changes apply. Audio shares the video limit, `other` (pdf) the image one. */
 export function maxBytesFor(kind: MediaKind): number {
-  return kind === "video"
+  return kind === "video" || kind === "audio"
     ? envNumber("MEDIA_MAX_VIDEO_MB", ENV_DEFAULTS.MEDIA_MAX_VIDEO_MB) * MB
     : envNumber("MEDIA_MAX_IMAGE_MB", ENV_DEFAULTS.MEDIA_MAX_IMAGE_MB) * MB;
 }
@@ -89,13 +100,51 @@ export function toMediaDTO(row: MediaFileModel): MediaDTO {
     url: mediaUrl(Number(row.id)),
     previewUrl: row.previewUrl ?? null,
     generationPrompt: row.generationPrompt ?? null,
+    av: avSummaryOf(row.metadata),
     createdAt: new Date(row.createdAt).toISOString(),
   };
 }
 
-export function createMediaService(deps: { storage: MediaStorage; access: ProjectAccess; now?: () => Date }): MediaService {
+/** metadata.av without the bulky waveform: what lists and the agent need about a video/audio file. */
+export function avSummaryOf(metadata: unknown): MediaAvSummary | null {
+  const av = avMetaOf(metadata);
+  if (!av) return null;
+  return {
+    status: av.status,
+    error: av.error ?? null,
+    durationSec: av.durationSec ?? null,
+    width: av.width ?? null,
+    height: av.height ?? null,
+    fps: av.fps ?? null,
+    hasVideo: av.hasVideo ?? null,
+    hasAudio: av.hasAudio ?? null,
+    videoCodec: av.videoCodec ?? null,
+    audioCodec: av.audioCodec ?? null,
+    storyboard: av.storyboard ?? null,
+  };
+}
+
+export interface MediaServiceDeps {
+  storage: MediaStorage;
+  access: ProjectAccess;
+  now?: () => Date;
+  /** A file became ready (video/audio → ffmpeg processing, services/video). */
+  onReady?: (media: MediaDTO) => void;
+  /** A media row was deleted (drop its derived files). */
+  onRemoved?: (mediaId: number) => void;
+}
+
+export function createMediaService(deps: MediaServiceDeps): MediaService {
   const { storage, access } = deps;
   const now = deps.now ?? (() => new Date());
+  const ready = (dto: MediaDTO) => {
+    try {
+      deps.onReady?.(dto);
+    } catch (e) {
+      console.warn("[openpost/media] onReady failed", e);
+    }
+    return dto;
+  };
 
   const sourceOf = (actor: Actor) => (actor.type === "agent" ? "agent" : "user");
 
@@ -170,7 +219,7 @@ export function createMediaService(deps: { storage: MediaStorage; access: Projec
           { where: { id, status: UPLOADING } },
         );
         if (count !== 1) throw new WorkflowError("CONFLICT", "Upload slot is no longer pending");
-        return toMediaDTO((await MediaFileModel.findByPk(id))!);
+        return ready(toMediaDTO((await MediaFileModel.findByPk(id))!));
       } catch (err) {
         if (stored) await storage.remove(stored.storagePath).catch(() => undefined);
         // Give the slot back so the agent can PUT again (no-op if the row is gone or moved on).
@@ -199,7 +248,7 @@ export function createMediaService(deps: { storage: MediaStorage; access: Projec
           metadata: {},
         } as never);
         await row.update({ fileUrl: mediaUrl(Number(row.id)) });
-        return toMediaDTO(row);
+        return ready(toMediaDTO(row));
       } catch (err) {
         await storage.remove(stored.storagePath).catch(() => undefined);
         throw err;
@@ -235,6 +284,7 @@ export function createMediaService(deps: { storage: MediaStorage; access: Projec
       const storagePath = row.storagePath;
       await row.destroy();
       if (storagePath) await storage.remove(storagePath);
+      deps.onRemoved?.(Number(row.id));
     },
   };
 }
@@ -254,6 +304,8 @@ async function isMediaInUse(mediaId: number, projectId: number): Promise<boolean
   const has = (ids: unknown) => Array.isArray(ids) && ids.some((x) => Number(x) === mediaId);
   if (variants.some((v) => Number(v.screenshotMediaId) === mediaId || has(v.mediaIds))) return true;
   if (variants.length === 0) return false;
+  // An insert of a video review note (the agent still needs the file).
+  if (await VideoNoteModel.count({ where: { assetMediaId: mediaId, variantId: variants.map((v) => v.id) } })) return true;
   const revisions = await VariantRevisionModel.findAll({
     attributes: ["mediaIds"],
     where: { variantId: variants.map((v) => v.id) },

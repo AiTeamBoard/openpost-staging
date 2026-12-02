@@ -1,0 +1,576 @@
+import { Op, type Transaction } from "sequelize";
+import { AgentTaskModel } from "../../models/AgentTask.js";
+import { MediaFileModel } from "../../models/MediaFile.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
+import { PublicationModel } from "../../models/Publication.js";
+import { VariantRevisionModel } from "../../models/VariantRevision.js";
+import { VideoNoteModel, type VideoNoteMessage } from "../../models/VideoNote.js";
+import {
+  AUDIO_MODES,
+  VIDEO_NOTE_KINDS,
+  VIDEO_NOTE_STATUSES,
+  type ActorType,
+  type AudioMode,
+  type VideoNoteKind,
+  type VideoNoteStatus,
+} from "../../models/enums.js";
+import { WorkflowError, notFound, type Actor, type MediaDTO, type ProjectAccess, type UserActor } from "../workflow/contracts.js";
+import { iso, jsonArray, num, numOrNull } from "../workflow/dto.js";
+import { actorFields, journal, runTx } from "../workflow/WorkflowServiceImpl.js";
+import { mediaUrl, toMediaDTO } from "../media/MediaServiceImpl.js";
+
+/**
+ * Video review notes (UI «Проверка видео», MCP `openpost.video.*`): a human places timecoded notes
+ * and inserts on a video variant; «На доработку» hands the open ones to the agent with the revise
+ * task; the agent answers each (done / declined + reply) and submits a new revision; the human may
+ * reopen a note. Status changes are journalled (note_resolved / note_reopened).
+ */
+
+// ---- DTO -----------------------------------------------------------------------------------
+
+export interface VideoNoteProps {
+  /** Insert position: centre of the box, % of the frame (0..100). */
+  x?: number;
+  y?: number;
+  /** Insert width, % of the frame width. */
+  w?: number;
+  /** Image covers the whole frame. */
+  fullFrame?: boolean;
+  /** Text: font size in % of the frame height. */
+  fontSize?: number;
+  color?: string;
+  /** Text background (#rrggbb / #rrggbbaa) or null = none. */
+  background?: string | null;
+  bold?: boolean;
+  /** Audio: 0..2 (1 = as is). */
+  volume?: number;
+  audioMode?: AudioMode;
+  /** audioMode duck: lower the video's own sound by N dB. */
+  duckDb?: number;
+}
+
+export interface VideoNoteDTO {
+  id: number;
+  variantId: number;
+  revisionId: number | null;
+  /** Number of that revision (1, 2…). */
+  revisionNumber: number | null;
+  mediaId: number | null;
+  kind: VideoNoteKind;
+  startSec: number;
+  endSec: number | null;
+  text: string | null;
+  assetMediaId: number | null;
+  asset: MediaDTO | null;
+  props: VideoNoteProps;
+  status: VideoNoteStatus;
+  /** Latest agent message (its answer). */
+  reply: string | null;
+  resolvedRevisionId: number | null;
+  newStartSec: number | null;
+  newEndSec: number | null;
+  thread: VideoNoteMessage[];
+  authorType: ActorType;
+  authorUserId: number | null;
+  authorWorkerId: number | null;
+  /** Frame at the note's start (GET, same auth as /media). */
+  frameUrl: string | null;
+  /** Frame at the note's end (ranges only). */
+  endFrameUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VideoNoteInput {
+  kind?: VideoNoteKind;
+  startSec?: number;
+  endSec?: number | null;
+  text?: string | null;
+  assetMediaId?: number | null;
+  mediaId?: number | null;
+  props?: Record<string, unknown> | null;
+}
+
+export interface ResolveInput {
+  status: Exclude<VideoNoteStatus, "open">;
+  reply?: string | null;
+  /** The new revision that addresses the note (default: the variant's current one). */
+  revisionId?: number | null;
+  newStartSec?: number | null;
+  newEndSec?: number | null;
+}
+
+export interface VideoNotesService {
+  list(actor: Actor, variantId: number, opts?: { status?: VideoNoteStatus[] }): Promise<VideoNoteDTO[]>;
+  get(actor: Actor, noteId: number): Promise<VideoNoteDTO>;
+  /** Human only. */
+  add(actor: UserActor, variantId: number, input: VideoNoteInput): Promise<VideoNoteDTO>;
+  /** Human only, open notes only. */
+  update(actor: UserActor, noteId: number, input: VideoNoteInput): Promise<VideoNoteDTO>;
+  /** Human only, open notes only. */
+  remove(actor: UserActor, noteId: number): Promise<void>;
+  /** Agent (holding a task on the variant) or human: open → done / declined. */
+  resolve(actor: Actor, noteId: number, input: ResolveInput): Promise<VideoNoteDTO>;
+  /** Human: done / declined → open, with an optional comment. */
+  reopen(actor: UserActor, noteId: number, comment?: string | null): Promise<VideoNoteDTO>;
+  /** Anyone with access: a message in the note's thread, no status change. */
+  reply(actor: Actor, noteId: number, text: string): Promise<VideoNoteDTO>;
+}
+
+// ---- helpers ---------------------------------------------------------------------------------
+
+const invalid = (message: string, details?: Record<string, unknown>) => new WorkflowError("VALIDATION", message, details);
+const MAX_TEXT = 4000;
+const MAX_SEC = 24 * 3600;
+
+function secondsOf(value: unknown, field: string): number {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > MAX_SEC) throw invalid(`${field} must be seconds (≥ 0)`, { field });
+  return Math.round(n * 1000) / 1000;
+}
+
+function clamp(value: unknown, min: number, max: number, field: string): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  const n = Number(value);
+  if (!Number.isFinite(n)) throw invalid(`props.${field} must be a number`, { field: `props.${field}` });
+  return Math.min(max, Math.max(min, Math.round(n * 100) / 100));
+}
+
+const COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+function color(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !COLOR.test(value)) throw invalid(`props.${field} must be a #rrggbb color`, { field: `props.${field}` });
+  return value.toLowerCase();
+}
+
+/** Only known keys, clamped; defaults per kind so the UI and the agent see the same thing. */
+export function normalizeProps(kind: VideoNoteKind, raw: unknown): VideoNoteProps {
+  const p = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  if (kind === "comment") {
+    const out: VideoNoteProps = {};
+    // A comment may point at a spot in the frame («this logo»).
+    const x = clamp(p.x, 0, 100, "x");
+    const y = clamp(p.y, 0, 100, "y");
+    if (x !== undefined && y !== undefined) Object.assign(out, { x, y });
+    return out;
+  }
+  if (kind === "text") {
+    return {
+      x: clamp(p.x, 0, 100, "x") ?? 50,
+      y: clamp(p.y, 0, 100, "y") ?? 20,
+      w: clamp(p.w, 5, 100, "w") ?? 80,
+      fontSize: clamp(p.fontSize, 1, 30, "fontSize") ?? 5,
+      color: color(p.color, "color") ?? "#ffffff",
+      background: p.background === null ? null : (color(p.background, "background") ?? null),
+      bold: p.bold === undefined ? true : p.bold === true,
+    };
+  }
+  if (kind === "image") {
+    const fullFrame = p.fullFrame === true;
+    return {
+      x: clamp(p.x, 0, 100, "x") ?? 50,
+      y: clamp(p.y, 0, 100, "y") ?? 50,
+      w: clamp(p.w, 1, 100, "w") ?? (fullFrame ? 100 : 30),
+      fullFrame,
+    };
+  }
+  const mode = p.audioMode === undefined ? "overlay" : p.audioMode;
+  if (!AUDIO_MODES.includes(mode as AudioMode)) throw invalid(`props.audioMode must be one of: ${AUDIO_MODES.join(", ")}`, { field: "props.audioMode" });
+  return {
+    volume: clamp(p.volume, 0, 2, "volume") ?? 1,
+    audioMode: mode as AudioMode,
+    duckDb: mode === "duck" ? (clamp(p.duckDb, 0, 60, "duckDb") ?? 12) : undefined,
+  };
+}
+
+function propsOf(value: unknown): VideoNoteProps {
+  let v = value;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return {};
+    }
+  }
+  return v && typeof v === "object" ? (v as VideoNoteProps) : {};
+}
+
+function threadOf(value: unknown): VideoNoteMessage[] {
+  let v = value;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(v) ? (v as VideoNoteMessage[]) : [];
+}
+
+function cleanText(value: unknown, field = "text"): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw invalid(`${field} must be a string`, { field });
+  const t = value.trim();
+  if (t.length > MAX_TEXT) throw invalid(`${field} is longer than ${MAX_TEXT} characters`, { field });
+  return t || null;
+}
+
+const frameUrlOf = (mediaId: number | null, sec: number | null) =>
+  mediaId == null || sec == null ? null : `${mediaUrl(mediaId)}/frame?t=${sec.toFixed(2)}&w=640`;
+
+/** «0:07», «1:02.5» */
+export function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  const whole = Math.floor(s);
+  const frac = Math.round((s - whole) * 10);
+  return `${m}:${String(whole).padStart(2, "0")}${frac ? `.${frac}` : ""}`;
+}
+
+const KIND_LABEL: Record<VideoNoteKind, string> = { comment: "замечание", text: "текст", image: "фото", audio: "аудио" };
+
+/** One line of the revise task's instructions: «0:03–0:05 · текст «−20%» (позиция 50%/20%)». */
+export function noteLine(n: Pick<VideoNoteDTO, "kind" | "startSec" | "endSec" | "text" | "props" | "asset" | "id">): string {
+  const time = n.endSec != null ? `${formatTime(n.startSec)}–${formatTime(n.endSec)}` : formatTime(n.startSec);
+  const p = n.props;
+  let what = "";
+  if (n.kind === "comment") what = `${n.text ?? ""}${p.x != null && p.y != null ? ` (место на кадре: ${p.x}%/${p.y}%)` : ""}`;
+  else if (n.kind === "text") what = `вставить текст «${n.text ?? ""}» (центр ${p.x}%/${p.y}%, ширина ${p.w}%, кегль ${p.fontSize}% высоты, ${p.color}${p.background ? ` на ${p.background}` : ""}${p.bold ? ", жирный" : ""})`;
+  else if (n.kind === "image") what = `вставить фото «${n.asset?.name ?? "файл"}» (${p.fullFrame ? "на весь кадр" : `центр ${p.x}%/${p.y}%, ширина ${p.w}%`})${n.text ? `: ${n.text}` : ""}`;
+  else what = `аудио «${n.asset?.name ?? "файл"}» (${p.audioMode === "replace" ? "вместо звука" : p.audioMode === "duck" ? `поверх, исходный звук −${p.duckDb} дБ` : "поверх"}, громкость ${Math.round((p.volume ?? 1) * 100)}%)${n.text ? `: ${n.text}` : ""}`;
+  return `#${n.id} ${time} · ${KIND_LABEL[n.kind]}: ${what}`;
+}
+
+/** Open notes of a variant → {ids, text} for the revise task (WorkflowService.requestChanges). */
+export async function openNotesBrief(variantId: number, t?: Transaction): Promise<{ ids: number[]; text: string }> {
+  const rows = await VideoNoteModel.findAll({ where: { variantId, status: "open" }, order: [["startSec", "ASC"], ["id", "ASC"]], transaction: t });
+  if (!rows.length) return { ids: [], text: "" };
+  const assets = await assetsOf(rows, t);
+  const lines = rows.map((r) => noteLine({ ...baseDTO(r), asset: assets.get(numOrNull(r.assetMediaId) ?? -1) ?? null }));
+  return {
+    ids: rows.map((r) => num(r.id)),
+    text: `Метки на видео (${rows.length}), ответьте по каждой через openpost.video.notes.resolve:\n${lines.join("\n")}`,
+  };
+}
+
+async function assetsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, MediaDTO>> {
+  const ids = [...new Set(rows.map((r) => numOrNull(r.assetMediaId)).filter((x): x is number => x != null))];
+  if (!ids.length) return new Map();
+  const media = await MediaFileModel.findAll({ where: { id: { [Op.in]: ids } }, transaction: t });
+  return new Map(media.map((m) => [num(m.id), toMediaDTO(m)]));
+}
+
+function baseDTO(r: VideoNoteModel) {
+  const thread = threadOf(r.thread);
+  const lastAgent = [...thread].reverse().find((m) => m.actorType === "agent");
+  const mediaId = numOrNull(r.mediaId);
+  const startSec = Number(r.startSec);
+  const endSec = r.endSec == null ? null : Number(r.endSec);
+  return {
+    id: num(r.id),
+    variantId: num(r.variantId),
+    revisionId: numOrNull(r.revisionId),
+    mediaId,
+    kind: r.kind,
+    startSec,
+    endSec,
+    text: r.text ?? null,
+    assetMediaId: numOrNull(r.assetMediaId),
+    props: propsOf(r.props),
+    status: r.status,
+    reply: lastAgent?.text ?? null,
+    resolvedRevisionId: numOrNull(r.resolvedRevisionId),
+    newStartSec: r.newStartSec == null ? null : Number(r.newStartSec),
+    newEndSec: r.newEndSec == null ? null : Number(r.newEndSec),
+    thread,
+    authorType: r.authorType,
+    authorUserId: numOrNull(r.authorUserId),
+    authorWorkerId: numOrNull(r.authorWorkerId),
+    frameUrl: frameUrlOf(mediaId, startSec),
+    endFrameUrl: frameUrlOf(mediaId, endSec),
+    createdAt: iso(r.createdAt)!,
+    updatedAt: iso(r.updatedAt)!,
+  };
+}
+
+export async function toDTOs(rows: VideoNoteModel[], t?: Transaction): Promise<VideoNoteDTO[]> {
+  const assets = await assetsOf(rows, t);
+  const revIds = [...new Set(rows.map((r) => numOrNull(r.revisionId)).filter((x): x is number => x != null))];
+  const revs = revIds.length ? await VariantRevisionModel.findAll({ attributes: ["id", "number"], where: { id: { [Op.in]: revIds } }, transaction: t }) : [];
+  const numbers = new Map(revs.map((r) => [num(r.id), num(r.number)]));
+  return rows.map((r) => {
+    const base = baseDTO(r);
+    return { ...base, revisionNumber: base.revisionId != null ? (numbers.get(base.revisionId) ?? null) : null, asset: base.assetMediaId != null ? (assets.get(base.assetMediaId) ?? null) : null };
+  });
+}
+
+/** Notes of a variant whose access the caller has already checked (the agent's task context). */
+export async function notesOfVariant(variantId: number, statuses?: VideoNoteStatus[]): Promise<VideoNoteDTO[]> {
+  const where: Record<string, unknown> = { variantId };
+  if (statuses?.length) where.status = { [Op.in]: statuses };
+  return toDTOs(await VideoNoteModel.findAll({ where, order: [["startSec", "ASC"], ["id", "ASC"]] }));
+}
+
+// ---- service ---------------------------------------------------------------------------------
+
+export function createVideoNotesService(deps: { access: ProjectAccess; now?: () => Date }): VideoNotesService {
+  const now = deps.now ?? (() => new Date());
+
+  async function loadVariant(actor: Actor, variantId: number, t?: Transaction) {
+    const variant = await PostVariantModel.findByPk(variantId, { transaction: t });
+    if (!variant) throw notFound("Variant");
+    const publication = await PublicationModel.findByPk(variant.publicationId, { transaction: t });
+    if (!publication) throw notFound("Variant");
+    try {
+      await deps.access.assertProject(actor, num(publication.projectId));
+    } catch (e) {
+      if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Variant");
+      throw e;
+    }
+    return { variant, publication };
+  }
+
+  async function loadNote(actor: Actor, noteId: number, t?: Transaction) {
+    const note = await VideoNoteModel.findByPk(noteId, { transaction: t, lock: t ? t.LOCK.UPDATE : undefined });
+    if (!note) throw notFound("Note");
+    try {
+      const ctx = await loadVariant(actor, num(note.variantId), t);
+      return { note, ...ctx };
+    } catch (e) {
+      if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Note");
+      throw e;
+    }
+  }
+
+  function assertHuman(actor: Actor): asserts actor is UserActor {
+    if (actor.type !== "user") throw new WorkflowError("FORBIDDEN", "Only a human places and edits review notes");
+  }
+
+  const one = async (row: VideoNoteModel, t?: Transaction) => (await toDTOs([row], t))[0];
+
+  /** The video the note is about: given (must be a video of the current revision) or its first video. */
+  async function videoOf(variant: PostVariantModel, given: number | null | undefined, t: Transaction): Promise<number | null> {
+    const revision = variant.currentRevisionId != null ? await VariantRevisionModel.findByPk(variant.currentRevisionId, { transaction: t }) : null;
+    const ids = jsonArray(revision?.mediaIds ?? variant.mediaIds);
+    const videos = ids.length ? await MediaFileModel.findAll({ attributes: ["id", "kind"], where: { id: { [Op.in]: ids }, kind: "video" }, transaction: t }) : [];
+    const videoIds = ids.filter((id) => videos.some((v) => num(v.id) === id));
+    if (given != null) {
+      if (!videoIds.includes(given)) throw invalid("mediaId must be a video of the variant's current revision", { field: "mediaId" });
+      return given;
+    }
+    if (!videoIds.length) throw invalid("The variant's current revision has no video", { field: "mediaId" });
+    return videoIds[0];
+  }
+
+  async function checkAsset(kind: VideoNoteKind, assetMediaId: number | null, projectId: number, t: Transaction) {
+    if (kind === "image" || kind === "audio") {
+      if (assetMediaId == null) throw invalid(`An ${kind} insert needs assetMediaId (a file from the media library)`, { field: "assetMediaId" });
+    } else if (assetMediaId != null) {
+      throw invalid("assetMediaId is only for image / audio inserts", { field: "assetMediaId" });
+    }
+    if (assetMediaId == null) return;
+    const media = await MediaFileModel.findOne({ where: { id: assetMediaId, projectId, status: "ready" }, transaction: t });
+    if (!media) throw invalid("assetMediaId: no such ready file in this project", { field: "assetMediaId" });
+    const ok = kind === "image" ? media.kind === "image" : media.kind === "audio" || media.kind === "video";
+    if (!ok) throw invalid(kind === "image" ? "assetMediaId must be an image" : "assetMediaId must be an audio (or video) file", { field: "assetMediaId" });
+  }
+
+  function validateShape(kind: VideoNoteKind, startSec: number, endSec: number | null, text: string | null) {
+    if (endSec != null && endSec <= startSec) throw invalid("endSec must be after startSec", { field: "endSec" });
+    if ((kind === "comment" || kind === "text") && !text) throw invalid(kind === "comment" ? "Write what to change" : "Text of the insert is required", { field: "text" });
+    if ((kind === "text" || kind === "image") && endSec == null) throw invalid("An insert needs a time range (endSec)", { field: "endSec" });
+  }
+
+  function message(actor: Actor, text: string, extra: Partial<VideoNoteMessage> = {}): VideoNoteMessage {
+    const f = actorFields(actor);
+    return { actorType: f.actorType, userId: f.userId, workerId: f.workerId, text, at: now().toISOString(), ...extra };
+  }
+
+  /** An agent may answer notes only of a variant it holds a task for (revise / redo / generate). */
+  async function assertAgentHolds(actor: Actor, variant: PostVariantModel, publication: PublicationModel, t: Transaction) {
+    if (actor.type !== "agent") return;
+    const task = await AgentTaskModel.findOne({
+      where: {
+        status: "claimed",
+        workerId: actor.workerId,
+        [Op.or]: [{ variantId: variant.id }, { variantId: null, publicationId: publication.id }],
+      },
+      transaction: t,
+    });
+    if (task) return;
+    // Already submitted (upsert with submit: true closes the task): the author of the waiting revision may still answer.
+    if (variant.status === "pending_review" && variant.currentRevisionId != null) {
+      const rev = await VariantRevisionModel.findByPk(variant.currentRevisionId, { attributes: ["id", "authorWorkerId"], transaction: t });
+      if (rev && numOrNull(rev.authorWorkerId) === actor.workerId) return;
+    }
+    throw new WorkflowError("FORBIDDEN", "Claim the revise task of this variant first (openpost.tasks.claim)");
+  }
+
+  return {
+    async list(actor, variantId, opts = {}) {
+      await loadVariant(actor, variantId);
+      const where: Record<string, unknown> = { variantId };
+      if (opts.status?.length) where.status = { [Op.in]: opts.status };
+      const rows = await VideoNoteModel.findAll({ where, order: [["startSec", "ASC"], ["id", "ASC"]] });
+      return toDTOs(rows);
+    },
+
+    async get(actor, noteId) {
+      const { note } = await loadNote(actor, noteId);
+      return one(note);
+    },
+
+    async add(actor, variantId, input) {
+      assertHuman(actor);
+      const kind = input.kind;
+      if (!kind || !VIDEO_NOTE_KINDS.includes(kind)) throw invalid(`kind must be one of: ${VIDEO_NOTE_KINDS.join(", ")}`, { field: "kind" });
+      const startSec = secondsOf(input.startSec, "startSec");
+      const endSec = input.endSec == null ? null : secondsOf(input.endSec, "endSec");
+      const text = cleanText(input.text);
+      validateShape(kind, startSec, endSec, text);
+      const row = await runTx(async (t) => {
+        const { variant, publication } = await loadVariant(actor, variantId, t);
+        if (["published", "cancelled", "rejected"].includes(variant.status)) throw new WorkflowError("CONFLICT", "The variant is closed: notes can't be added");
+        const mediaId = await videoOf(variant, input.mediaId ?? null, t);
+        const assetMediaId = input.assetMediaId ?? null;
+        await checkAsset(kind, assetMediaId, num(publication.projectId), t);
+        const f = actorFields(actor);
+        return VideoNoteModel.create(
+          {
+            variantId: variant.id,
+            revisionId: numOrNull(variant.currentRevisionId),
+            mediaId,
+            kind,
+            startSec,
+            endSec,
+            text,
+            assetMediaId,
+            props: normalizeProps(kind, input.props),
+            status: "open",
+            thread: [],
+            authorType: f.actorType,
+            authorUserId: f.userId,
+            authorWorkerId: f.workerId,
+          },
+          { transaction: t },
+        );
+      });
+      return one(row);
+    },
+
+    async update(actor, noteId, input) {
+      assertHuman(actor);
+      const row = await runTx(async (t) => {
+        const { note, publication } = await loadNote(actor, noteId, t);
+        if (note.status !== "open") throw new WorkflowError("CONFLICT", "The agent has already answered this note: reopen it to change it");
+        const kind = input.kind ?? note.kind;
+        if (!VIDEO_NOTE_KINDS.includes(kind)) throw invalid(`kind must be one of: ${VIDEO_NOTE_KINDS.join(", ")}`, { field: "kind" });
+        const startSec = input.startSec === undefined ? Number(note.startSec) : secondsOf(input.startSec, "startSec");
+        const endSec = input.endSec === undefined ? (note.endSec == null ? null : Number(note.endSec)) : input.endSec === null ? null : secondsOf(input.endSec, "endSec");
+        const text = input.text === undefined ? (note.text ?? null) : cleanText(input.text);
+        validateShape(kind, startSec, endSec, text);
+        const assetMediaId = input.assetMediaId === undefined ? (kind === note.kind ? numOrNull(note.assetMediaId) : null) : input.assetMediaId;
+        await checkAsset(kind, assetMediaId, num(publication.projectId), t);
+        const props = input.props === undefined ? (kind === note.kind ? note.props : {}) : input.props;
+        note.set({ kind, startSec, endSec, text, assetMediaId, props: normalizeProps(kind, props) });
+        await note.save({ transaction: t });
+        return note;
+      });
+      return one(row);
+    },
+
+    async remove(actor, noteId) {
+      assertHuman(actor);
+      await runTx(async (t) => {
+        const { note } = await loadNote(actor, noteId, t);
+        if (note.status !== "open" || threadOf(note.thread).length) {
+          throw new WorkflowError("CONFLICT", "The note already has an answer: it stays in the history");
+        }
+        await note.destroy({ transaction: t });
+      });
+    },
+
+    async resolve(actor, noteId, input) {
+      if (!input || !["done", "declined"].includes(input.status)) throw invalid("status must be done or declined", { field: "status" });
+      const reply = cleanText(input.reply, "reply");
+      if (input.status === "declined" && !reply) throw invalid("Explain why the note can't be done (reply)", { field: "reply" });
+      const newStartSec = input.newStartSec == null ? null : secondsOf(input.newStartSec, "newStartSec");
+      const newEndSec = input.newEndSec == null ? null : secondsOf(input.newEndSec, "newEndSec");
+      if (newStartSec != null && newEndSec != null && newEndSec <= newStartSec) throw invalid("newEndSec must be after newStartSec", { field: "newEndSec" });
+      const row = await runTx(async (t) => {
+        const { note, variant, publication } = await loadNote(actor, noteId, t);
+        await assertAgentHolds(actor, variant, publication, t);
+        if (note.status !== "open") throw new WorkflowError("CONFLICT", `The note is already ${note.status}`);
+        let revisionId = input.revisionId ?? numOrNull(variant.currentRevisionId);
+        if (revisionId != null) {
+          const rev = await VariantRevisionModel.findOne({ where: { id: revisionId, variantId: variant.id }, attributes: ["id"], transaction: t });
+          if (!rev) throw invalid("revisionId is not a revision of this variant", { field: "revisionId" });
+          revisionId = num(rev.id);
+        }
+        const status = input.status;
+        note.set({
+          status,
+          resolvedRevisionId: revisionId,
+          newStartSec,
+          newEndSec,
+          thread: [...threadOf(note.thread), message(actor, reply ?? (status === "done" ? "Сделано" : ""), { status, revisionId })],
+        });
+        await note.save({ transaction: t });
+        await journal(t, {
+          variantId: num(variant.id),
+          action: "note_resolved",
+          from: variant.status,
+          to: variant.status,
+          actor,
+          revisionId,
+          comment: reply,
+          data: { noteId: num(note.id), status, startSec: Number(note.startSec), endSec: note.endSec == null ? null : Number(note.endSec) },
+        });
+        return note;
+      });
+      return one(row);
+    },
+
+    async reopen(actor, noteId, comment) {
+      assertHuman(actor);
+      const text = cleanText(comment, "comment");
+      const row = await runTx(async (t) => {
+        const { note, variant } = await loadNote(actor, noteId, t);
+        if (note.status === "open") throw new WorkflowError("CONFLICT", "The note is already open");
+        note.set({
+          status: "open",
+          resolvedRevisionId: null,
+          thread: [...threadOf(note.thread), message(actor, text ?? "Переоткрыто", { status: "reopened" })],
+        });
+        await note.save({ transaction: t });
+        await journal(t, {
+          variantId: num(variant.id),
+          action: "note_reopened",
+          from: variant.status,
+          to: variant.status,
+          actor,
+          revisionId: numOrNull(variant.currentRevisionId),
+          comment: text,
+          data: { noteId: num(note.id) },
+        });
+        return note;
+      });
+      return one(row);
+    },
+
+    async reply(actor, noteId, text) {
+      const body = cleanText(text, "text");
+      if (!body) throw invalid("text is required", { field: "text" });
+      const row = await runTx(async (t) => {
+        const { note } = await loadNote(actor, noteId, t);
+        note.set({ thread: [...threadOf(note.thread), message(actor, body)] });
+        await note.save({ transaction: t });
+        return note;
+      });
+      return one(row);
+    },
+  };
+}
+
+export { VIDEO_NOTE_STATUSES };

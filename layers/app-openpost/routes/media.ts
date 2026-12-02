@@ -3,12 +3,16 @@ import { PassThrough } from "node:stream";
 import { WorkflowError, type Actor, type MediaService, type MediaStorage } from "../services/workflow/contracts.js";
 import { TOO_LARGE } from "../services/media/LocalDiskStorage.js";
 import { storagePathOf } from "../services/media/MediaServiceImpl.js";
+import type { VideoProcessor } from "../services/video/processor.js";
+import { FfmpegError } from "../services/video/ffmpeg.js";
 
 export interface MediaRouterDeps {
   /** User cookie session or `Authorization: Bearer opw_…` worker key; wired by the integrator. */
   resolveActor: (req: Request) => Promise<Actor | null>;
   media: () => MediaService;
   storage: () => MediaStorage;
+  /** ffmpeg frames and storyboards (optional: without it those routes answer 404). */
+  video?: () => VideoProcessor | undefined;
 }
 
 /** Maps WorkflowError codes to HTTP status (VALIDATION with reason too_large → 413). */
@@ -159,6 +163,50 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
         });
         stream.pipe(res);
       });
+    }),
+  );
+
+  /** A derived JPEG (frame / storyboard) after the media access check. */
+  const sendDerived = (res: Response, file: string) =>
+    new Promise<void>((resolve, reject) => {
+      res.setHeader("Cache-Control", "private, max-age=86400");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.sendFile(file, { headers: { "Content-Type": "image/jpeg" } }, (err) => (err && !res.headersSent ? reject(err) : resolve()));
+    });
+
+  const videoOf = () => {
+    const video = deps.video?.();
+    if (!video) throw new WorkflowError("NOT_FOUND", "Video processing is not available");
+    return video;
+  };
+
+  /** GET /media/:id/frame?t=12.5&w=640 → JPEG of the video frame at t seconds (cached). */
+  router.get(
+    "/media/:id/frame",
+    withActor(async (req, res, actor) => {
+      const dto = await deps.media().get(actor, parseId(String(req.params.id)));
+      const t = Number(req.query.t ?? 0);
+      const w = Number(req.query.w ?? 640);
+      if (!Number.isFinite(t) || t < 0) throw new WorkflowError("VALIDATION", "t must be seconds ≥ 0");
+      let file: string;
+      try {
+        file = await videoOf().frameFile(dto.id, t, Number.isFinite(w) && w > 0 ? w : 640);
+      } catch (e) {
+        if (e instanceof FfmpegError) throw new WorkflowError("NOT_FOUND", `No frame: ${e.message}`);
+        throw e;
+      }
+      await sendDerived(res, file);
+    }),
+  );
+
+  /** GET /media/:id/storyboard → the filmstrip sprite (layout in Media.av.storyboard). */
+  router.get(
+    "/media/:id/storyboard",
+    withActor(async (req, res, actor) => {
+      const dto = await deps.media().get(actor, parseId(String(req.params.id)));
+      const file = await videoOf().storyboardFile(dto.id);
+      if (!file) throw new WorkflowError("NOT_FOUND", "No storyboard yet");
+      await sendDerived(res, file);
     }),
   );
 
