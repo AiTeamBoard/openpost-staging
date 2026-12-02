@@ -64,6 +64,15 @@ export interface GVariantFull extends GVariant {
   revisions: GRevision[];
   events: GEvent[];
   videoNotes: GVideoNote[];
+  /** Other platforms of the publication with the same video (shared edits reach them). */
+  videoPeers: GNoteAudience[];
+}
+
+export interface GNoteAudience {
+  variantId: number;
+  accountId: number | null;
+  accountName: string;
+  socialNetwork: string | null;
 }
 
 // ---- video review ------------------------------------------------------------------------
@@ -99,6 +108,11 @@ export interface GVideoNoteMessage {
 export interface GVideoNote {
   id: number;
   variantId: number;
+  publicationId: number | null;
+  /** For every platform with this video (true) or only for `variantId`. */
+  shared: boolean;
+  /** Platforms the edit applies to. */
+  audience: GNoteAudience[];
   revisionId: number | null;
   revisionNumber: number | null;
   mediaId: number | null;
@@ -132,6 +146,7 @@ export interface VideoNoteInput {
   assetMediaId?: number | null;
   mediaId?: number | null;
   props?: VideoNoteProps;
+  shared?: boolean;
 }
 
 export interface GWaveform {
@@ -205,7 +220,8 @@ const MEDIA = `id projectId variantId name kind source mimeType size status url 
   av { status error durationSec width height fps hasVideo hasAudio storyboard { url intervalSec count cols rows tileW tileH }
     proxy { url width height size } proxyBuilding }`;
 const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId note video createdAt media { ${MEDIA} }`;
-export const VIDEO_NOTE = `id variantId revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
+const AUDIENCE = `variantId accountId accountName socialNetwork`;
+export const VIDEO_NOTE = `id variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
   props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
   authorType authorUserId authorWorkerId frameUrl endFrameUrl createdAt updatedAt`;
 const ACCOUNT = `id name socialNetwork category url isActive`;
@@ -214,7 +230,7 @@ const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status conten
   approvedRevisionId approvedAt approvedByUserId externalUrl screenshotUrl publishedAt platformScheduledAt publishMode
   errorReason needsHuman openTaskId waitingSince`;
 const EVENT = `id variantId revisionId action fromStatus toStatus comment actorType userId workerId taskId data createdAt`;
-const VARIANT_FULL = `${VARIANT} revisions { ${REVISION} } events { ${EVENT} } videoNotes { ${VIDEO_NOTE} }`;
+const VARIANT_FULL = `${VARIANT} revisions { ${REVISION} } events { ${EVENT} } videoNotes { ${VIDEO_NOTE} } videoPeers { ${AUDIENCE} }`;
 
 // ---- errors ------------------------------------------------------------------------------
 

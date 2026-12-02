@@ -10,6 +10,7 @@ import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
 import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { createLocalDiskStorage } from "../media/LocalDiskStorage.js";
 import { createMediaService } from "../media/MediaServiceImpl.js";
@@ -149,7 +150,7 @@ describe("video notes: review → revise → answers", () => {
     const changed = await workflow.requestChanges(w.user, variantId, "");
     const task = await AgentTaskModel.findByPk(changed.openTaskId!);
     expect(task!.type).toBe("revise");
-    expect(task!.instructions).toContain("Метки на видео (4)");
+    expect(task!.instructions).toContain("Правки на видео (4)");
     expect(task!.instructions).toContain(`#${c.id} 0:03–0:05 · замечание: Убрать логотип в углу`);
     expect(task!.instructions).toContain("вставить текст «−20% до 31.12»");
     expect((task!.payload as { videoNoteIds: number[] }).videoNoteIds).toHaveLength(4);
@@ -194,6 +195,69 @@ describe("video notes: review → revise → answers", () => {
     // requestChanges without comment and without open notes is still rejected
     await notes.resolve(w.user, img.id, { status: "done", reply: "сам поправлю" });
     await expectCode(workflow.requestChanges(w.user, variantId, " "), "VALIDATION");
+  });
+
+  it("an edit applies to every platform with the same video, unless marked for one platform", async () => {
+    const w = await world();
+    const vk = Number((await AccountModel.create({ projectId: w.projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: {} })).id);
+    const tg = Number((await AccountModel.create({ projectId: w.projectId, name: "TG", socialNetwork: "telegram", category: "social", credentials: {} })).id);
+    const access = createProjectAccess();
+    const workflow = createWorkflowService({ access });
+    const notes = createVideoNotesService({ access });
+    const clip = await w.media("video", "same.mp4");
+    const other = await w.media("video", "other.mp4");
+    const pub = await workflow.createPublication(w.agent, {
+      projectId: w.projectId,
+      name: "Один ролик везде",
+      variants: [
+        { accountId: w.shortsId, revision: { content: "s", mediaIds: [clip] } },
+        { accountId: vk, revision: { content: "v", mediaIds: [clip] } },
+        { accountId: tg, revision: { content: "t", mediaIds: [other] } },
+      ],
+      submit: true,
+    });
+    const [shorts, vkV, tgV] = [w.shortsId, vk, tg].map((a) => pub.variants.find((v) => v.accountId === a)!.id);
+
+    const all = await notes.add(w.user, shorts, { kind: "comment", startSec: 1, text: "Осветлить" });
+    const only = await notes.add(w.user, shorts, { kind: "comment", startSec: 2, text: "Только для шортс: вертикальный титр", shared: false });
+    expect(all.shared).toBe(true);
+    expect(all.audience.map((a) => a.variantId)).toEqual([shorts, vkV]);
+    expect(only.audience.map((a) => a.variantId)).toEqual([shorts]);
+    // VK sees the shared edit, not the Shorts-only one; Telegram (another video) sees none
+    expect((await notes.list(w.user, vkV)).map((n) => n.id)).toEqual([all.id]);
+    expect(await notes.list(w.user, tgV)).toEqual([]);
+    // an edit placed on VK is shared back to Shorts
+    const fromVk = await notes.add(w.user, vkV, { kind: "comment", startSec: 3, text: "Логотип меньше" });
+    expect((await notes.list(w.user, shorts)).map((n) => n.id)).toEqual([all.id, only.id, fromVk.id]);
+    // the toggle can be switched later
+    const narrowed = await notes.update(w.user, fromVk.id, { shared: false });
+    expect(narrowed.audience.map((a) => a.variantId)).toEqual([vkV]);
+    await notes.update(w.user, fromVk.id, { shared: true });
+
+    // sending from Shorts → revise tasks for Shorts and VK (same shared edits), Telegram untouched
+    await workflow.requestChanges(w.user, shorts, "");
+    const tasks = await AgentTaskModel.findAll({ where: { publicationId: pub.id, type: "revise" }, order: [["id", "ASC"]] });
+    expect(tasks.map((x) => Number(x.variantId))).toEqual([shorts, vkV]);
+    expect(tasks[0].instructions).toContain("[только для этой площадки]");
+    expect(tasks[0].instructions).toContain("VK (#");
+    expect(tasks[1].instructions).toContain("Общие правки видео, отправлены вместе с вариантом «Shorts»");
+    expect(tasks[1].instructions).not.toContain("Только для шортс");
+    const tgRow = await PostVariantModel.findByPk(tgV);
+    expect(tgRow!.status).toBe("pending_review");
+
+    // the agent fixes the clip once: answers on the Shorts task, the VK task then sees them answered
+    const c1 = await workflow.claimTask(w.agent, { types: ["revise"], projectId: w.projectId });
+    expect(c1!.variant!.id).toBe(shorts);
+    const fixed = await w.media("video", "fixed.mp4");
+    await workflow.addRevision(w.agent, shorts, { content: "s", mediaIds: [fixed] }, { taskId: c1!.task.id });
+    for (const n of c1!.videoNotes) await notes.resolve(w.agent, n.id, { status: "done" });
+    await workflow.submitForReview(w.agent, shorts, { taskId: c1!.task.id });
+    const c2 = await workflow.claimTask(w.agent, { types: ["revise"], projectId: w.projectId });
+    expect(c2!.variant!.id).toBe(vkV);
+    expect(c2!.videoNotes.map((n) => [n.id, n.status])).toEqual([[all.id, "done"], [fromVk.id, "done"]]);
+    // VK still sees them after it switches to the fixed clip (they were on the clip it used)
+    await workflow.addRevision(w.agent, vkV, { content: "v", mediaIds: [fixed] }, { taskId: c2!.task.id });
+    expect((await notes.list(w.user, vkV)).map((n) => n.id)).toEqual([all.id, fromVk.id]);
   });
 
   it("notes of another owner's project are not found", async () => {

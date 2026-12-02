@@ -399,6 +399,8 @@ type Variant {
   events: [ReviewEvent!]!
   "Video review notes, by time (all statuses; open ones carry over between revisions)."
   videoNotes: [VideoNote!]!
+  "Other live variants of the publication with a video of this one's current revision (shared edits reach them)."
+  videoPeers: [NoteAudience!]!
 }
 
 type VariantPage {
@@ -558,10 +560,23 @@ type VideoNoteMessage {
   at: String!
 }
 
+type NoteAudience {
+  variantId: Int!
+  accountId: Int
+  accountName: String!
+  socialNetwork: String
+}
+
 "A timecoded note on a video variant: what to change, or a text / image / audio insert."
 type VideoNote {
   id: Int!
+  "The variant the edit was placed on."
   variantId: Int!
+  publicationId: Int
+  "true: for every platform of the publication with this video; false: only for variantId."
+  shared: Boolean!
+  "Platforms the edit applies to."
+  audience: [NoteAudience!]!
   "The revision the note was placed on."
   revisionId: Int
   revisionNumber: Int
@@ -605,6 +620,8 @@ input VideoNoteInput {
   "Video of the current revision (default: its first video)."
   mediaId: Int
   props: JSON
+  "For all platforms with this video (default for new edits) or only for this one."
+  shared: Boolean
 }
 
 type MediaPage {

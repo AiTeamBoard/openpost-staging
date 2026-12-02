@@ -1,4 +1,5 @@
-import { Op, type Transaction } from "sequelize";
+import { Op, type Transaction, type WhereOptions } from "sequelize";
+import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
@@ -49,9 +50,23 @@ export interface VideoNoteProps {
   duckDb?: number;
 }
 
+/** A platform an edit applies to. */
+export interface NoteAudienceItem {
+  variantId: number;
+  accountId: number | null;
+  accountName: string;
+  socialNetwork: string | null;
+}
+
 export interface VideoNoteDTO {
   id: number;
+  /** The variant the edit was placed on. */
   variantId: number;
+  publicationId: number | null;
+  /** For every variant of the publication with this video (true) or only for `variantId`. */
+  shared: boolean;
+  /** Variants the edit applies to (shared: all that use / used the video). */
+  audience: NoteAudienceItem[];
   revisionId: number | null;
   /** Number of that revision (1, 2…). */
   revisionNumber: number | null;
@@ -89,6 +104,8 @@ export interface VideoNoteInput {
   assetMediaId?: number | null;
   mediaId?: number | null;
   props?: Record<string, unknown> | null;
+  /** All platforms with this video (default for new edits) or only this one. */
+  shared?: boolean;
 }
 
 export interface ResolveInput {
@@ -242,16 +259,94 @@ export function noteLine(n: Pick<VideoNoteDTO, "kind" | "startSec" | "endSec" | 
   return `#${n.id} ${time} · ${KIND_LABEL[n.kind]}: ${what}`;
 }
 
-/** Open notes of a variant → {ids, text} for the revise task (WorkflowService.requestChanges). */
-export async function openNotesBrief(variantId: number, t?: Transaction): Promise<{ ids: number[]; text: string }> {
-  const rows = await VideoNoteModel.findAll({ where: { variantId, status: "open" }, order: [["startSec", "ASC"], ["id", "ASC"]], transaction: t });
-  if (!rows.length) return { ids: [], text: "" };
-  const assets = await assetsOf(rows, t);
-  const lines = rows.map((r) => noteLine({ ...baseDTO(r), asset: assets.get(numOrNull(r.assetMediaId) ?? -1) ?? null }));
+/**
+ * Open edits a variant sees → {ids, text} for its revise task, and `peerVariantIds`: other variants
+ * the shared ones apply to (they get the same edits; WorkflowService.requestChanges).
+ */
+export async function openNotesBrief(variantId: number, t?: Transaction): Promise<{ ids: number[]; text: string; peerVariantIds: number[] }> {
+  const rows = await VideoNoteModel.findAll({
+    where: { [Op.and]: [await visibleWhere(variantId, t), { status: "open" }] },
+    order: [["startSec", "ASC"], ["id", "ASC"]],
+    transaction: t,
+  });
+  if (!rows.length) return { ids: [], text: "", peerVariantIds: [] };
+  const dtos = await toDTOs(rows, t);
+  const peers = new Map<number, string>();
+  for (const n of dtos) if (n.shared) for (const a of n.audience) if (a.variantId !== variantId) peers.set(a.variantId, a.accountName);
+  const lines = dtos.map((n) => `${noteLine(n)}${n.shared ? "" : " [только для этой площадки]"}`);
+  const shared =
+    peers.size > 0
+      ? `\nОбщие правки (без пометки «только для этой площадки») относятся и к вариантам: ${[...peers].map(([id, name]) => `${name} (#${id})`).join(", ")}. ` +
+        "Сделайте исправленное видео один раз и поставьте его во все эти варианты; ответьте по каждой правке один раз."
+      : "";
   return {
-    ids: rows.map((r) => num(r.id)),
-    text: `Метки на видео (${rows.length}), ответьте по каждой через openpost.video.notes.resolve:\n${lines.join("\n")}`,
+    ids: dtos.map((n) => n.id),
+    text: `Правки на видео (${dtos.length}), ответьте по каждой через openpost.video.notes.resolve:\n${lines.join("\n")}${shared}`,
+    peerVariantIds: [...peers.keys()],
   };
+}
+
+// ---- who sees an edit -------------------------------------------------------------------------
+
+/** Variant id → every media id its revisions (and the variant itself) ever used. */
+async function mediaHistory(variantIds: number[], t?: Transaction): Promise<Map<number, Set<number>>> {
+  const out = new Map<number, Set<number>>(variantIds.map((id) => [id, new Set<number>()]));
+  if (!variantIds.length) return out;
+  const [variants, revisions] = await Promise.all([
+    PostVariantModel.findAll({ attributes: ["id", "mediaIds"], where: { id: { [Op.in]: variantIds } }, transaction: t }),
+    VariantRevisionModel.findAll({ attributes: ["variantId", "mediaIds"], where: { variantId: { [Op.in]: variantIds } }, transaction: t }),
+  ]);
+  for (const v of variants) for (const m of jsonArray(v.mediaIds)) out.get(num(v.id))?.add(m);
+  for (const r of revisions) for (const m of jsonArray(r.mediaIds)) out.get(num(r.variantId))?.add(m);
+  return out;
+}
+
+/** Edits a variant sees: its own, plus shared edits of its publication on a video it uses or used. */
+export async function visibleWhere(variantId: number, t?: Transaction): Promise<WhereOptions> {
+  const variant = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId"], transaction: t });
+  if (!variant) return { variantId };
+  const media = [...((await mediaHistory([variantId], t)).get(variantId) ?? [])];
+  if (!media.length) return { variantId };
+  return {
+    [Op.or]: [{ variantId }, { shared: true, publicationId: variant.publicationId, mediaId: { [Op.in]: media } }],
+  };
+}
+
+/** Audience of each edit: shared → variants of the publication with its video; else its own variant. */
+async function audiencesOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, NoteAudienceItem[]>> {
+  const pubIds = [...new Set(rows.filter((r) => r.shared && r.publicationId != null).map((r) => num(r.publicationId)))];
+  const own = rows.map((r) => num(r.variantId));
+  const variants = await PostVariantModel.findAll({
+    attributes: ["id", "accountId", "publicationId", "status"],
+    where: pubIds.length ? { [Op.or]: [{ id: { [Op.in]: own } }, { publicationId: { [Op.in]: pubIds } }] } : { id: { [Op.in]: own } },
+    order: [["id", "ASC"]],
+    transaction: t,
+  });
+  const live = variants.filter((v) => !["cancelled", "rejected"].includes(v.status) || own.includes(num(v.id)));
+  const history = await mediaHistory(live.map((v) => num(v.id)), t);
+  const accountIds = [...new Set(live.map((v) => numOrNull(v.accountId)).filter((x): x is number => x != null))];
+  const accounts = accountIds.length
+    ? await AccountModel.findAll({ attributes: ["id", "name", "socialNetwork"], where: { id: { [Op.in]: accountIds } }, transaction: t })
+    : [];
+  const accountOf = new Map(accounts.map((a) => [num(a.id), a]));
+  const item = (v: PostVariantModel): NoteAudienceItem => {
+    const a = v.accountId != null ? accountOf.get(num(v.accountId)) : undefined;
+    return { variantId: num(v.id), accountId: numOrNull(v.accountId), accountName: a?.name ?? `Вариант #${v.id}`, socialNetwork: a?.socialNetwork ?? null };
+  };
+  const out = new Map<number, NoteAudienceItem[]>();
+  for (const r of rows) {
+    const origin = live.find((v) => num(v.id) === num(r.variantId));
+    if (!r.shared || r.mediaId == null) {
+      out.set(num(r.id), origin ? [item(origin)] : []);
+      continue;
+    }
+    const mediaId = num(r.mediaId);
+    const list = live.filter(
+      (v) => num(v.id) === num(r.variantId) || (numOrNull(v.publicationId) === numOrNull(r.publicationId) && history.get(num(v.id))?.has(mediaId)),
+    );
+    out.set(num(r.id), list.map(item));
+  }
+  return out;
 }
 
 async function assetsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, MediaDTO>> {
@@ -270,6 +365,8 @@ function baseDTO(r: VideoNoteModel) {
   return {
     id: num(r.id),
     variantId: num(r.variantId),
+    publicationId: numOrNull(r.publicationId),
+    shared: !!r.shared,
     revisionId: numOrNull(r.revisionId),
     mediaId,
     kind: r.kind,
@@ -295,20 +392,31 @@ function baseDTO(r: VideoNoteModel) {
 }
 
 export async function toDTOs(rows: VideoNoteModel[], t?: Transaction): Promise<VideoNoteDTO[]> {
-  const assets = await assetsOf(rows, t);
+  const [assets, audiences] = await Promise.all([assetsOf(rows, t), audiencesOf(rows, t)]);
   const revIds = [...new Set(rows.map((r) => numOrNull(r.revisionId)).filter((x): x is number => x != null))];
   const revs = revIds.length ? await VariantRevisionModel.findAll({ attributes: ["id", "number"], where: { id: { [Op.in]: revIds } }, transaction: t }) : [];
   const numbers = new Map(revs.map((r) => [num(r.id), num(r.number)]));
   return rows.map((r) => {
     const base = baseDTO(r);
-    return { ...base, revisionNumber: base.revisionId != null ? (numbers.get(base.revisionId) ?? null) : null, asset: base.assetMediaId != null ? (assets.get(base.assetMediaId) ?? null) : null };
+    return {
+      ...base,
+      audience: audiences.get(base.id) ?? [],
+      revisionNumber: base.revisionId != null ? (numbers.get(base.revisionId) ?? null) : null,
+      asset: base.assetMediaId != null ? (assets.get(base.assetMediaId) ?? null) : null,
+    };
   });
 }
 
-/** Notes of a variant whose access the caller has already checked (the agent's task context). */
-export async function notesOfVariant(variantId: number, statuses?: VideoNoteStatus[]): Promise<VideoNoteDTO[]> {
-  const where: Record<string, unknown> = { variantId };
-  if (statuses?.length) where.status = { [Op.in]: statuses };
+/**
+ * Edits a variant sees, whose access the caller has already checked (the agent's task context):
+ * with `statuses`, plus `alsoIds` whatever their status (the task's edits another variant's task
+ * may have answered already).
+ */
+export async function notesOfVariant(variantId: number, statuses?: VideoNoteStatus[], alsoIds: number[] = []): Promise<VideoNoteDTO[]> {
+  const filters: WhereOptions[] = [];
+  if (statuses?.length) filters.push({ status: { [Op.in]: statuses } });
+  if (alsoIds.length) filters.push({ id: { [Op.in]: alsoIds } });
+  const where = { [Op.and]: [await visibleWhere(variantId), ...(filters.length ? [{ [Op.or]: filters }] : [])] };
   return toDTOs(await VideoNoteModel.findAll({ where, order: [["startSec", "ASC"], ["id", "ASC"]] }));
 }
 
@@ -387,22 +495,29 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
     return { actorType: f.actorType, userId: f.userId, workerId: f.workerId, text, at: now().toISOString(), ...extra };
   }
 
-  /** An agent may answer notes only of a variant it holds a task for (revise / redo / generate). */
-  async function assertAgentHolds(actor: Actor, variant: PostVariantModel, publication: PublicationModel, t: Transaction) {
-    if (actor.type !== "agent") return;
+  /**
+   * An agent may answer an edit only while it works on one of the variants the edit applies to
+   * (a claimed task, or its own revision waiting for review). Returns that variant (for the default
+   * revision of the answer).
+   */
+  async function assertAgentHolds(actor: Actor, audienceIds: number[], publication: PublicationModel, t: Transaction): Promise<number | null> {
+    if (actor.type !== "agent") return null;
     const task = await AgentTaskModel.findOne({
       where: {
         status: "claimed",
         workerId: actor.workerId,
-        [Op.or]: [{ variantId: variant.id }, { variantId: null, publicationId: publication.id }],
+        [Op.or]: [{ variantId: { [Op.in]: audienceIds } }, { variantId: null, publicationId: publication.id }],
       },
+      order: [["id", "DESC"]],
       transaction: t,
     });
-    if (task) return;
+    if (task) return numOrNull(task.variantId);
     // Already submitted (upsert with submit: true closes the task): the author of the waiting revision may still answer.
-    if (variant.status === "pending_review" && variant.currentRevisionId != null) {
-      const rev = await VariantRevisionModel.findByPk(variant.currentRevisionId, { attributes: ["id", "authorWorkerId"], transaction: t });
-      if (rev && numOrNull(rev.authorWorkerId) === actor.workerId) return;
+    const waiting = await PostVariantModel.findAll({ where: { id: { [Op.in]: audienceIds }, status: "pending_review" }, transaction: t });
+    for (const v of waiting) {
+      if (v.currentRevisionId == null) continue;
+      const rev = await VariantRevisionModel.findByPk(v.currentRevisionId, { attributes: ["id", "authorWorkerId"], transaction: t });
+      if (rev && numOrNull(rev.authorWorkerId) === actor.workerId) return num(v.id);
     }
     throw new WorkflowError("FORBIDDEN", "Claim the revise task of this variant first (openpost.tasks.claim)");
   }
@@ -410,10 +525,7 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
   return {
     async list(actor, variantId, opts = {}) {
       await loadVariant(actor, variantId);
-      const where: Record<string, unknown> = { variantId };
-      if (opts.status?.length) where.status = { [Op.in]: opts.status };
-      const rows = await VideoNoteModel.findAll({ where, order: [["startSec", "ASC"], ["id", "ASC"]] });
-      return toDTOs(rows);
+      return notesOfVariant(variantId, opts.status?.length ? opts.status : undefined);
     },
 
     async get(actor, noteId) {
@@ -439,6 +551,9 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         return VideoNoteModel.create(
           {
             variantId: variant.id,
+            publicationId: publication.id,
+            // New edits apply to every platform with this video unless the human says otherwise.
+            shared: input.shared !== false,
             revisionId: numOrNull(variant.currentRevisionId),
             mediaId,
             kind,
@@ -473,7 +588,7 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         const assetMediaId = input.assetMediaId === undefined ? (kind === note.kind ? numOrNull(note.assetMediaId) : null) : input.assetMediaId;
         await checkAsset(kind, assetMediaId, num(publication.projectId), t);
         const props = input.props === undefined ? (kind === note.kind ? note.props : {}) : input.props;
-        note.set({ kind, startSec, endSec, text, assetMediaId, props: normalizeProps(kind, props) });
+        note.set({ kind, startSec, endSec, text, assetMediaId, props: normalizeProps(kind, props), ...(input.shared === undefined ? {} : { shared: input.shared }) });
         await note.save({ transaction: t });
         return note;
       });
@@ -500,12 +615,16 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
       if (newStartSec != null && newEndSec != null && newEndSec <= newStartSec) throw invalid("newEndSec must be after newStartSec", { field: "newEndSec" });
       const row = await runTx(async (t) => {
         const { note, variant, publication } = await loadNote(actor, noteId, t);
-        await assertAgentHolds(actor, variant, publication, t);
+        const audienceIds = ((await audiencesOf([note], t)).get(num(note.id)) ?? []).map((a) => a.variantId);
+        if (!audienceIds.includes(num(variant.id))) audienceIds.push(num(variant.id));
+        const workingOn = await assertAgentHolds(actor, audienceIds, publication, t);
         if (note.status !== "open") throw new WorkflowError("CONFLICT", `The note is already ${note.status}`);
-        let revisionId = input.revisionId ?? numOrNull(variant.currentRevisionId);
+        // Default: the current revision of the variant being worked on (the agent's), else the note's own.
+        const base = workingOn != null && workingOn !== num(variant.id) ? await PostVariantModel.findByPk(workingOn, { transaction: t }) : variant;
+        let revisionId = input.revisionId ?? numOrNull(base?.currentRevisionId ?? variant.currentRevisionId);
         if (revisionId != null) {
-          const rev = await VariantRevisionModel.findOne({ where: { id: revisionId, variantId: variant.id }, attributes: ["id"], transaction: t });
-          if (!rev) throw invalid("revisionId is not a revision of this variant", { field: "revisionId" });
+          const rev = await VariantRevisionModel.findOne({ where: { id: revisionId, variantId: { [Op.in]: audienceIds } }, attributes: ["id"], transaction: t });
+          if (!rev) throw invalid("revisionId is not a revision of a variant this edit applies to", { field: "revisionId" });
           revisionId = num(rev.id);
         }
         const status = input.status;

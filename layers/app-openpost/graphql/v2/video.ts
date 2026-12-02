@@ -1,4 +1,8 @@
+import { Op } from "sequelize";
+import { AccountModel } from "../../models/Account.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
+import { jsonArray } from "../../services/workflow/dto.js";
 import { VIDEO_NOTE_KINDS } from "../../models/enums.js";
 import type { MediaDTO, VariantDTO } from "../../services/workflow/contracts.js";
 import type { VideoNoteInput } from "../../services/video/notes.js";
@@ -29,6 +33,7 @@ function noteInput(raw: unknown): VideoNoteInput {
     assetMediaId: optId(input.assetMediaId, "assetMediaId"),
     mediaId: optId(input.mediaId, "mediaId"),
     props: props === undefined ? undefined : ((props as Record<string, unknown> | null) ?? {}),
+    shared: typeof input.shared === "boolean" ? input.shared : undefined,
   };
 }
 
@@ -60,6 +65,26 @@ export const videoMutations: Record<string, Resolver> = {
 export const videoTypes: Record<string, Record<string, Resolver>> = {
   Variant: {
     videoNotes: authed((actor, _args, v: VariantDTO) => notes().list(actor, v.id)),
+    videoPeers: authed(async (_actor, _args, v: VariantDTO) => {
+      // The variant itself was access-checked by the field's parent query.
+      const videoIds = new Set(
+        (await MediaFileModel.findAll({ attributes: ["id"], where: { id: { [Op.in]: v.mediaIds.length ? v.mediaIds : [0] }, kind: "video" } })).map((m) => Number(m.id)),
+      );
+      if (!videoIds.size) return [];
+      const others = await PostVariantModel.findAll({
+        where: { publicationId: v.publicationId, id: { [Op.ne]: v.id }, status: { [Op.notIn]: ["cancelled", "rejected"] } },
+        order: [["id", "ASC"]],
+      });
+      const peers = others.filter((o) => jsonArray(o.mediaIds).some((m) => videoIds.has(m)));
+      const accounts = await AccountModel.findAll({
+        attributes: ["id", "name", "socialNetwork"],
+        where: { id: { [Op.in]: peers.map((p) => p.accountId).filter((x) => x != null) as number[] } },
+      });
+      return peers.map((p) => {
+        const a = accounts.find((x) => Number(x.id) === Number(p.accountId));
+        return { variantId: Number(p.id), accountId: p.accountId == null ? null : Number(p.accountId), accountName: a?.name ?? `Вариант #${p.id}`, socialNetwork: a?.socialNetwork ?? null };
+      });
+    }),
   },
   Media: {
     av: (m: MediaDTO) =>

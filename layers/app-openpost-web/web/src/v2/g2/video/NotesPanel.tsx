@@ -13,6 +13,7 @@ import {
   Trash2,
   Type,
   User,
+  Users,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -22,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatAgo } from "@/v2/format";
-import type { AudioMode, GMedia, GVideoNote, VideoNoteKind, VideoNoteProps } from "../api";
+import type { AudioMode, GMedia, GNoteAudience, GVideoNote, VideoNoteKind, VideoNoteProps } from "../api";
 import { MediaPicker } from "../MediaPicker";
 import { NativeSelect, Segmented } from "../ui";
 import { formatRange, formatTime, parseTime } from "./time";
@@ -37,6 +38,8 @@ export interface NoteDraft {
   assetMediaId: number | null;
   asset: GMedia | null;
   props: VideoNoteProps;
+  /** For every platform with this video (default) or only for this one. */
+  shared: boolean;
 }
 
 export const KIND_META: Record<VideoNoteKind, { label: string; icon: typeof MessageSquare; tone: string }> = {
@@ -86,6 +89,10 @@ export interface NotesPanelProps {
   onNew: (kind: VideoNoteKind) => void;
   userNames: Record<number, string>;
   workerNames: Record<number, string>;
+  /** The platform on screen (its account name). */
+  thisPlatform: string;
+  /** Other platforms of the publication with the same video. */
+  peers: GNoteAudience[];
   /** «Отправить правки агенту»: the open edits go to the agent as one revise task. */
   onSendEdits?: (comment: string) => Promise<void>;
   sendDisabledReason?: string | null;
@@ -105,7 +112,7 @@ export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps)
   }, [selectedId]);
 
   return (
-    <div className="flex min-h-0 flex-col rounded-lg border bg-card">
+    <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border bg-card lg:h-full">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <h2 className="text-sm font-semibold">
           Правки <span className="font-normal text-muted-foreground">({notes.length}{open ? `, открыто ${open}` : ""})</span>
@@ -278,6 +285,7 @@ function NoteItem({
                 {formatRange(n.startSec, n.endSec)}
               </span>
               <StatusPill status={n.status} />
+              <ScopeBadge note={n} />
               {otherRevision && n.revisionNumber && (
                 <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground" title="Поставлена на другой версии">
                   v{n.revisionNumber}
@@ -389,6 +397,28 @@ function NoteItem({
   );
 }
 
+/** «Все: VK, Shorts» / «Только: VK» — which platforms the edit applies to. */
+function ScopeBadge({ note: n }: { note: GVideoNote }) {
+  const names = n.audience.map((a) => a.accountName);
+  if (n.shared && names.length > 1) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-1.5 text-[10px] text-sky-900 dark:bg-sky-950 dark:text-sky-200" title={`Правка для всех площадок с этим видео: ${names.join(", ")}`}>
+        <Users className="h-3 w-3" aria-hidden />
+        все: {names.join(", ")}
+      </span>
+    );
+  }
+  if (!n.shared) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-1.5 text-[10px] text-violet-900 dark:bg-violet-950 dark:text-violet-200" title="Правка только для этой площадки">
+        <User className="h-3 w-3" aria-hidden />
+        только: {names[0] ?? "эта площадка"}
+      </span>
+    );
+  }
+  return null;
+}
+
 function StatusPill({ status }: { status: GVideoNote["status"] }) {
   if (status === "open") return <span className="rounded-full bg-amber-100 px-1.5 text-[10px] text-amber-900 dark:bg-amber-950 dark:text-amber-200">открыта</span>;
   if (status === "done") return <span className="rounded-full bg-emerald-100 px-1.5 text-[10px] text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">✓ сделано</span>;
@@ -406,7 +436,7 @@ export function noteSummary(n: Pick<GVideoNote, "kind" | "text" | "asset" | "pro
 
 // ---- editor --------------------------------------------------------------------------------
 
-function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId }: NotesPanelProps & { draft: NoteDraft }) {
+function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId, thisPlatform, peers }: NotesPanelProps & { draft: NoteDraft }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [picker, setPicker] = React.useState(false);
@@ -449,7 +479,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
 
   return (
     <form
-      className="grid gap-2 border-b bg-muted/30 px-3 py-3"
+      className="grid min-w-0 gap-2 border-b bg-muted/30 px-3 py-3"
       aria-label={draft.id ? "Изменение правки" : "Новая правка"}
       onSubmit={(e) => {
         e.preventDefault();
@@ -466,7 +496,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
         }
       }}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-semibold">{draft.id ? "Изменить правку" : "Новая правка"}</span>
         {!draft.id && (
           <Segmented<VideoNoteKind>
@@ -487,7 +517,9 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
+      <ScopeChooser shared={draft.shared} onChange={(shared) => set({ shared })} thisPlatform={thisPlatform} peers={peers} />
+
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
         <TimeField label="Начало" value={draft.startSec} onChange={(v) => set({ startSec: v ?? 0 })} onNow={() => set({ startSec: round1(getTime()) })} />
         <TimeField
           label={needsRange ? "Конец" : "Конец (необязательно)"}
@@ -529,7 +561,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
       )}
 
       {draft.kind === "text" && (
-        <div className="grid grid-cols-2 gap-2 text-xs">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 text-xs">
           <RangeField label="Размер" value={p.fontSize ?? 5} min={2} max={15} step={0.5} suffix="% высоты" onChange={(v) => setProps({ fontSize: v })} />
           <RangeField label="Ширина блока" value={p.w ?? 80} min={10} max={100} step={1} suffix="%" onChange={(v) => setProps({ w: v })} />
           <label className="flex items-center gap-2">
@@ -562,7 +594,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
             {draft.asset?.av?.durationSec ? <span className="text-muted-foreground">{formatTime(draft.asset.av.durationSec)}</span> : null}
           </div>
           {draft.kind === "image" && (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
               <label className="flex items-center gap-2">
                 <Checkbox checked={!!p.fullFrame} onCheckedChange={(v) => setProps({ fullFrame: v === true, w: v === true ? 100 : 30 })} />
                 На весь кадр
@@ -571,7 +603,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
             </div>
           )}
           {draft.kind === "audio" && (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
               <NativeSelect aria-label="Как смешать со звуком видео" className="col-span-2 h-8 text-xs" value={p.audioMode ?? "overlay"} onChange={(e) => setProps({ audioMode: e.target.value as AudioMode, duckDb: e.target.value === "duck" ? (p.duckDb ?? 12) : undefined })}>
                 {AUDIO_MODES.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -619,6 +651,37 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
   );
 }
 
+/** For all platforms with this video, or only for this one. */
+function ScopeChooser({ shared, onChange, thisPlatform, peers }: { shared: boolean; onChange: (v: boolean) => void; thisPlatform: string; peers: GNoteAudience[] }) {
+  const all = [thisPlatform, ...peers.map((p) => p.accountName)];
+  const option = (value: boolean, icon: React.ReactNode, title: string, hint: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={shared === value}
+      onClick={() => onChange(value)}
+      className={cn(
+        "flex min-w-0 flex-1 items-start gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        shared === value ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",
+      )}
+    >
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <span className="min-w-0">
+        <span className="block font-medium">{title}</span>
+        <span className="block truncate text-[11px] text-muted-foreground" title={hint}>
+          {hint}
+        </span>
+      </span>
+    </button>
+  );
+  return (
+    <div role="radiogroup" aria-label="Для каких площадок правка" className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-1.5">
+      {option(true, <Users className="h-3.5 w-3.5" aria-hidden />, "Для всех площадок", peers.length ? all.join(", ") : `сейчас ролик только в ${thisPlatform}`)}
+      {option(false, <User className="h-3.5 w-3.5" aria-hidden />, `Только ${thisPlatform}`, "другие площадки не затронет")}
+    </div>
+  );
+}
+
 function TimeField({
   label,
   value,
@@ -640,17 +703,17 @@ function TimeField({
   }, [value]);
   const id = React.useId();
   return (
-    <div className="grid gap-1">
-      <Label htmlFor={id} className="text-xs">
+    <div className="grid min-w-0 gap-1">
+      <Label htmlFor={id} className="truncate text-xs">
         {label}
       </Label>
-      <div className="flex gap-1">
+      <div className="flex min-w-0 gap-1">
         <Input
           id={id}
           value={text}
           aria-invalid={bad}
           placeholder={optional ? "точка" : "0:00.0"}
-          className={cn("h-8 font-mono text-xs", bad && "border-red-500")}
+          className={cn("h-8 min-w-0 font-mono text-xs", bad && "border-red-500")}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => {
             if (!text.trim() && optional) return onChange(null);

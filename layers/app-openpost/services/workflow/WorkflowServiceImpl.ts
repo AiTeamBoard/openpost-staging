@@ -24,7 +24,7 @@ import {
 import { normalizePublishMode } from "../../models/enums.js";
 import { createProjectAccess } from "./access.js";
 import { normalizeRevisionVideo } from "../video/revisionVideo.js";
-import { notesOfVariant, openNotesBrief } from "../video/notes.js";
+import { notesOfVariant, openNotesBrief, visibleWhere } from "../video/notes.js";
 import { normalizeFeedbackReport } from "./feedback.js";
 import {
   ENV_DEFAULTS,
@@ -910,7 +910,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       variant: variant ? await variantDTO(variant) : null,
       currentRevision: currentRevision ? toRevisionDTO(currentRevision) : null,
       lastFeedback,
-      videoNotes: variant ? await notesOfVariant(num(variant.id), ["open"]) : [],
+      // Open edits + the ones this task was given (another platform's task may have answered a shared one).
+      videoNotes: variant ? await notesOfVariant(num(variant.id), ["open"], jsonArray(payload.videoNoteIds)) : [],
     };
   }
 
@@ -1546,34 +1547,55 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     async requestChanges(actor, variantId, comment) {
       assertHuman(actor);
       const given = typeof comment === "string" ? comment.trim() : "";
-      // Without a comment there must be open video notes to send (checked again inside the transaction).
-      if (!given && !(await VideoNoteModel.count({ where: { variantId, status: "open" } }))) nonEmpty(comment, "comment");
+      // Without a comment there must be open video edits to send (checked again inside the transaction).
+      if (!given && !(await VideoNoteModel.count({ where: { [Op.and]: [await visibleWhere(variantId), { status: "open" }] } }))) {
+        nonEmpty(comment, "comment");
+      }
       const variant = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
         assertCan(variant, "changes_requested", "user");
-        // Video review: the open timecoded notes go to the agent with the task; then a comment is optional.
-        const notes = await openNotesBrief(num(variant.id), t);
-        const text = given || (notes.ids.length ? null : nonEmpty(comment, "comment"));
-        await cancelOpenTasks(t, num(variant.id), "superseded by change request");
-        const task = await insertTask(t, actor, {
-          projectId: num(publication.projectId),
-          type: "revise",
-          title: `Доработка: ${publication.name} — ${await accountName(numOrNull(variant.accountId), t)}`,
-          instructions: [text, notes.text].filter(Boolean).join("\n\n"),
-          publicationId: num(publication.id),
-          variantId: num(variant.id),
-          accountIds: variant.accountId == null ? [] : [num(variant.accountId)],
-          payload: {
-            revisionId: numOrNull(variant.currentRevisionId),
-            topicId: numOrNull(publication.rubricId),
-            ...(notes.ids.length ? { videoNoteIds: notes.ids } : {}),
-          },
-        });
-        await move(t, variant, "changes_requested", actor, "changes_requested", {
-          comment: text ?? `Метки на видео: ${notes.ids.length}`,
-          taskId: num(task.id),
-          data: notes.ids.length ? { videoNoteIds: notes.ids } : undefined,
-        });
+
+        /** One variant → revise task with its open video edits (they are optional when there is a comment). */
+        const sendTo = async (target: PostVariantModel, extra: { sharedFrom?: string } = {}) => {
+          const notes = await openNotesBrief(num(target.id), t);
+          const text = given || (notes.ids.length ? null : nonEmpty(comment, "comment"));
+          await cancelOpenTasks(t, num(target.id), "superseded by change request");
+          const intro = extra.sharedFrom ? `Общие правки видео, отправлены вместе с вариантом «${extra.sharedFrom}».` : null;
+          const task = await insertTask(t, actor, {
+            projectId: num(publication.projectId),
+            type: "revise",
+            title: `Доработка: ${publication.name} — ${await accountName(numOrNull(target.accountId), t)}`,
+            instructions: [intro, text, notes.text].filter(Boolean).join("\n\n"),
+            publicationId: num(publication.id),
+            variantId: num(target.id),
+            accountIds: target.accountId == null ? [] : [num(target.accountId)],
+            payload: {
+              revisionId: numOrNull(target.currentRevisionId),
+              topicId: numOrNull(publication.rubricId),
+              ...(notes.ids.length ? { videoNoteIds: notes.ids } : {}),
+            },
+          });
+          await move(t, target, "changes_requested", actor, "changes_requested", {
+            comment: text ?? `Правки на видео: ${notes.ids.length}`,
+            taskId: num(task.id),
+            data: notes.ids.length ? { videoNoteIds: notes.ids, ...(extra.sharedFrom ? { sharedWith: num(variant.id) } : {}) } : undefined,
+          });
+          return notes;
+        };
+
+        const notes = await sendTo(variant);
+        // Edits shared between platforms with the same video go to those variants too (only the ones
+        // waiting for review; a variant already being reworked keeps its task and sees the edits anyway).
+        const peers = notes.peerVariantIds.length
+          ? await PostVariantModel.findAll({
+              where: { id: { [Op.in]: notes.peerVariantIds }, publicationId: publication.id, status: "pending_review" },
+              order: [["id", "ASC"]],
+              transaction: t,
+              lock: t.LOCK.UPDATE,
+            })
+          : [];
+        const fromName = await accountName(numOrNull(variant.accountId), t);
+        for (const peer of peers) await sendTo(peer, { sharedFrom: fromName });
         return variant;
       });
       return variantDTO(variant);

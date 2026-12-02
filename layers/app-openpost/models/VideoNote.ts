@@ -31,6 +31,18 @@ export class VideoNoteModel extends Model {
   @Column({ type: DataType.BIGINT, allowNull: false, field: "variant_id" })
   declare variantId: number;
 
+  /** Publication of the variant (shared notes are looked up by it). */
+  @Column({ type: DataType.BIGINT, allowNull: true, field: "publication_id" })
+  declare publicationId: number | null;
+
+  /**
+   * The edit applies to every variant of the publication that uses the same video (mediaId), not
+   * only to the one it was placed on — until the human marks it «только для этой площадки».
+   */
+  @Default(false)
+  @Column({ type: DataType.BOOLEAN, allowNull: false })
+  declare shared: boolean;
+
   /** The revision the human was looking at when they placed the note. */
   @Column({ type: DataType.BIGINT, allowNull: true, field: "revision_id" })
   declare revisionId: number | null;

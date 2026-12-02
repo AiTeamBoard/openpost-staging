@@ -37,7 +37,9 @@ export const videoTools: IMcpTool[] = [
       "Notes on a video variant, by time. Each: id, kind (comment | text | image | audio), startSec, endSec (null = a " +
       "point), text, props, `asset` (the insert's file: url, mimeType, av.durationSec), status (open | done | declined), " +
       "thread (the conversation), `frameUrl` / `endFrameUrl` (JPEG of the video at the note — GET with your key to see " +
-      "what the human means), revisionNumber (which version it was placed on). Default: open notes only.",
+      "what the human means), revisionNumber (which version it was placed on), `shared` + `audience`: the platforms " +
+      "(variants) the edit applies to — a shared edit is for every variant with this video: fix the video once, put it " +
+      "into all of them, answer the edit once. Default: open notes only.",
     inputSchema: {
       type: "object",
       properties: {

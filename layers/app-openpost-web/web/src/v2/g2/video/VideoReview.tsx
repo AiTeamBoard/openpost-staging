@@ -131,6 +131,9 @@ export function VideoReview({
   const [draft, setDraft] = React.useState<NoteDraft | null>(null);
   const [dragProps, setDragProps] = React.useState<Record<number, VideoNoteProps>>({});
   const [waveforms, setWaveforms] = React.useState<Record<number, GWaveform>>({});
+  const [panelWidth, setPanelWidth] = usePanelWidth(compact ? 320 : 380);
+  // lg and up: fixed width; below, the panel stacks above the player at full width.
+  const panelStyle = { "--panel-w": `${panelWidth}px` } as React.CSSProperties;
 
   const av = video?.av ?? null;
   const duration = av?.durationSec || elementDuration || 0;
@@ -262,7 +265,8 @@ export function VideoReview({
         : { start: n.startSec, end: n.endSec },
     [viewRev?.id],
   );
-  const ghostOf = (n: GVideoNote) => !!viewRev && n.revisionId !== viewRev.id && n.resolvedRevisionId !== viewRev.id;
+  /** Faded: the edit is about another video (an older cut), not the one on screen. */
+  const ghostOf = (n: GVideoNote) => !!viewRev && n.mediaId !== video?.id && n.resolvedRevisionId !== viewRev.id;
   const audioEnd = (start: number, end: number | null, asset: GMedia | null) => end ?? (asset?.av?.durationSec ? start + asset.av.durationSec : start + 5);
 
   const timelineNotes: TimelineNote[] = React.useMemo(() => {
@@ -359,7 +363,7 @@ export function VideoReview({
       const d = duration || t + 3;
       const start = selection ? selection.start : Math.round(t * 10) / 10;
       const end = selection ? selection.end : kind === "text" || kind === "image" ? Math.min(d, Math.round((t + 3) * 10) / 10) : null;
-      setDraft({ id: null, kind, startSec: start, endSec: end, text: "", assetMediaId: null, asset: null, props: DEFAULT_PROPS[kind] });
+      setDraft({ id: null, kind, startSec: start, endSec: end, text: "", assetMediaId: null, asset: null, props: DEFAULT_PROPS[kind], shared: true });
       setSelectedId(null);
     },
     [canEdit, video, selection, duration],
@@ -373,6 +377,7 @@ export function VideoReview({
       text: draft.text.trim() || null,
       assetMediaId: draft.assetMediaId,
       props: draft.props,
+      shared: draft.shared,
     };
     let savedId = draft.id;
     await guard(async () => {
@@ -395,7 +400,7 @@ export function VideoReview({
 
   const editNote = React.useCallback(
     (n: GVideoNote) => {
-      setDraft({ id: n.id, kind: n.kind, startSec: n.startSec, endSec: n.endSec, text: n.text ?? "", assetMediaId: n.assetMediaId, asset: n.asset, props: n.props });
+      setDraft({ id: n.id, kind: n.kind, startSec: n.startSec, endSec: n.endSec, text: n.text ?? "", assetMediaId: n.assetMediaId, asset: n.asset, props: n.props, shared: n.shared });
       setSelectedId(n.id);
       seek(n.startSec);
       videoRef.current?.pause();
@@ -588,9 +593,37 @@ export function VideoReview({
         )}
       </div>
 
-      <div className={cn("grid min-h-0 gap-3", compact ? "lg:grid-cols-[minmax(0,1fr)_320px]" : "lg:grid-cols-[minmax(0,1fr)_380px]")}>
+      <div className="flex min-h-0 flex-col gap-3 lg:flex-row lg:gap-0">
+        {/* edits: on the left, the width is dragged by the handle */}
+        <div className="min-w-0 lg:w-[var(--panel-w)] lg:shrink-0" style={panelStyle}>
+            <NotesPanel
+              notes={notes}
+              projectId={projectId}
+              selectedId={selectedId}
+              viewedRevisionId={viewRev.id}
+              canEdit={canEdit}
+              readOnlyReason={readOnlyReason}
+              draft={draft}
+              setDraft={setDraft}
+              onSaveDraft={saveDraft}
+              getTime={() => timeRef.current}
+              duration={duration}
+              onPick={pickNote}
+              onEdit={editNote}
+              onNew={startNote}
+              userNames={userNames}
+              workerNames={workerNames}
+              onSendEdits={onSendEdits}
+              sendDisabledReason={sendDisabledReason}
+              thisPlatform={variant.account?.name ?? "этой площадки"}
+              peers={variant.videoPeers ?? []}
+              {...panelHandlers}
+            />
+        </div>
+        <PanelResizer width={panelWidth} onChange={setPanelWidth} />
+
         {/* player column */}
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
           <div className={cn("grid gap-2", compareVideo && "grid-cols-2")}>
             {compareVideo && compareRev && (
               <figure className="min-w-0">
@@ -743,28 +776,6 @@ export function VideoReview({
           </div>
         </div>
 
-        {/* notes column */}
-        <NotesPanel
-          notes={notes}
-          projectId={projectId}
-          selectedId={selectedId}
-          viewedRevisionId={viewRev.id}
-          canEdit={canEdit}
-          readOnlyReason={readOnlyReason}
-          draft={draft}
-          setDraft={setDraft}
-          onSaveDraft={saveDraft}
-          getTime={() => timeRef.current}
-          duration={duration}
-          onPick={pickNote}
-          onEdit={editNote}
-          onNew={startNote}
-          userNames={userNames}
-          workerNames={workerNames}
-          onSendEdits={onSendEdits}
-          sendDisabledReason={sendDisabledReason}
-          {...panelHandlers}
-        />
       </div>
 
       <Timeline
@@ -783,7 +794,7 @@ export function VideoReview({
           canEdit
             ? (s, label) => {
                 pause();
-                setDraft({ id: null, kind: "comment", startSec: s.start, endSec: s.end, text: `Сцена «${label}»: `, assetMediaId: null, asset: null, props: {} });
+                setDraft({ id: null, kind: "comment", startSec: s.start, endSec: s.end, text: `Сцена «${label}»: `, assetMediaId: null, asset: null, props: {}, shared: true });
               }
             : undefined
         }
@@ -861,4 +872,73 @@ function useInsertAudio(videoRef: React.RefObject<HTMLVideoElement>, items: Audi
     }
     if (video) video.volume = videoVolume;
   }, [items, playing, time, muted, videoRef]);
+}
+
+// ---- resizable edits panel ---------------------------------------------------------------
+
+const PANEL_MIN = 260;
+const PANEL_MAX = 720;
+const PANEL_KEY = "openpost.videoReview.panelWidth";
+
+/** Width of the edits panel, remembered in the browser. */
+function usePanelWidth(initial: number): [number, (w: number) => void] {
+  const [width, setWidth] = React.useState(initial);
+  React.useEffect(() => {
+    const saved = Number(window.localStorage.getItem(PANEL_KEY));
+    if (Number.isFinite(saved) && saved >= PANEL_MIN) setWidth(clamp(saved, PANEL_MIN, PANEL_MAX));
+  }, []);
+  const set = React.useCallback((w: number) => {
+    const next = clamp(Math.round(w), PANEL_MIN, PANEL_MAX);
+    setWidth(next);
+    try {
+      window.localStorage.setItem(PANEL_KEY, String(next));
+    } catch {
+      // private mode: the width just isn't remembered
+    }
+  }, []);
+  return [width, set];
+}
+
+/** The vertical bar between the edits and the player: drag it (or ←/→ when focused) to resize. */
+function PanelResizer({ width, onChange }: { width: number; onChange: (w: number) => void }) {
+  const start = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const w0 = width;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    const move = (ev: PointerEvent) => onChange(w0 + ev.clientX - x0);
+    const up = () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Ширина панели правок"
+      aria-valuenow={width}
+      aria-valuemin={PANEL_MIN}
+      aria-valuemax={PANEL_MAX}
+      tabIndex={0}
+      title="Потяните, чтобы изменить ширину"
+      onPointerDown={start}
+      onDoubleClick={() => onChange(380)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          e.stopPropagation();
+          onChange(width + (e.key === "ArrowLeft" ? -20 : 20));
+        }
+      }}
+      className="group hidden w-3 shrink-0 cursor-col-resize items-stretch justify-center focus-visible:outline-none lg:flex"
+    >
+      <span className="my-2 w-1 rounded-full bg-border transition-colors group-hover:bg-sky-400 group-focus-visible:bg-sky-500" />
+    </div>
+  );
 }
