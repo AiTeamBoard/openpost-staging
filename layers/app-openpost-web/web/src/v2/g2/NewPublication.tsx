@@ -4,16 +4,16 @@
  */
 import * as React from "react";
 import { Loader2, Save, Send } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { LimitWarnings, NetworkBadge, PostPreviewPanel } from "@/components/v2";
+import { LimitWarnings, PostPreviewPanel } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
-import { CATEGORY_LABELS, checkLimits } from "@/v2/networks";
+import { checkLimits } from "@/v2/networks";
 import { routes } from "@/v2/routes";
-import { ACCOUNT_CATEGORIES, type AccountCategory, type PreviewMode } from "@/v2/types";
+import type { PreviewMode } from "@/v2/types";
 import type { V2ServerProps } from "@/v2/V2Page";
+import { PlatformChooser, defaultPostType, typeAccountIds, usePlatformChoices } from "@/v2/postTypes";
 import { errorMessage, fetchProjectRefs, fromLocalInput, mutations, type GAccount, type GMedia, type GTopic } from "./api";
 import { ContentEditor, type DraftContent } from "./ContentEditor";
 import { G2Page } from "./G2Page";
@@ -35,6 +35,9 @@ function NewPublication({ projectId }: { projectId: number }) {
   const [topicId, setTopicId] = React.useState<number | null>(null);
   const [scheduledAt, setScheduledAt] = React.useState("");
   const [selected, setSelected] = React.useState<number[]>([]);
+  const [postTypeId, setPostTypeId] = React.useState<number | null>(null);
+  const choices = usePlatformChoices(projectId);
+  const typesApplied = React.useRef(false);
   const [draft, setDraft] = React.useState<DraftContent>({ title: "", content: "", mediaIds: [] });
   const [mediaById, setMediaById] = React.useState<Record<number, GMedia>>({});
   const [previewId, setPreviewId] = React.useState<number | null>(null);
@@ -53,6 +56,17 @@ function NewPublication({ projectId }: { projectId: number }) {
       .catch((e) => setLoadError(errorMessage(e)));
   }, [projectId]);
   React.useEffect(load, [load]);
+
+  // The project's default post type preselects its platforms once both lists are in.
+  React.useEffect(() => {
+    if (typesApplied.current || !accounts || choices.loading) return;
+    typesApplied.current = true;
+    const def = defaultPostType(choices.postTypes);
+    if (def) {
+      setPostTypeId(def.id);
+      setSelected(typeAccountIds(def, accounts, { activeOnly: true }));
+    }
+  }, [accounts, choices.loading, choices.postTypes]);
 
   if (loadError) return <ErrorState message={loadError} onRetry={load} />;
   if (!accounts) return <LoadingState />;
@@ -74,8 +88,6 @@ function NewPublication({ projectId }: { projectId: number }) {
   const issues = allIssues.filter((i, idx) => allIssues.findIndex((j) => j.message === i.message) === idx).map((i, idx) => ({ ...i, code: `${i.code}-${idx}` as typeof i.code }));
   const nameMissing = !name.trim();
   const noAccounts = selected.length === 0;
-
-  const toggle = (id: number) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
   const create = async (submit: boolean) => {
     setTouched(true);
@@ -102,8 +114,6 @@ function NewPublication({ projectId }: { projectId: number }) {
       setBusy(null);
     }
   };
-
-  const grouped = ACCOUNT_CATEGORIES.map((c) => ({ category: c as AccountCategory, list: accounts.filter((a) => a.category === c) })).filter((g) => g.list.length);
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
@@ -147,18 +157,17 @@ function NewPublication({ projectId }: { projectId: number }) {
 
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Площадки</legend>
-          {grouped.map((g) => (
-            <div key={g.category} className="space-y-1">
-              <div className="text-xs text-muted-foreground">{CATEGORY_LABELS[g.category]}</div>
-              <div className="flex flex-wrap gap-1.5">
-                {g.list.map((a) => (
-                  <button key={a.id} type="button" aria-pressed={selected.includes(a.id)} onClick={() => toggle(a.id)} className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <NetworkBadge network={a.socialNetwork} label={a.name} selected={selected.includes(a.id)} className={cn(!selected.includes(a.id) && "opacity-70")} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
+          <PlatformChooser
+            projectId={projectId}
+            postTypes={choices.postTypes}
+            accounts={accounts}
+            postTypeId={postTypeId}
+            value={selected}
+            onChange={(next) => {
+              setPostTypeId(next.postTypeId);
+              setSelected(next.accountIds);
+            }}
+          />
           {touched && noAccounts && <p className="text-xs text-red-700 dark:text-red-300">Выберите хотя бы одну площадку.</p>}
         </fieldset>
 

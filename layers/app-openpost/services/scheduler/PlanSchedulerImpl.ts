@@ -1,3 +1,5 @@
+import { PostTypeModel } from "../../models/PostType.js";
+import { planAccountIds, postTypeSnapshot } from "../postTypes.js";
 import { Cron } from "croner";
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
@@ -239,7 +241,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
    * reminder for publishMode=human accounts. Empty when the plan has no active accounts left.
    */
   async function buildTasks(plan: ContentPlanModel, project: ProjectModel, at: Date, trigger: "cron" | "manual"): Promise<CreateTaskInput[]> {
-    const ids = (plan.accountIds ?? []).map(Number);
+    const ids = await planAccountIds(plan);
     const accounts = ids.length
       ? await AccountModel.findAll({ where: { id: { [Op.in]: ids }, projectId: plan.projectId, isActive: true } })
       : [];
@@ -280,6 +282,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
   ): Promise<CreateTaskInput> {
 
     const topic = plan.topicId ? await RubricModel.findOne({ where: { id: plan.topicId, projectId: plan.projectId } }) : null;
+    const postType = plan.postTypeId ? await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } }) : null;
     const timezone = project.timezone || "UTC";
     const formats = (plan.formats ?? []) as ContentFormat[];
 
@@ -300,9 +303,11 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
           cron: plan.cron,
           brief: plan.brief,
           topicId: plan.topicId,
+          postTypeId: postType ? Number(postType.id) : null,
           accountIds,
           formats,
         },
+        postType: postType ? postTypeSnapshot(postType) : null,
         project: { id: project.id, name: project.name, agentPrompt: project.agentPrompt, timezone },
         topic: topic
           ? {

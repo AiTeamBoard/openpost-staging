@@ -31,6 +31,7 @@ import {
   type TaskRow,
   type TopicRow,
 } from "./api";
+import { PlatformChooser, defaultPostType, typeAccountIds, usePlatformChoices, type ChoiceAccount, type PostTypeRow } from "@/v2/postTypes";
 import { AccountMultiSelect, ConfirmDialog, EmptyState, ErrorState, Field, FormatPicker, FormError, LoadingState } from "./ui";
 import { describeSchedule, formatRun, WEEKDAYS } from "./schedule";
 
@@ -46,6 +47,8 @@ interface PlanDraft {
   cron: string;
   brief: string;
   topicId: number | null;
+  postTypeId: number | null;
+  /** Selected platforms (with a post type: its platforms minus the skipped ones). */
   accountIds: number[];
   formats: string[];
 }
@@ -62,9 +65,18 @@ function draftFrom(plan: PlanRow | null): PlanDraft {
     cron: plan?.cron ?? "0 10 * * 1",
     brief: plan?.brief ?? "",
     topicId: plan?.topicId ?? null,
-    accountIds: plan?.accountIds ?? [],
+    postTypeId: plan?.postTypeId ?? null,
+    accountIds: plan ? (plan.postTypeId != null ? plan.accounts.map((a) => a.id) : plan.accountIds) : [],
     formats: plan?.formats ?? ["text", "image"],
   };
+}
+
+/** Bound to a post type → the skipped platforms; else the explicit list. */
+function platformInput(d: PlanDraft, postTypes: PostTypeRow[], accounts: ChoiceAccount[]) {
+  const type = d.postTypeId != null ? postTypes.find((t) => t.id === d.postTypeId) : null;
+  if (!type) return { postTypeId: null, excludedAccountIds: [], accountIds: d.accountIds };
+  const typeIds = typeAccountIds(type, accounts);
+  return { postTypeId: type.id, excludedAccountIds: typeIds.filter((id) => !d.accountIds.includes(id)), accountIds: d.accountIds };
 }
 
 function scheduleInput(d: PlanDraft): { frequency: string; time: string; weekdays?: number[]; monthDay?: number } | null {
@@ -216,6 +228,16 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
   const [runsKey, setRunsKey] = React.useState(0);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const { preview, error: previewError, loading: previewLoading } = useCronPreview(projectId, draft);
+  const choices = usePlatformChoices(projectId);
+
+  // A new plan starts with the project's default post type.
+  const typesApplied = React.useRef(!!plan);
+  React.useEffect(() => {
+    if (typesApplied.current || choices.loading) return;
+    typesApplied.current = true;
+    const def = defaultPostType(choices.postTypes);
+    if (def) setDraft((d) => (d.accountIds.length ? d : { ...d, postTypeId: def.id, accountIds: typeAccountIds(def, choices.accounts) }));
+  }, [choices.loading, choices.postTypes, choices.accounts]);
 
   // A live refetch hands in a new `plan` object: take the server values only when this is another
   // plan or the form has no unsaved edits.
@@ -266,7 +288,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       isActive: draft.isActive,
       brief: draft.brief.trim(),
       topicId: draft.topicId,
-      accountIds: draft.accountIds,
+      ...platformInput(draft, choices.postTypes, choices.accounts),
       formats: draft.formats,
       ...(schedule ? { schedule } : { cron: draft.cron.trim() }),
     };
@@ -470,16 +492,26 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
               </Field>
               <Field label="Площадки">
                 <div className={cn(badField === "accountIds" && "rounded-md ring-1 ring-red-500")}>
-                  <AccountMultiSelect
-                    groups={groups}
-                    value={draft.accountIds}
-                    onChange={(v) => set("accountIds", v)}
-                    emptyHint={
-                      <>
-                        В проекте нет площадок. <a href={routes.accounts(projectId)} className="text-sky-700 dark:text-sky-300 hover:underline">Добавить площадки</a>
-                      </>
-                    }
-                  />
+                  {choices.loading ? (
+                    <AccountMultiSelect groups={groups} value={draft.accountIds} onChange={(v) => set("accountIds", v)} />
+                  ) : (
+                    <PlatformChooser
+                      projectId={projectId}
+                      postTypes={choices.postTypes}
+                      accounts={choices.accounts}
+                      postTypeId={draft.postTypeId}
+                      value={draft.accountIds}
+                      onChange={(next) => setDraft((d) => ({ ...d, postTypeId: next.postTypeId, accountIds: next.accountIds }))}
+                      typeOnly
+                      includeInactive
+                    />
+                  )}
+                  {draft.postTypeId != null && (
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      План следует типу поста: площадки, добавленные в тип позже, тоже получат посты. Чтобы выбрать площадки вне типа — «Свой
+                      набор».
+                    </p>
+                  )}
                 </div>
               </Field>
               <Field label="Форматы">

@@ -1,6 +1,8 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { CONTENT_FORMATS, TASK_STATUSES, TASK_TYPES } from "../../models/enums.js";
 import type { AgentActor } from "../../services/workflow/contracts.js";
+import { findPostType, postTypeAccountIds, postTypeSnapshot } from "../../services/postTypes.js";
+import { assertProject } from "../access.js";
 import {
   bool,
   defineTool,
@@ -46,7 +48,8 @@ export const tasksTools: IMcpTool[] = [
     description:
       "Take the next due task from the queue (a lease; returns null when there is nothing to do — wait and retry later). " +
       "Returns the TaskContext: `task` (type, instructions, accountIds, payload, lockedUntil), `project` (agentPrompt — " +
-      "follow it), `topic` (prompt, expectedOutput, formats), `accounts` (platform, url, postingDescription), and for " +
+      "follow it), `topic` (prompt, expectedOutput, formats), `postType` (the kind of post and its language — write every " +
+      "variant in that language unless an account says otherwise), `accounts` (platform, url, postingDescription), and for " +
       "revise/publish tasks the `variant`, its `currentRevision` and the reviewer's `lastFeedback`. What to do per type:\n" +
       "- generate: write one post per account → `openpost.content.publications.create` (taskId, submit defaults to true) " +
       "→ `openpost.tasks.complete`. If task.publicationId is set, add the posts to that publication with " +
@@ -182,6 +185,10 @@ export const tasksTools: IMcpTool[] = [
         title: { type: "string", maxLength: 255, description: "Short title shown in the queue." },
         instructions: { type: ["string", "null"], description: "The brief: what to produce and how." },
         accountIds: { type: "array", items: { type: "integer", minimum: 1 }, description: "Target accounts (platforms) of the project." },
+        postTypeId: {
+          ...idSchema("Post type"),
+          description: "Post type (openpost.postTypes) whose kind and language apply; its accounts are used when accountIds is omitted.",
+        },
         topicId: { ...idSchema("Topic"), description: "Topic whose prompt applies." },
         formats: { type: "array", items: { type: "string", enum: [...CONTENT_FORMATS] }, description: "Content formats wanted." },
         publicationId: { ...idSchema("Publication"), description: "Existing publication the task is about." },
@@ -194,19 +201,29 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
+      const projectId = int(p, "projectId", { required: true })!;
+      const postTypeId = int(p, "postTypeId", { nullable: true });
+      let accountIds = intList(p, "accountIds");
+      let payload = objectParam(p, "payload");
+      if (postTypeId) {
+        await assertProject(actor, projectId);
+        const type = await findPostType(projectId, postTypeId);
+        if (accountIds === undefined) accountIds = postTypeAccountIds(type);
+        payload = { ...(payload ?? {}), postType: postTypeSnapshot(type) };
+      }
       return service("workflow").createTask(actor, {
-        projectId: int(p, "projectId", { required: true }),
+        projectId,
         type: oneOf(p, "type", TASK_TYPES, { required: true })!,
         title: str(p, "title", { required: true, max: 255 }),
         instructions: str(p, "instructions", { nullable: true }),
-        accountIds: intList(p, "accountIds"),
+        accountIds,
         topicId: int(p, "topicId", { nullable: true }),
         formats: enumList(p, "formats", CONTENT_FORMATS),
         publicationId: int(p, "publicationId", { nullable: true }),
         variantId: int(p, "variantId", { nullable: true }),
         runAt: dateParam(p, "runAt") ?? undefined,
         assignedWorkerId: int(p, "assignedWorkerId", { nullable: true }),
-        payload: objectParam(p, "payload"),
+        payload,
       });
     },
   }),

@@ -5,6 +5,7 @@ import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { ProjectModel } from "../../models/Project.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { CONTENT_FORMATS } from "../../models/enums.js";
+import { findPostType } from "../../services/postTypes.js";
 import { toIdArray } from "../../services/workerKeys.js";
 import { WorkflowError, notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
@@ -45,6 +46,8 @@ export function planDTO(row: ContentPlanModel) {
     cron: row.cron,
     brief: row.brief,
     topicId: row.topicId === null || row.topicId === undefined ? null : Number(row.topicId),
+    postTypeId: row.postTypeId === null || row.postTypeId === undefined ? null : Number(row.postTypeId),
+    excludedAccountIds: toIdArray(row.excludedAccountIds),
     accountIds: toIdArray(row.accountIds),
     formats: stringArray(row.formats),
     lastRunAt: iso(row.lastRunAt),
@@ -71,8 +74,14 @@ function previewCron(cron: string, timezone: string): string[] {
   }
 }
 
-/** accountIds and topicId must belong to the plan's project. */
-async function assertReferences(projectId: number, accountIds: number[] | undefined, topicId: number | null | undefined) {
+/** accountIds, topicId and postTypeId must belong to the plan's project. */
+async function assertReferences(
+  projectId: number,
+  accountIds: number[] | undefined,
+  topicId: number | null | undefined,
+  postTypeId?: number | null,
+) {
+  if (postTypeId) await findPostType(projectId, postTypeId);
   if (accountIds?.length) {
     const rows = await AccountModel.findAll({
       where: { id: { [Op.in]: accountIds }, projectId },
@@ -97,10 +106,21 @@ const fieldsSchema = {
   },
   brief: { type: "string", description: "The task for each run: what to make, about what, which media are needed." },
   topicId: { type: ["integer", "null"], minimum: 1, description: "Topic (openpost.topics) of the same project, or null." },
+  postTypeId: {
+    type: ["integer", "null"],
+    minimum: 1,
+    description: "Post type (openpost.postTypes) of the same project: the plan then posts to the type's accounts minus " +
+      "excludedAccountIds and follows later edits of the type; accountIds is ignored. null unbinds.",
+  },
+  excludedAccountIds: {
+    type: "array",
+    items: { type: "integer", minimum: 1 },
+    description: "With postTypeId: the type's accounts this plan skips.",
+  },
   accountIds: {
     type: "array",
     items: { type: "integer", minimum: 1 },
-    description: "Accounts (platforms) of the same project to make posts for. Replaces the whole list on update.",
+    description: "Accounts (platforms) of the same project to make posts for (when no postTypeId). Replaces the whole list on update.",
   },
   formats: {
     type: "array",
@@ -116,6 +136,8 @@ function fieldsOf(p: Params) {
     cron: str(p, "cron", { max: 128 }) ?? undefined,
     brief: str(p, "brief") ?? undefined,
     topicId: int(p, "topicId", { nullable: true }),
+    postTypeId: int(p, "postTypeId", { nullable: true }),
+    excludedAccountIds: intList(p, "excludedAccountIds"),
     accountIds: intList(p, "accountIds"),
     formats: enumList(p, "formats", CONTENT_FORMATS),
     isActive: bool(p, "isActive"),
@@ -168,7 +190,7 @@ export const plansTools: IMcpTool[] = [
       if (!fields.cron) throw invalid("cron is required");
       if (!fields.brief) throw invalid("brief is required");
       const nextRuns = previewCron(fields.cron, await timezoneOf(projectId));
-      await assertReferences(projectId, fields.accountIds, fields.topicId);
+      await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId);
 
       const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
       await service("scheduler").reschedule(Number(row.id));
@@ -193,7 +215,7 @@ export const plansTools: IMcpTool[] = [
       const fields = fieldsOf(p);
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       const nextRuns = previewCron(fields.cron ?? row.cron, await timezoneOf(projectId));
-      await assertReferences(projectId, fields.accountIds, fields.topicId);
+      await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId);
 
       await row.update(fields);
       await service("scheduler").reschedule(Number(row.id));

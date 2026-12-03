@@ -1,0 +1,566 @@
+/*
+ * Post types («Типы постов»): named, pre-configured platform sets of a project (e.g. «Анонс · RU»).
+ * - PlatformChooser: the one platform picker of the forms (new publication, task, plan, quick task).
+ *   A post type fills the platforms; a single post can switch some off or add others.
+ * - PostTypesSection: the list + dialog on the «Площадки» page.
+ * Schema: layers/app-openpost/graphql/v2/schema.ts (PostType).
+ */
+import * as React from "react";
+import { Check, ChevronDown, Layers, Loader2, Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { toast } from "@/components/ui/sonner";
+import { CategoryBadge, NetworkIcon } from "@/components/v2";
+import { cn } from "@/lib/utils";
+import { routes } from "@/v2/routes";
+import { ACCOUNT_CATEGORIES, type AccountCategory } from "@/v2/types";
+import { LANGUAGE_OPTIONS, languageLabel } from "@/v2/networks";
+import { blankToNull, errorText, gql, readError, useGql } from "@/v2/g1/api";
+import { ConfirmDialog, Field, FormError } from "@/v2/g1/ui";
+
+// ---- data --------------------------------------------------------------------------------
+
+export interface PostTypeRow {
+  id: number;
+  projectId: number;
+  name: string;
+  description: string | null;
+  language: string | null;
+  accountIds: number[];
+  isDefault: boolean;
+}
+
+export const POST_TYPE_FIELDS = `id projectId name description language accountIds isDefault`;
+
+/** The minimum a platform chip needs (GAccount, AccountRow and friends all fit). */
+export interface ChoiceAccount {
+  id: number;
+  name: string;
+  socialNetwork: string;
+  category: string;
+  isActive?: boolean | null;
+  language?: string | null;
+}
+
+const CHOICES_QUERY = `query PostTypeChoices($projectId: Int!) {
+  postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
+  accounts(projectId: $projectId) { id name socialNetwork category isActive language }
+}`;
+
+/** Post types + the project's accounts for PlatformChooser. */
+export function usePlatformChoices(projectId: number) {
+  const q = useGql<{ postTypes: PostTypeRow[]; accounts: ChoiceAccount[] }>(CHOICES_QUERY, { projectId }, [projectId]);
+  return {
+    postTypes: q.data?.postTypes ?? [],
+    accounts: q.data?.accounts ?? [],
+    loading: q.loading && !q.data,
+    error: q.error,
+    reload: q.reload,
+  };
+}
+
+export function defaultPostType(types: PostTypeRow[]): PostTypeRow | null {
+  return types.find((t) => t.isDefault) ?? null;
+}
+
+/** The type's platforms that can take new posts (deleted and switched-off ones dropped). */
+export function typeAccountIds(type: PostTypeRow, accounts: ChoiceAccount[], opts: { activeOnly?: boolean } = {}): number[] {
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  return type.accountIds.filter((id) => byId.has(id) && (!opts.activeOnly || byId.get(id)!.isActive !== false));
+}
+
+export function postTypeLabel(t: Pick<PostTypeRow, "name" | "language">): string {
+  return t.language && !t.name.toLowerCase().includes(t.language) ? `${t.name} · ${t.language.toUpperCase()}` : t.name;
+}
+
+// ---- chips -------------------------------------------------------------------------------
+
+function PlatformChip({ account, on, onClick, muted }: { account: ChoiceAccount; on: boolean; onClick: () => void; muted?: boolean }) {
+  const off = account.isActive === false;
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      title={off ? `${account.name} (выключена)` : account.name}
+      className={cn(
+        "inline-flex h-8 items-center gap-1.5 rounded-full border bg-card pl-1 pr-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        on ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",
+        !on && muted && "text-muted-foreground line-through decoration-muted-foreground/60",
+        off && "opacity-60",
+      )}
+    >
+      <NetworkIcon network={account.socialNetwork} size="sm" decorative className="rounded-full" />
+      <span className="max-w-[12rem] truncate">{account.name}</span>
+      {on && <Check className="h-3.5 w-3.5 text-primary" aria-hidden />}
+    </button>
+  );
+}
+
+function GroupedChips({ accounts, value, onToggle }: { accounts: ChoiceAccount[]; value: number[]; onToggle: (id: number) => void }) {
+  return (
+    <div className="space-y-2.5">
+      {ACCOUNT_CATEGORIES.map((category) => {
+        const list = accounts.filter((a) => a.category === category);
+        if (!list.length) return null;
+        return (
+          <div key={category} className="space-y-1.5">
+            <CategoryBadge category={category as AccountCategory} plural size="sm" />
+            <div className="flex flex-wrap gap-2">
+              {list.map((a) => (
+                <PlatformChip key={a.id} account={a} on={value.includes(a.id)} onClick={() => onToggle(a.id)} />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---- chooser -----------------------------------------------------------------------------
+
+export interface PlatformChooserProps {
+  projectId: number;
+  postTypes: PostTypeRow[];
+  accounts: ChoiceAccount[];
+  /** null = «Свой набор». */
+  postTypeId: number | null;
+  /** Selected account ids. */
+  value: number[];
+  onChange: (next: { postTypeId: number | null; accountIds: number[] }) => void;
+  /** Content plans follow the type: only its own platforms can be switched off, no extra ones. */
+  typeOnly?: boolean;
+  /** Offer switched-off platforms too (plans may list them; they are skipped while off). */
+  includeInactive?: boolean;
+  compact?: boolean;
+}
+
+/**
+ * «Тип поста» chips on top; the chosen type's platforms below (click one to skip it for this post);
+ * the rest of the project's platforms behind «Другие площадки». Without post types it is the plain
+ * grouped list, with a hint to set types up.
+ */
+export function PlatformChooser({
+  projectId,
+  postTypes,
+  accounts: allAccounts,
+  postTypeId,
+  value,
+  onChange,
+  typeOnly,
+  includeInactive,
+  compact,
+}: PlatformChooserProps) {
+  const accounts = includeInactive ? allAccounts : allAccounts.filter((a) => a.isActive !== false || value.includes(a.id));
+  const type = postTypeId != null ? postTypes.find((t) => t.id === postTypeId) ?? null : null;
+  const inType = type ? typeAccountIds(type, accounts) : [];
+  const others = accounts.filter((a) => !inType.includes(a.id));
+  const extraSelected = others.filter((a) => value.includes(a.id)).length;
+  const [showOthers, setShowOthers] = React.useState(false);
+  const toggle = (id: number) =>
+    onChange({ postTypeId, accountIds: value.includes(id) ? value.filter((x) => x !== id) : [...value, id] });
+
+  const pickType = (t: PostTypeRow | null) => {
+    if (!t) return onChange({ postTypeId: null, accountIds: value });
+    onChange({ postTypeId: t.id, accountIds: typeAccountIds(t, accounts, { activeOnly: !includeInactive }) });
+  };
+
+  if (!allAccounts.length) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        В проекте нет площадок.{" "}
+        <a className="underline underline-offset-2" href={routes.accounts(projectId)}>
+          Добавить
+        </a>
+      </p>
+    );
+  }
+
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const chosenInType = inType.filter((id) => value.includes(id)).length;
+
+  return (
+    <div className={cn("space-y-3", compact && "space-y-2")}>
+      <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Тип поста">
+        {postTypes.map((t) => {
+          const on = t.id === postTypeId;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => pickType(t)}
+              title={t.description ?? undefined}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                on ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-accent",
+              )}
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden />
+              {postTypeLabel(t)}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={postTypeId == null}
+          onClick={() => pickType(null)}
+          className={cn(
+            "inline-flex h-8 items-center rounded-md border border-dashed px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            postTypeId == null ? "border-primary bg-primary/5 font-medium" : "text-muted-foreground hover:bg-accent",
+          )}
+        >
+          Свой набор
+        </button>
+        <a href={routes.accounts(projectId)} className="ml-1 text-xs text-muted-foreground underline-offset-2 hover:underline">
+          {postTypes.length ? "Настроить типы" : "Создать тип поста, чтобы не выбирать площадки каждый раз"}
+        </a>
+      </div>
+
+      {type ? (
+        <div className="space-y-2">
+          {inType.length ? (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {inType.map((id) => (
+                  <PlatformChip key={id} account={byId.get(id)!} on={value.includes(id)} muted onClick={() => toggle(id)} />
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {chosenInType === inType.length
+                  ? "Все площадки типа. Нажмите на площадку, чтобы не публиковать на ней этот пост."
+                  : `${chosenInType} из ${inType.length}: снятые площадки пропускаются только здесь, тип не меняется.`}
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              В типе «{type.name}» нет площадок.{" "}
+              <a className="underline underline-offset-2" href={routes.accounts(projectId)}>
+                Настроить
+              </a>
+            </p>
+          )}
+          {!typeOnly && others.length > 0 && (
+            <div>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                aria-expanded={showOthers}
+                onClick={() => setShowOthers((s) => !s)}
+              >
+                <ChevronDown className={cn("h-4 w-4 transition-transform", showOthers && "rotate-180")} aria-hidden />
+                Другие площадки{extraSelected ? ` (+${extraSelected})` : ""}
+              </button>
+              {(showOthers || extraSelected > 0) && (
+                <div className="mt-2">
+                  <GroupedChips accounts={showOthers ? others : others.filter((a) => value.includes(a.id))} value={value} onToggle={toggle} />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <GroupedChips accounts={accounts} value={value} onToggle={toggle} />
+      )}
+    </div>
+  );
+}
+
+// ---- management (page «Площадки») -----------------------------------------------------------
+
+interface Draft {
+  name: string;
+  description: string;
+  language: string;
+  accountIds: number[];
+  isDefault: boolean;
+}
+
+const ANY_LANGUAGE = "__any";
+
+function draftOf(t: PostTypeRow | null): Draft {
+  return t
+    ? { name: t.name, description: t.description ?? "", language: t.language ?? "", accountIds: t.accountIds, isDefault: t.isDefault }
+    : { name: "", description: "", language: "", accountIds: [], isDefault: false };
+}
+
+function PostTypeDialog({
+  open,
+  onOpenChange,
+  projectId,
+  postType,
+  accounts,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  projectId: number;
+  postType: PostTypeRow | null;
+  accounts: ChoiceAccount[];
+  onSaved: () => void;
+}) {
+  const [draft, setDraft] = React.useState<Draft>(() => draftOf(postType));
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<unknown>(null);
+  React.useEffect(() => {
+    if (open) {
+      setDraft(draftOf(postType));
+      setError(null);
+    }
+  }, [open, postType]);
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const badField = error ? readError(error).field : null;
+
+  // Language picked → offer the platforms in that language (or with no language set).
+  const matching = draft.language ? accounts.filter((a) => a.isActive !== false && (!a.language || a.language === draft.language)) : [];
+  const canSuggest = matching.some((a) => !draft.accountIds.includes(a.id));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft.name.trim()) return;
+    setBusy(true);
+    setError(null);
+    const input = {
+      name: draft.name.trim(),
+      description: blankToNull(draft.description),
+      language: blankToNull(draft.language),
+      accountIds: draft.accountIds,
+      isDefault: draft.isDefault,
+    };
+    try {
+      if (postType) {
+        await gql(`mutation SavePostType($id: Int!, $input: PostTypeInput!) { updatePostType(id: $id, input: $input) { id } }`, {
+          id: postType.id,
+          input,
+        });
+      } else {
+        await gql(`mutation CreatePostType($projectId: Int!, $input: PostTypeInput!) { createPostType(projectId: $projectId, input: $input) { id } }`, {
+          projectId,
+          input,
+        });
+      }
+      toast.success(postType ? "Тип поста сохранён" : "Тип поста создан");
+      onSaved();
+      onOpenChange(false);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+        <form onSubmit={submit} className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>{postType ? "Тип поста" : "Новый тип поста"}</DialogTitle>
+            <DialogDescription>
+              Набор площадок, на которые обычно уходит такой пост. В новой публикации, задании и плане его площадки выбираются сразу, лишние
+              можно снять для конкретного поста.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
+            <Field label="Название" htmlFor="pt-name">
+              <Input
+                id="pt-name"
+                value={draft.name}
+                onChange={(e) => set("name", e.target.value)}
+                placeholder="Анонс"
+                required
+                autoFocus
+                aria-invalid={badField === "name" || undefined}
+              />
+            </Field>
+            <Field label="Язык" htmlFor="pt-language">
+              <Select value={draft.language || ANY_LANGUAGE} onValueChange={(v) => set("language", v === ANY_LANGUAGE ? "" : v)}>
+                <SelectTrigger id="pt-language" aria-invalid={badField === "language" || undefined}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ANY_LANGUAGE}>Любой</SelectItem>
+                  {LANGUAGE_OPTIONS.map((l) => (
+                    <SelectItem key={l.code} value={l.code}>
+                      {l.label} ({l.code})
+                    </SelectItem>
+                  ))}
+                  {draft.language && !LANGUAGE_OPTIONS.some((l) => l.code === draft.language) && (
+                    <SelectItem value={draft.language}>{draft.language}</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
+          <Field label="Что это за пост" htmlFor="pt-description" hint="Агент получает это в задании: тон, длина, цель.">
+            <Textarea
+              id="pt-description"
+              rows={2}
+              value={draft.description}
+              onChange={(e) => set("description", e.target.value)}
+              placeholder="Короткий анонс события: дата, место, ссылка на регистрацию"
+            />
+          </Field>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium">Площадки</span>
+              <span className="text-xs text-muted-foreground">{draft.accountIds.length} выбрано</span>
+              {canSuggest && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto h-7"
+                  onClick={() => set("accountIds", [...new Set([...draft.accountIds, ...matching.map((a) => a.id)])])}
+                >
+                  Добавить все на языке «{languageLabel(draft.language)}»
+                </Button>
+              )}
+            </div>
+            {accounts.length ? (
+              <GroupedChips
+                accounts={accounts}
+                value={draft.accountIds}
+                onToggle={(id) => set("accountIds", draft.accountIds.includes(id) ? draft.accountIds.filter((x) => x !== id) : [...draft.accountIds, id])}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">Сначала добавьте площадки проекта.</p>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Switch id="pt-default" checked={draft.isDefault} onCheckedChange={(v) => set("isDefault", v)} />
+            <Label htmlFor="pt-default" className="text-sm font-normal">
+              По умолчанию — выбран сразу в новой публикации и задании
+            </Label>
+          </div>
+          <FormError error={error} />
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+              Отмена
+            </Button>
+            <Button type="submit" disabled={busy || !draft.name.trim()}>
+              {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden />}
+              {postType ? "Сохранить" : "Создать"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** «Типы постов» block of the «Площадки» page. `version` changes when the accounts change. */
+export function PostTypesSection({ projectId, version }: { projectId: number; version?: unknown }) {
+  const { postTypes, accounts, loading, reload } = usePlatformChoices(projectId);
+  const [dialog, setDialog] = React.useState<{ postType: PostTypeRow | null } | null>(null);
+  const [deleting, setDeleting] = React.useState<PostTypeRow | null>(null);
+  const first = React.useRef(true);
+  React.useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    void reload();
+  }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+
+  return (
+    <section aria-labelledby="post-types" className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 id="post-types" className="text-base font-semibold">
+          Типы постов
+        </h2>
+        <span className="text-sm text-muted-foreground">наборы площадок: выберите тип — площадки подставятся сами</span>
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setDialog({ postType: null })} disabled={!accounts.length}>
+          <Plus className="mr-1 h-4 w-4" aria-hidden /> Тип поста
+        </Button>
+      </div>
+      {loading ? null : postTypes.length === 0 ? (
+        <p className="rounded-lg border border-dashed px-4 py-4 text-sm text-muted-foreground">
+          Например, «Анонс · RU» — Telegram, VK и Дзен на русском, «Статья · EN» — блоги на английском. Тогда в новой публикации, задании и
+          контент-плане не нужно каждый раз искать площадки в общем списке.
+        </p>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {postTypes.map((t) => {
+            const list = t.accountIds.map((id) => byId.get(id)).filter(Boolean) as ChoiceAccount[];
+            return (
+              <article key={t.id} className="space-y-2 rounded-lg border bg-card p-3">
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="flex items-center gap-1.5 font-medium">
+                      <span className="truncate">{t.name}</span>
+                      {t.isDefault && <Star className="h-3.5 w-3.5 shrink-0 fill-current text-amber-500" aria-label="по умолчанию" />}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {t.language ? languageLabel(t.language) : "Любой язык"}
+                      {t.description ? ` · ${t.description}` : ""}
+                    </p>
+                  </div>
+                  <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Изменить «${t.name}»`} onClick={() => setDialog({ postType: t })}>
+                    <Pencil className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                  <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Удалить «${t.name}»`} onClick={() => setDeleting(t)}>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                </div>
+                {list.length ? (
+                  <ul className="flex flex-wrap gap-1.5">
+                    {list.map((a) => (
+                      <li
+                        key={a.id}
+                        className={cn("inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs", a.isActive === false && "opacity-60")}
+                        title={a.isActive === false ? `${a.name} (выключена)` : a.name}
+                      >
+                        <NetworkIcon network={a.socialNetwork} size="xs" decorative />
+                        <span className="max-w-[9rem] truncate">{a.name}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">Нет площадок</p>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <PostTypeDialog
+        open={!!dialog}
+        onOpenChange={(o) => !o && setDialog(null)}
+        projectId={projectId}
+        postType={dialog?.postType ?? null}
+        accounts={accounts}
+        onSaved={() => void reload()}
+      />
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={`Удалить тип поста «${deleting?.name ?? ""}»?`}
+        description={<p>Контент-планы этого типа продолжат публиковать на тех же площадках — их список сохранится в плане.</p>}
+        confirmLabel="Удалить"
+        destructive
+        onConfirm={async () => {
+          if (!deleting) return;
+          try {
+            await gql(`mutation DeletePostType($id: Int!) { deletePostType(id: $id) }`, { id: deleting.id });
+            toast.success("Тип поста удалён");
+            await reload();
+          } catch (e) {
+            toast.error(errorText(e));
+          }
+        }}
+      />
+    </section>
+  );
+}
+

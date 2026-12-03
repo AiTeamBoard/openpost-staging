@@ -1,5 +1,6 @@
 import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
 import { ProjectModel } from "./Project.js";
+import { PostTypeModel } from "./PostType.js";
 import { RubricModel } from "./Rubric.js";
 
 /**
@@ -39,6 +40,18 @@ export class ContentPlanModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false, field: "account_ids" })
   declare accountIds: number[];
 
+  /**
+   * When set, the plan's platforms are the type's platforms minus `excludedAccountIds`
+   * (and follow later edits of the type); `accountIds` is then ignored.
+   */
+  @ForeignKey(() => PostTypeModel)
+  @Column({ type: DataType.BIGINT, allowNull: true, field: "post_type_id" })
+  declare postTypeId: number | null;
+
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "excluded_account_ids" })
+  declare excludedAccountIds: number[];
+
   /** ContentFormat[] */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false })
@@ -52,6 +65,9 @@ export class ContentPlanModel extends Model {
 
   @BelongsTo(() => ProjectModel, { foreignKey: "projectId", as: "project" })
   declare project?: ProjectModel;
+
+  @BelongsTo(() => PostTypeModel, { foreignKey: "postTypeId", as: "postType" })
+  declare postType?: PostTypeModel;
 
   @BelongsTo(() => RubricModel, { foreignKey: "topicId", as: "topic" })
   declare topic?: RubricModel;

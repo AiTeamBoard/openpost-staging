@@ -26,6 +26,7 @@ import { formatAgo, formatShortDateTime } from "@/v2/format";
 import { ACCOUNT_FIELDS, blankToNull, errorText, gql, readError, useGql, type AccountGroupRow, type AccountRow } from "@/v2/g1/api";
 import { ConfirmDialog, EmptyState, ErrorState, Field, FormError, LoadingState } from "@/v2/g1/ui";
 import { PublishModeSection } from "@/v2/g1/sender";
+import { PostTypesSection } from "@/v2/postTypes";
 
 const QUERY = `query G1Accounts($projectId: Int!) { accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } } }`;
 
@@ -491,6 +492,7 @@ export default function AccountsPage(props: V2ServerProps) {
               }
             />
           )}
+          {total > 0 && <PostTypesSection projectId={projectId} version={data} />}
           {total > 0 &&
             ACCOUNT_CATEGORIES.map((category) => {
               const accounts = groups.find((g) => g.category === category)?.accounts ?? [];

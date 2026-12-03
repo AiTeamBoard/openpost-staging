@@ -15,6 +15,7 @@ import {
   type ReviewAction,
 } from "../../models/enums.js";
 import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
+import { findPostType, postTypeSnapshot } from "../../services/postTypes.js";
 import { notFound, type CreateTaskInput, type PublicationDTO, type RevisionDTO, type TaskContext, type TaskDTO, type UserActor, type VariantDTO } from "../../services/workflow/contracts.js";
 import { iso, num, numOrNull, toEventDTO, toRevisionDTO } from "../../services/workflow/dto.js";
 import { variantDTOsFor } from "../../services/workflow/WorkflowServiceImpl.js";
@@ -288,8 +289,14 @@ export const contentMutations: Record<string, Resolver> = {
       references: (references as string[] | null | undefined)?.length ? references : undefined,
       referenceMediaIds: referenceMediaIds?.length ? referenceMediaIds : undefined,
     });
+    const projectId = id(input.projectId, "projectId");
+    const postTypeId = optId(input.postTypeId, "postTypeId");
+    if (postTypeId != null) {
+      await services().access.assertProject(actor, projectId);
+      payload.postType = postTypeSnapshot(await findPostType(projectId, postTypeId));
+    }
     const task: CreateTaskInput = {
-      projectId: id(input.projectId, "projectId"),
+      projectId,
       type: oneOf(input.type, TASK_TYPES, "type") ?? "generate",
       title,
       instructions,

@@ -3,6 +3,7 @@ import { AgentTaskModel } from "./AgentTask.js";
 import { AgentWorkerModel } from "./AgentWorker.js";
 import { ContentPlanModel } from "./ContentPlan.js";
 import { MediaFileModel } from "./MediaFile.js";
+import { PostTypeModel } from "./PostType.js";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
 import { PublicationModel } from "./Publication.js";
@@ -27,6 +28,7 @@ export const OPENPOST_ADMIN_MODELS = [
 /** Registered with sequelize only. */
 const OPENPOST_INTERNAL_MODELS = [
   ContentPlanModel,
+  PostTypeModel,
   AgentWorkerModel,
   AgentTaskModel,
   VariantRevisionModel,

@@ -17,6 +17,16 @@ import {
   type AccountCategory,
   type SocialNetwork,
 } from "../../models/enums.js";
+import {
+  assertAccountsInProject,
+  createPostType,
+  findPostType,
+  planAccountIds,
+  postTypeDTO,
+  updatePostType,
+  type PostTypeDTO,
+} from "../../services/postTypes.js";
+import { PostTypeModel } from "../../models/PostType.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { MEDIA_MIME_TYPES, maxBytesFor } from "../../services/media/MediaServiceImpl.js";
 import { hasSender, senderFor } from "../../services/publisher/Publisher.js";
@@ -72,6 +82,7 @@ async function loadScoped<T extends { projectId: number }>(
 
 const loadAccount = (actor: UserActor, accountId: number) => loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
 const loadTopic = (actor: UserActor, topicId: number) => loadScoped(actor, "Topic", () => RubricModel.findByPk(topicId));
+const loadPostType = (actor: UserActor, postTypeId: number) => loadScoped(actor, "Post type", () => PostTypeModel.findByPk(postTypeId));
 const loadPlan = (actor: UserActor, planId: number) => loadScoped(actor, "Content plan", () => ContentPlanModel.findByPk(planId));
 
 async function timezoneOf(projectId: number): Promise<string> {
@@ -239,18 +250,20 @@ function planFields(input: Record<string, unknown> = {}) {
     cron: cronOf(input),
     isActive: isActive === null ? undefined : (isActive as boolean | undefined),
     topicId: optId(input.topicId, "topicId"),
+    postTypeId: optId(input.postTypeId, "postTypeId"),
+    excludedAccountIds: ids(input.excludedAccountIds, "excludedAccountIds"),
     accountIds: ids(input.accountIds, "accountIds"),
     formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
   });
 }
 
-async function assertPlanReferences(projectId: number, accountIds: number[] | undefined, topicId: number | null | undefined) {
-  if (accountIds?.length) {
-    const rows = await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId }, attributes: ["id"] });
-    const found = new Set(rows.map((r) => Number(r.id)));
-    const foreign = accountIds.filter((a) => !found.has(a));
-    if (foreign.length) throw invalid(`Accounts not in this project: ${foreign.join(", ")}`, { field: "accountIds", accountIds: foreign });
-  }
+async function assertPlanReferences(
+  projectId: number,
+  fields: { accountIds?: number[]; topicId?: number | null; postTypeId?: number | null },
+) {
+  const { accountIds, topicId, postTypeId } = fields;
+  await assertAccountsInProject(projectId, accountIds);
+  if (postTypeId != null) await findPostType(projectId, postTypeId);
   if (topicId != null) {
     const topic = await RubricModel.findOne({ where: { id: topicId, projectId }, attributes: ["id"] });
     if (!topic) throw invalid(`Topic ${topicId} is not in this project`, { field: "topicId" });
@@ -310,6 +323,13 @@ export const configQueries: Record<string, Resolver> = {
     await assertProject(actor, projectId);
     const rows = await RubricModel.findAll({ where: { projectId }, order: [["id", "ASC"]] });
     return rows.map(topicDTO);
+  }),
+
+  postTypes: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    const rows = await PostTypeModel.findAll({ where: { projectId }, order: [["id", "ASC"]] });
+    return rows.map(postTypeDTO);
   }),
 
   contentPlans: authed(async (actor, args) => {
@@ -504,6 +524,26 @@ export const configMutations: Record<string, Resolver> = {
     return true;
   }),
 
+  createPostType: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    return postTypeDTO(await createPostType(projectId, (args.input ?? {}) as Record<string, unknown>));
+  }),
+
+  updatePostType: authed(async (actor, args) => {
+    const row = await loadPostType(actor, id(args.id));
+    return postTypeDTO(await updatePostType(row, (args.input ?? {}) as Record<string, unknown>));
+  }),
+
+  deletePostType: authed(async (actor, args) => {
+    const row = await loadPostType(actor, id(args.id));
+    // Plans bound to the type keep publishing where they did.
+    const plans = await ContentPlanModel.findAll({ where: { postTypeId: row.id } });
+    for (const plan of plans) await plan.update({ accountIds: await planAccountIds(plan), postTypeId: null, excludedAccountIds: [] });
+    await row.destroy();
+    return true;
+  }),
+
   createContentPlan: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     const project = await loadProject(actor, projectId);
@@ -512,7 +552,7 @@ export const configMutations: Record<string, Resolver> = {
     if (!fields.brief) throw invalid("brief is required", { field: "brief" });
     if (!fields.cron) throw invalid("cron or schedule is required", { field: "cron" });
     previewOrThrow(fields.cron, project.timezone || "UTC", 1);
-    await assertPlanReferences(projectId, fields.accountIds, fields.topicId);
+    await assertPlanReferences(projectId, fields);
     const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
     await services().scheduler.reschedule(Number(row.id));
     await row.reload();
@@ -524,7 +564,7 @@ export const configMutations: Record<string, Resolver> = {
     const projectId = Number(row.projectId);
     const fields = planFields(args.input);
     if (fields.cron) previewOrThrow(fields.cron, await timezoneOf(projectId), 1);
-    await assertPlanReferences(projectId, fields.accountIds, fields.topicId);
+    await assertPlanReferences(projectId, fields);
     await row.update(fields);
     await services().scheduler.reschedule(Number(row.id));
     await row.reload();
@@ -570,6 +610,16 @@ export const configMutations: Record<string, Resolver> = {
   }),
 };
 
+async function accountsInOrder(projectId: number, accountIds: number[]) {
+  if (!accountIds.length) return [];
+  const rows = await AccountModel.findAll({
+    where: { id: { [Op.in]: accountIds }, projectId },
+    attributes: { exclude: ["credentials"] },
+  });
+  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  return accountIds.flatMap((a) => (byId.has(a) ? [accountDTO(byId.get(a)!)] : []));
+}
+
 // ---- type field resolvers ------------------------------------------------------------------
 
 export const configTypes: Record<string, Record<string, Resolver>> = {
@@ -604,14 +654,13 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
       const row = await RubricModel.findOne({ where: { id: p.topicId, projectId: p.projectId } });
       return row ? topicDTO(row) : null;
     }),
+    postType: authed(async (_actor, _args, p: PlanDTO) => {
+      if (p.postTypeId == null) return null;
+      const row = await PostTypeModel.findOne({ where: { id: p.postTypeId, projectId: p.projectId } });
+      return row ? postTypeDTO(row) : null;
+    }),
     accounts: authed(async (_actor, _args, p: PlanDTO) => {
-      if (!p.accountIds.length) return [];
-      const rows = await AccountModel.findAll({
-        where: { id: { [Op.in]: p.accountIds }, projectId: p.projectId },
-        attributes: { exclude: ["credentials"] },
-        order: [["id", "ASC"]],
-      });
-      return rows.map(accountDTO);
+      return accountsInOrder(p.projectId, await planAccountIds(p));
     }),
     nextRuns: authed(async (_actor, _args, p: PlanDTO) => {
       try {
@@ -625,6 +674,10 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
       const rows = await AgentTaskModel.findAll({ where: { planId: p.id }, order: [["id", "DESC"]], limit });
       return rows.map(toTaskDTO);
     }),
+  },
+
+  PostType: {
+    accounts: authed((_actor, _args, t: PostTypeDTO) => accountsInOrder(t.projectId, t.accountIds)),
   },
 
   PlanRunResult: {

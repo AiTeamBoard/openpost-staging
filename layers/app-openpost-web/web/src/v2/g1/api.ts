@@ -222,7 +222,12 @@ export interface PlanRow {
   brief: string;
   topicId: number | null;
   topic: { id: number; name: string; color: string | null } | null;
+  /** Bound post type: the plan posts to its platforms minus excludedAccountIds. */
+  postTypeId: number | null;
+  postType: { id: number; name: string; language: string | null } | null;
+  excludedAccountIds: number[];
   accountIds: number[];
+  /** Effective platforms (from the post type when bound). */
   accounts: Array<{ id: number; name: string; socialNetwork: string }>;
   formats: string[];
   lastRunAt: string | null;
@@ -231,7 +236,7 @@ export interface PlanRow {
 }
 
 export const PLAN_FIELDS = `id projectId name isActive cron schedule { frequency time weekdays monthDay } brief topicId
-  topic { id name color } accountIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
+  topic { id name color } postTypeId postType { id name language } excludedAccountIds accountIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
 
 export interface WorkerRow {
   id: number;

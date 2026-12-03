@@ -114,6 +114,7 @@ function PlanRowView({
       </td>
       <td className="px-3 py-3 text-sm">{describeSchedule(plan.schedule, plan.cron)}</td>
       <td className="px-3 py-3">
+        {plan.postType && <span className="mb-1 block text-xs font-medium text-muted-foreground">{plan.postType.name}</span>}
         {plan.accounts.length === 0 ? (
           <span className="text-xs text-muted-foreground">не выбраны</span>
         ) : (

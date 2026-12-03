@@ -849,6 +849,15 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     return ev?.comment ?? null;
   }
 
+  function postTypeOf(value: unknown): TaskContext["postType"] {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const v = value as Record<string, unknown>;
+    const id = numOrNull(v.id);
+    if (id == null || typeof v.name !== "string") return null;
+    const opt = (x: unknown) => (typeof x === "string" && x ? x : null);
+    return { id, name: v.name, description: opt(v.description), language: opt(v.language) };
+  }
+
   async function buildContext(task: AgentTaskModel): Promise<TaskContext> {
     const project = await ProjectModel.findByPk(task.projectId);
     if (!project) throw notFound("Project");
@@ -895,6 +904,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             formats: Array.isArray(topic.formats) ? topic.formats : [],
           }
         : null,
+      postType: postTypeOf(payload.postType),
       accounts: accounts.map((a) => ({
         id: num(a.id),
         name: a.name,

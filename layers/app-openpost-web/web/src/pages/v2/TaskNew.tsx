@@ -1,4 +1,4 @@
-/* 5. Новое задание (UI-v2 §5). Route /p/:projectId/tasks/new; prefill: ?type=&topicId=&accountIds=1,2&title= */
+/* 5. Новое задание (UI-v2 §5). Route /p/:projectId/tasks/new; prefill: ?type=&topicId=&postTypeId=&accountIds=1,2&title= */
 import * as React from "react";
 import { Link2, MapPin, Plus, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,11 +28,13 @@ import {
 } from "@/v2/g3/api";
 import { AccountPicker, FormatPicker, ReferenceUploader, type AccountGroupData } from "@/v2/g3/pickers";
 import { CREATE_TASK } from "@/v2/g3/tasks";
+import { PlatformChooser, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
 import { CONNECTION_LABELS, ErrorBlock, LoadingBlock, Spinner } from "@/v2/g3/ui";
 
 const DATA = `query G3TaskNew($projectId: Int!) {
   accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } }
   topics(projectId: $projectId) { id name color prompt expectedOutput formats }
+  postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
   workers { ${WORKER_FIELDS} }
   mediaUploadInfo(projectId: $projectId) { url method maxImageBytes maxVideoBytes allowedMimeTypes }
 }`;
@@ -40,6 +42,7 @@ const DATA = `query G3TaskNew($projectId: Int!) {
 interface Data {
   accountGroups: AccountGroupData[];
   topics: GTopic[];
+  postTypes: PostTypeRow[];
   workers: GWorker[];
   mediaUploadInfo: GMediaUploadInfo;
 }
@@ -60,7 +63,10 @@ export default function TaskNewPage(props: V2ServerProps) {
   const [brief, setBrief] = React.useState(qStr(q, "instructions"));
   const [topicId, setTopicId] = React.useState<number | null>(qInt(q, "topicId"));
   const [accountIds, setAccountIds] = React.useState<number[]>(qList(q, "accountIds").map(Number).filter(Boolean));
+  const [postTypeId, setPostTypeId] = React.useState<number | null>(qInt(q, "postTypeId"));
   const [formats, setFormats] = React.useState<string[]>(qList(q, "formats"));
+  // Without a prefill the project's default post type picks the platforms.
+  const typesApplied = React.useRef(qList(q, "accountIds").length > 0 || qInt(q, "postTypeId") != null);
   const [when, setWhen] = React.useState<"asap" | "at">("asap");
   const [publishAt, setPublishAt] = React.useState("");
   const [links, setLinks] = React.useState<string[]>([]);
@@ -78,6 +84,17 @@ export default function TaskNewPage(props: V2ServerProps) {
     // The topic suggests formats until the user picks their own.
     if (topic && !formatsTouched.current) setFormats(topic.formats);
   }, [topic]);
+
+  const allAccounts = React.useMemo(() => (state.data?.accountGroups ?? []).flatMap((g) => g.accounts), [state.data]);
+  React.useEffect(() => {
+    if (typesApplied.current || !state.data) return;
+    typesApplied.current = true;
+    const def = defaultPostType(state.data.postTypes);
+    if (def) {
+      setPostTypeId(def.id);
+      setAccountIds(typeAccountIds(def, allAccounts, { activeOnly: true }));
+    }
+  }, [state.data, allAccounts]);
 
   const groups = React.useMemo(() => {
     const g = state.data?.accountGroups ?? [];
@@ -123,6 +140,7 @@ export default function TaskNewPage(props: V2ServerProps) {
           instructions: brief.trim() || null,
           topicId,
           accountIds,
+          postTypeId: type === "generate" ? postTypeId : null,
           formats: formats.length ? formats : null,
           publishAt: when === "at" && publishAt ? new Date(publishAt).toISOString() : null,
           references: references.length ? references : null,
@@ -224,7 +242,21 @@ export default function TaskNewPage(props: V2ServerProps) {
 
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium">Площадки</legend>
-              <AccountPicker groups={groups} value={accountIds} onChange={setAccountIds} />
+              {type === "generate" ? (
+                <PlatformChooser
+                  projectId={projectId}
+                  postTypes={state.data?.postTypes ?? []}
+                  accounts={allAccounts}
+                  postTypeId={postTypeId}
+                  value={accountIds}
+                  onChange={(next) => {
+                    setPostTypeId(next.postTypeId);
+                    setAccountIds(next.accountIds);
+                  }}
+                />
+              ) : (
+                <AccountPicker groups={groups} value={accountIds} onChange={setAccountIds} />
+              )}
               {type === "generate" && accountIds.length === 0 && (
                 <p className="text-xs text-muted-foreground">Не выбрано: агент решит сам по описанию площадок проекта.</p>
               )}

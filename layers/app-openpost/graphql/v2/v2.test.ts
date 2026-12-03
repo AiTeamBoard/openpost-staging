@@ -325,6 +325,77 @@ describe("content plans", () => {
   });
 });
 
+describe("post types", () => {
+  it("CRUD, default, plan bound to a type follows it, task payload, delete keeps plan platforms", async () => {
+    const w = await world();
+    const created = await ok(
+      w.userId,
+      `mutation($p: Int!, $a: [Int!]) {
+        createPostType(projectId: $p, input: { name: "Анонс · RU", language: "RU", description: "Короткий анонс", accountIds: $a }) {
+          id name language isDefault accountIds accounts { id }
+        }
+      }`,
+      { p: w.projectId, a: [w.tgId, w.vkId] },
+    );
+    const type = created.createPostType;
+    expect(type).toMatchObject({ name: "Анонс · RU", language: "ru", isDefault: true, accountIds: [w.tgId, w.vkId] });
+    expect(type.accounts).toEqual([{ id: w.tgId }, { id: w.vkId }]); // the type's order
+
+    const second = await ok(w.userId, `mutation($p: Int!) { createPostType(projectId: $p, input: { name: "Статья", isDefault: true }) { id isDefault } }`, {
+      p: w.projectId,
+    });
+    expect(second.createPostType.isDefault).toBe(true);
+    const list = await ok(w.userId, `query($p: Int!) { postTypes(projectId: $p) { id isDefault } }`, { p: w.projectId });
+    expect(list.postTypes).toEqual([{ id: type.id, isDefault: false }, { id: second.createPostType.id, isDefault: true }]);
+
+    const other = await world();
+    expect(
+      await errCode(w.userId, `mutation($id: Int!, $a: [Int!]) { updatePostType(id: $id, input: { accountIds: $a }) { id } }`, { id: type.id, a: [other.vkId] }),
+    ).toBe("VALIDATION");
+    expect(await errCode(other.userId, `query($p: Int!) { postTypes(projectId: $p) { id } }`, { p: w.projectId })).toBeTruthy();
+
+    // A plan bound to the type: the type's platforms minus the plan's exclusions, following type edits.
+    const plan = (
+      await ok(
+        w.userId,
+        `mutation($p: Int!, $t: Int!, $x: [Int!]) {
+          createContentPlan(projectId: $p, input: {
+            name: "Анонсы", brief: "Анонс недели", postTypeId: $t, excludedAccountIds: $x,
+            schedule: { frequency: "weekly", time: "10:00", weekdays: [1] }
+          }) { id postType { id } accounts { id } }
+        }`,
+        { p: w.projectId, t: type.id, x: [w.vkId] },
+      )
+    ).createContentPlan;
+    expect(plan.postType).toEqual({ id: type.id });
+    expect(plan.accounts).toEqual([{ id: w.tgId }]);
+
+    const run = await ok(w.userId, `mutation($id: Int!) { runPlanNow(id: $id) { task { accountIds payload } } }`, { id: plan.id });
+    expect(run.runPlanNow.task.accountIds).toEqual([w.tgId]);
+    expect(run.runPlanNow.task.payload.postType).toMatchObject({ id: type.id, name: "Анонс · RU", language: "ru" });
+
+    await ok(w.userId, `mutation($id: Int!, $a: [Int!]) { updatePostType(id: $id, input: { accountIds: $a }) { id } }`, { id: type.id, a: [w.vkId] });
+    const after = await ok(w.userId, `query($id: Int!) { contentPlan(id: $id) { accounts { id } } }`, { id: plan.id });
+    expect(after.contentPlan.accounts).toEqual([]); // vk is excluded by the plan
+
+    await ok(w.userId, `mutation($id: Int!, $a: [Int!]) { updatePostType(id: $id, input: { accountIds: $a }) { id } }`, {
+      id: type.id,
+      a: [w.tgId, w.vkId],
+    });
+    expect(await ok(w.userId, `mutation($id: Int!) { deletePostType(id: $id) }`, { id: type.id })).toEqual({ deletePostType: true });
+    const unbound = await ok(w.userId, `query($id: Int!) { contentPlan(id: $id) { postTypeId accountIds accounts { id } } }`, { id: plan.id });
+    expect(unbound.contentPlan).toEqual({ postTypeId: null, accountIds: [w.tgId], accounts: [{ id: w.tgId }] });
+
+    // createTask stores the type's snapshot for the agent.
+    const task = await ok(
+      w.userId,
+      `mutation($p: Int!, $t: Int!, $a: [Int!]) { createTask(input: { projectId: $p, title: "Анонс", accountIds: $a, postTypeId: $t }) { payload } }`,
+      { p: w.projectId, t: second.createPostType.id, a: [w.vkId] },
+    );
+    expect(task.createTask.payload.postType).toMatchObject({ id: second.createPostType.id, name: "Статья" });
+  });
+});
+
 describe("tasks", () => {
   it("createTask, list, get, cancel", async () => {
     const w = await world();

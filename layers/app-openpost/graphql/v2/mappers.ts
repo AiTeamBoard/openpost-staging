@@ -91,6 +91,8 @@ export function planDTO(row: ContentPlanModel) {
     cron: row.cron,
     brief: row.brief,
     topicId: numOrNull(row.topicId),
+    postTypeId: numOrNull(row.postTypeId),
+    excludedAccountIds: jsonArray(row.excludedAccountIds),
     accountIds: jsonArray(row.accountIds),
     formats: stringList(row.formats),
     lastRunAt: iso(row.lastRunAt),

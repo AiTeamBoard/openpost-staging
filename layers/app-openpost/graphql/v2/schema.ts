@@ -144,6 +144,34 @@ input TopicInput {
   formats: [String!]
 }
 
+# ---- post types (типы постов: preset platform sets) -----------------------------------------
+
+"A named set of the project's platforms, e.g. «Анонс · RU». Fills the platforms of new posts, tasks and plans."
+type PostType {
+  id: Int!
+  projectId: Int!
+  name: String!
+  "What kind of post this is; passed to the agent."
+  description: String
+  "Lowercase language code; null = any."
+  language: String
+  accountIds: [Int!]!
+  "The type's accounts in its order (deleted accounts dropped)."
+  accounts: [Account!]!
+  "Preselected in new publications and tasks (one per project)."
+  isDefault: Boolean!
+  createdAt: String!
+  updatedAt: String!
+}
+
+input PostTypeInput {
+  name: String
+  description: String
+  language: String
+  accountIds: [Int!]
+  isDefault: Boolean
+}
+
 # ---- content plans ----------------------------------------------------------------------------
 
 "The UI form of a cron. weekdays: 1=Mon..7=Sun."
@@ -174,7 +202,12 @@ type ContentPlan {
   brief: String!
   topicId: Int
   topic: Topic
+  "When set, the plan publishes to the type's platforms minus excludedAccountIds; accountIds is ignored."
+  postTypeId: Int
+  postType: PostType
+  excludedAccountIds: [Int!]!
   accountIds: [Int!]!
+  "Effective platforms (from the post type when bound)."
   accounts: [Account!]!
   formats: [String!]!
   lastRunAt: String
@@ -195,6 +228,9 @@ input ContentPlanInput {
   schedule: PlanScheduleInput
   brief: String
   topicId: Int
+  "null unbinds the plan from its post type."
+  postTypeId: Int
+  excludedAccountIds: [Int!]
   accountIds: [Int!]
   formats: [String!]
 }
@@ -299,6 +335,8 @@ input CreateTaskInput {
   title: String
   instructions: String
   accountIds: [Int!]
+  "The post type the platforms came from; stored in payload.postType for the agent."
+  postTypeId: Int
   topicId: Int
   formats: [String!]
   "When the task may be taken (default now)."
@@ -697,6 +735,7 @@ extend type Query {
   account(id: Int!): Account
 
   topics(projectId: Int!): [Topic!]!
+  postTypes(projectId: Int!): [PostType!]!
 
   contentPlans(projectId: Int!): [ContentPlan!]!
   contentPlan(id: Int!): ContentPlan
@@ -748,6 +787,11 @@ extend type Mutation {
   createTopic(projectId: Int!, input: TopicInput!): Topic!
   updateTopic(id: Int!, input: TopicInput!): Topic!
   deleteTopic(id: Int!): Boolean!
+
+  createPostType(projectId: Int!, input: PostTypeInput!): PostType!
+  updatePostType(id: Int!, input: PostTypeInput!): PostType!
+  "Plans bound to the type keep their current platforms (copied into accountIds)."
+  deletePostType(id: Int!): Boolean!
 
   createContentPlan(projectId: Int!, input: ContentPlanInput!): ContentPlan!
   updateContentPlan(id: Int!, input: ContentPlanInput!): ContentPlan!

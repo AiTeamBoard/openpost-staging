@@ -3,6 +3,7 @@ import { accountsTools } from "./tools/accounts.js";
 import { plansTools } from "./tools/plans.js";
 import { projectsTools } from "./tools/projects.js";
 import { topicsTools } from "./tools/topics.js";
+import { postTypesTools } from "./tools/postTypes.js";
 import { workersTools } from "./tools/workers.js";
 import { tasksTools } from "./tools/tasks.js";
 import { contentTools } from "./tools/content.js";
@@ -22,6 +23,7 @@ export const OPENPOST_MCP_TOOLS: IMcpTool[] = [
   ...projectsTools,
   ...accountsTools,
   ...topicsTools,
+  ...postTypesTools,
   ...plansTools,
   ...workersTools,
   ...tasksTools,
