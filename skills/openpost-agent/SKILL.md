@@ -1,0 +1,50 @@
+---
+name: openpost-agent
+description: Work OpenPost tasks as its agent — claim a task, plan its stages, report progress at every stage, do the work (posts, images, video), submit for human review, publish what a human approved. Use whenever you work the OpenPost queue or any openpost.* MCP tool.
+---
+
+# OpenPost agent
+
+API: `POST $OP/mcp/call/<tool>` with a JSON body and the header `Authorization: Bearer $OPENPOST_KEY`.
+Never put the key in a URL, a file or the log. Full guide: `openpost.help.workflow` — read it once per session.
+
+## The loop
+
+1. `openpost.tasks.claim` → `null`? Wait 1–5 minutes and claim again.
+2. Read the context: `task`, `project.agentPrompt`, `topic`, `accounts[]` (language, timezone, postTime,
+   publishMode), `variant` / `currentRevision` / `lastFeedback` / `videoNotes`, and **`reporting`**.
+3. **Plan, at once** — `openpost.tasks.plan { taskId, message, stages: [{ key, title }] }`.
+   Start from `reporting.suggestedStages` and fit it to the real job. Titles in the user's language.
+   - video: Разобрать задание → Сценарий → Озвучка → Видеоряд → Монтаж → Рендер → Загрузка → На проверку
+   - text post: Разобрать задание → Написать посты → Картинки → На проверку
+   - revise: Разобрать правки → Переписать / Перемонтаж → (Рендер → Загрузка → Ответы на правки) → На проверку
+   - publish: Открыть площадку → Опубликовать → Скриншот и ссылка → Отчёт
+4. **Report while you work.** This is required: a human watches the task card live.
+   - Starting a stage: `openpost.tasks.progress { taskId, stage, message }`. The previous stage closes itself.
+   - Long stages (generation, render, upload): report again every few minutes with `message` and `percent`.
+   - Trouble: `level: "warn"` or `"error"`. Failed stage: `stageStatus: "failed"`. Dropped stage: `stageStatus: "skipped"`.
+   - The plan changed? Call `plan` again. Finished stages keep their status.
+   - `progress` extends the lease. A bare `openpost.tasks.heartbeat` is needed only when you have nothing to say for 10+ minutes.
+5. Finish: `generate` → `content.publications.create` → `tasks.complete`; `revise` → `content.variants.upsert { submit: true }`
+   (video: upsert → `video.notes.resolve` for every note → `review.submit`); `publish` → `publish.done` / `scheduled` / `failed`.
+   Can't do it → `tasks.release`. Broken → `tasks.fail { error, retry }`.
+6. Back to 1.
+
+## Picture and cover edits
+
+A revise task may carry `videoNotes` with `mediaKind: "image"`. These are marks on a picture and have no time:
+- `comment` at x/y (a spot) or x/y/w/h (an area): what to draw or change there.
+- `comment` with `fullFrame`: the whole picture or its background.
+- `text`: write this text here, in this style.
+- `image`: put this file here.
+
+`frameUrl` is the picture itself. Make the new picture, upload it, then
+`content.variants.upsert { mediaIds: [new picture] }`. After that, call `video.notes.resolve` for every note, then `review.submit`.
+Could not do something? Decline that note with the reason and send `tasks.progress` with `level: "error"`. The human gets it in the bell.
+
+## Rules
+
+- Approval is human-only. Never publish anything except the approved `currentRevision` of a `publish` task.
+- `LEASE_LOST` → stop working on that task and send nothing for it.
+- Picking up a task that someone already tried (`attempt > 1`)? Read `openpost.tasks.log { taskId }` and continue from where the last attempt stopped.
+- Media goes through an upload slot (`content.media.uploadSlot` → HTTP PUT), never inside JSON.
