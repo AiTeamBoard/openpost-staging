@@ -21,7 +21,8 @@ import {
   type TaskType,
   type VariantStatus,
 } from "../../models/enums.js";
-import { normalizePublishMode } from "../../models/enums.js";
+import { normalizePublishMode, type VariantFormat } from "../../models/enums.js";
+import { formatFor, formatLabel, formatsOf, normalizeFormat } from "../formats.js";
 import { createProjectAccess } from "./access.js";
 import { normalizeRevisionVideo } from "../video/revisionVideo.js";
 import { notesOfVariant, openNotesBrief, visibleWhere } from "../video/notes.js";
@@ -916,6 +917,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         timezone: a.timezone || project.timezone || "UTC",
         postTime: a.postTime ?? null,
         publishMode: normalizePublishMode(a.publishMode),
+        formats: formatsOf(a.socialNetwork),
       })),
       variant: variant ? await variantDTO(variant) : null,
       currentRevision: currentRevision ? toRevisionDTO(currentRevision) : null,
@@ -938,14 +940,17 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     publication: PublicationModel,
     accountId: number,
     revisionInput: RevisionInput,
-    opts: { scheduledAt?: Date | null; submit: boolean; taskId?: number | null },
+    opts: { scheduledAt?: Date | null; submit: boolean; taskId?: number | null; format?: VariantFormat | null },
   ): Promise<PostVariantModel> {
     const rev = normalizeRevision(revisionInput);
     const f = actorFields(actor);
+    const account = await AccountModel.findByPk(accountId, { attributes: ["id", "socialNetwork"], transaction: t });
+    const format = formatFor(account?.socialNetwork ?? "other", opts.format);
     const variant = await PostVariantModel.create(
       {
         publicationId: publication.id,
         accountId,
+        format,
         content: rev.content,
         mediaIds: rev.mediaIds,
         scheduledAt: opts.scheduledAt ?? null,
@@ -1275,6 +1280,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         for (const v of input.variants) {
           await createVariantWithRevision(t, actor, publication, Number(v.accountId), v.revision, {
             scheduledAt: v.scheduledAt ?? null,
+            format: v.format ?? null,
             submit,
             taskId: input.taskId ?? null,
           });
@@ -1314,7 +1320,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           transaction: t,
         });
         if (existing) throw new WorkflowError("CONFLICT", "This publication already has a variant for the account", { variantId: num(existing.id) });
-        return createVariantWithRevision(t, actor, publication, Number(accountId), revision, { submit: opts.submit !== false });
+        return createVariantWithRevision(t, actor, publication, Number(accountId), revision, {
+          submit: opts.submit !== false,
+          format: opts.format ?? null,
+        });
       });
       return variantDTO(variant);
     },
@@ -1466,6 +1475,39 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         });
         const runAt = maxDate(clock(), variant.scheduledAt ?? publication.scheduledAt);
         for (const task of pending) await task.update({ runAt }, { transaction: t });
+        return variant;
+      });
+      return variantDTO(variant);
+    },
+
+    async setVariantFormat(actor, variantId, format) {
+      assertActor(actor);
+      const variant = await runTx(async (t) => {
+        const { variant } = await loadVariant(actor, variantId, t);
+        await assertAgentMayWrite(actor, [numOrNull(variant.accountId)], t);
+        const account = variant.accountId == null ? null : await AccountModel.findByPk(variant.accountId, { attributes: ["socialNetwork"], transaction: t });
+        const network = account?.socialNetwork ?? "other";
+        const next = formatFor(network, format);
+        const prev = normalizeFormat(variant.format);
+        if (next === prev) return variant;
+        if (!["draft", "generating", "pending_review", "changes_requested"].includes(variant.status)) {
+          throw new WorkflowError("CONFLICT", `Cannot change the format of a ${variant.status} variant: revoke the approval first`, {
+            variantId: num(variant.id),
+            status: variant.status,
+          });
+        }
+        variant.format = next;
+        await variant.save({ transaction: t });
+        await journal(t, {
+          variantId: num(variant.id),
+          action: "commented",
+          from: variant.status,
+          to: variant.status,
+          actor,
+          revisionId: numOrNull(variant.currentRevisionId),
+          comment: `Формат: ${formatLabel(network, prev)} → ${formatLabel(network, next)}`,
+          data: { format: { from: prev, to: next } },
+        });
         return variant;
       });
       return variantDTO(variant);

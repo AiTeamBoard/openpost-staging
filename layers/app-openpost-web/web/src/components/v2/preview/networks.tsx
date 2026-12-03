@@ -360,3 +360,102 @@ export function GenericPreview({ network, text, title, media, account, date, lim
     </article>
   );
 }
+
+// ---- Story (24 h): full-screen 9:16, progress bar on top, caption at the bottom -----------
+
+export function StoryPreview({ network, text, title, media, account, mode }: NetworkPreviewProps) {
+  const item = media[0];
+  const caption = [title.trim(), text].filter(Boolean).join("\n\n");
+  return (
+    <div className={cn("mx-auto", mode === "mobile" ? "w-full" : "w-[300px]")}>
+      <div className="relative aspect-[9/16] overflow-hidden rounded-xl bg-slate-900 text-white">
+        {item ? (
+          <MediaThumb playable media={item} className="absolute inset-0 h-full w-full" />
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-400">
+            <VideoOff className="h-8 w-8" aria-hidden />
+            <span className="text-sm">Нет фото или видео для сторис</span>
+          </div>
+        )}
+        <div className="pointer-events-none absolute inset-x-0 top-0 space-y-2 bg-gradient-to-b from-black/60 to-transparent p-2.5">
+          <div aria-hidden className="h-0.5 overflow-hidden rounded-full bg-white/30">
+            <div className="h-full w-1/3 rounded-full bg-white" />
+          </div>
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <span className="rounded-full p-0.5 ring-2 ring-amber-400">
+              <AccountAvatar name={account.name} avatarUrl={account.avatarUrl} size={24} />
+            </span>
+            <span className="truncate">{account.name}</span>
+            <span className="text-xs font-normal text-white/70">24 ч</span>
+            <span className="ml-auto">
+              <NetworkIcon network={network} size="xs" />
+            </span>
+          </div>
+        </div>
+        {caption && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-3 pt-8">
+            <p className="line-clamp-4 whitespace-pre-line text-center text-sm leading-snug">{caption}</p>
+          </div>
+        )}
+      </div>
+      {media.length > 1 && <p className="mt-2 text-xs text-red-700">В сторис уйдёт только один файл, сейчас их {media.length}</p>}
+    </div>
+  );
+}
+
+// ---- Telegram «кружок»: round video in the chat, the text as a separate message -----------
+
+export function VideoNotePreview({ text, title, media, account, date }: NetworkPreviewProps) {
+  const video = media.find((m) => m.kind === "video");
+  const caption = [title.trim(), text].filter(Boolean).join("\n\n");
+  return (
+    <div className="space-y-2 p-1">
+      <div className="flex items-center gap-2 text-xs text-slate-600">
+        <AccountAvatar name={account.name} avatarUrl={account.avatarUrl} size={20} />
+        <span className="font-medium text-slate-800">{account.name}</span>
+      </div>
+      <div className="relative mx-auto aspect-square w-3/4 max-w-[260px] overflow-hidden rounded-full bg-slate-800 shadow-md ring-4 ring-white">
+        {video ? (
+          <MediaThumb playable media={video} className="absolute inset-0 h-full w-full [&_img]:object-cover [&_video]:object-cover" />
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-slate-400">
+            <VideoOff className="h-7 w-7" aria-hidden />
+            <span className="text-xs">Нет видео</span>
+          </div>
+        )}
+      </div>
+      <div className="text-center text-[11px] text-slate-500">{date ? formatTime(date) : "0:00"} · кружок до 60 с, без подписи</div>
+      {caption && (
+        <div className="ml-auto max-w-[85%] rounded-2xl rounded-tl-md bg-white px-3 py-2 text-sm text-slate-900 shadow-sm">
+          <div className="mb-0.5 text-[11px] text-sky-600">↪ ответ на кружок</div>
+          <p className="whitespace-pre-line">{caption}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- Regular (horizontal) video: player 16:9, title, description ------------------------
+
+export function VideoPreview({ network, text, title, media, account, date, limit }: NetworkPreviewProps) {
+  const video = media.find((m) => m.kind === "video");
+  return (
+    <article className="overflow-hidden rounded-xl bg-white shadow-sm">
+      <div className="relative aspect-video bg-slate-900">
+        {video ? (
+          <MediaThumb playable media={video} className="absolute inset-0 h-full w-full" />
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-slate-400">
+            <VideoOff className="h-8 w-8" aria-hidden />
+            <span className="text-sm">Нет видео</span>
+          </div>
+        )}
+      </div>
+      <div className="space-y-2 p-3">
+        {title.trim() && <h3 className="text-base font-semibold leading-tight text-slate-900">{title}</h3>}
+        <FeedHeader account={account} date={date} network={network} />
+        {text && <ExpandableText text={text} limit={limit} foldAt={200} className="text-sm text-slate-700" />}
+      </div>
+    </article>
+  );
+}

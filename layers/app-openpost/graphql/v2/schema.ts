@@ -57,7 +57,7 @@ type Account {
   id: Int!
   projectId: Int!
   name: String!
-  "telegram | vk | ok | max | dzen | vc | pikabu | teletype | youtube | instagram | tiktok | yandex_maps | twogis | google_business | zoon | website | twitter | facebook | webhook | other | threads | bluesky | linkedin | reddit | hackernews | medium | devto | sostav | tenchat | workspace | tbank | producthunt | sourceforge | alternativeto | selfhst | dockerhub | github | a2is | soware | toolfox | crmindex | crunchbase | saashub | google_play | app_store"
+  "telegram | vk | ok | max | dzen | vc | pikabu | teletype | youtube | instagram | tiktok | yandex_maps | twogis | google_business | zoon | website | twitter | facebook | webhook | other | threads | bluesky | linkedin | reddit | hackernews | medium | devto | sostav | tenchat | workspace | tbank | producthunt | sourceforge | alternativeto | selfhst | dockerhub | github | a2is | soware | toolfox | crmindex | crunchbase | saashub | google_play | app_store | rutube | pinterest | mastodon | discord | viber | tumblr | bitrix24"
   socialNetwork: String!
   "listing | social | blog | community"
   category: String!
@@ -69,6 +69,10 @@ type Account {
   publishMode: String!
   "publishMode=openpost: the sender's credentials (bot token + chat id) are stored. They are never returned."
   senderConfigured: Boolean!
+  "Telegram: a business connection for stories is stored (the bot posts stories on behalf of that account)."
+  storiesConfigured: Boolean!
+  "Formats this platform has: post | short | video | story | video_note. The first is the default."
+  formats: [String!]!
   "Language of the posts: ru, en, es… (null = not set)."
   language: String
   "IANA timezone of the audience; null = the project's."
@@ -110,6 +114,30 @@ input AccountInput {
   postTime: String
   "off | daily | twice_weekly | weekly | biweekly"
   feedbackCheck: String
+}
+
+"One line of a readiness check."
+type ReadinessCheck {
+  "content (the post vs its format) | delivery (who sends it, bot rights)"
+  group: String!
+  ok: Boolean!
+  "error (won't go out) | warning (goes out, not as intended) | info"
+  level: String!
+  text: String!
+}
+
+"Can this variant go out as its format: content checks + the sender (Telegram: bot rights, business connection)."
+type PublishReadiness {
+  variantId: Int!
+  format: String!
+  "Russian name of the format on this platform: Пост, Shorts, Reels, Клип, Сторис, Кружок…"
+  formatLabel: String!
+  publishMode: String!
+  "No error-level check failed."
+  ok: Boolean!
+  "«@bot → Канал», «Агент», «Человек вручную»"
+  sender: String
+  checks: [ReadinessCheck!]!
 }
 
 "Result of checking OpenPost's sender credentials against the platform (e.g. Telegram getMe + getChat)."
@@ -426,6 +454,8 @@ type Variant {
   platformScheduledAt: String
   "agent | openpost — who publishes it (the account's publishMode)."
   publishMode: String!
+  "post | short | video | story | video_note — what it is on the platform."
+  format: String!
   errorReason: String
   needsHuman: Boolean!
   openTaskId: Int
@@ -499,6 +529,8 @@ type SaveRevisionResult {
 
 input PublicationVariantInput {
   accountId: Int!
+  "post | short | video | story | video_note; omit for the platform's default. A format the platform lacks → VALIDATION."
+  format: String
   scheduledAt: String
   content: String!
   title: String
@@ -765,6 +797,8 @@ extend type Query {
 
   "Checks the stored sender credentials of a publishMode=openpost account against the platform."
   checkSender(accountId: Int!): SenderCheck!
+  "Content vs format and, for publishMode=openpost, the bot's rights for this format (calls the Telegram API)."
+  publishReadiness(variantId: Int!): PublishReadiness!
 
   "Latest submitted / publish_failed / published events across accessible projects, newest first."
   notifications(limit: Int = 30, since: String, projectId: Int, kinds: [String!]): [Notification!]!
@@ -781,6 +815,8 @@ extend type Mutation {
   deleteAccount(id: Int!): Boolean!
   "Telegram account: checks the bot (getMe + getChat + admin rights) and stores {botToken, chatId} only when the check passes."
   setTelegramSender(accountId: Int!, botToken: String!, chatId: String!): SenderCheck!
+  "Telegram stories: stores the bot's business connection (given, or the latest one from getUpdates) when it may manage stories. businessConnectionId empty → clears it."
+  setTelegramStories(accountId: Int!, businessConnectionId: String, clear: Boolean): SenderCheck!
   "Removes the stored sender credentials (publishMode stays; sending fails until set again)."
   clearSender(accountId: Int!): Account!
 
@@ -816,7 +852,9 @@ extend type Mutation {
   saveVariantRevision(variantId: Int!, content: String!, title: String, mediaIds: [Int!], note: String, approve: Boolean): SaveRevisionResult!
   addVariantComment(variantId: Int!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
-  addVariant(publicationId: Int!, accountId: Int!, content: String!, title: String, mediaIds: [Int!], submit: Boolean): Variant!
+  addVariant(publicationId: Int!, accountId: Int!, content: String!, title: String, mediaIds: [Int!], submit: Boolean, format: String): Variant!
+  "post | short | video | story | video_note. Only before approval (draft, generating, pending_review, changes_requested); else CONFLICT."
+  setVariantFormat(variantId: Int!, format: String!): Variant!
   setVariantSchedule(variantId: Int!, scheduledAt: String): Variant!
 
   "«Повторить» / «Передать другому агенту» (workerId)."

@@ -1,5 +1,7 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
-import { MEDIA_KINDS } from "../../models/enums.js";
+import { MEDIA_KINDS, VARIANT_FORMATS } from "../../models/enums.js";
+import { FORMAT_GUIDE } from "../../services/formats.js";
+import { variantReadiness } from "../../services/readiness.js";
 import type { Actor, RevisionDTO, RevisionInput, VariantDTO } from "../../services/workflow/contracts.js";
 import {
   bool,
@@ -122,10 +124,17 @@ const revisionProps = {
   },
 };
 
+const formatSchema = {
+  type: "string",
+  enum: [...VARIANT_FORMATS],
+  description: FORMAT_GUIDE + " The account's formats are in the task's `accounts[].formats`.",
+};
+
 const variantItemSchema = {
   type: "object",
   properties: {
     accountId: { ...idSchema("Account"), description: "Target account (platform) — one of the task's accounts." },
+    format: formatSchema,
     scheduledAt: {
       type: ["string", "null"],
       format: "date-time",
@@ -193,6 +202,7 @@ export const contentTools: IMcpTool[] = [
         const v = item as Params;
         return {
           accountId: int(v, "accountId", { required: true }),
+          format: oneOf(v, "format", VARIANT_FORMATS) ?? null,
           scheduledAt: dateParam(v, "scheduledAt") ?? null,
           revision: revisionOf(v, `variants[${index}].`),
         };
@@ -239,6 +249,7 @@ export const contentTools: IMcpTool[] = [
       properties: {
         publicationId: idSchema("Publication"),
         accountId: idSchema("Account"),
+        format: formatSchema,
         ...revisionProps,
         submit: submitSchema(true),
       },
@@ -251,8 +262,46 @@ export const contentTools: IMcpTool[] = [
         int(p, "publicationId", { required: true }),
         int(p, "accountId", { required: true }),
         revisionOf(p),
-        { submit: bool(p, "submit") ?? true },
+        { submit: bool(p, "submit") ?? true, format: oneOf(p, "format", VARIANT_FORMATS) ?? null },
       );
+    },
+  }),
+
+  defineTool({
+    name: "openpost.content.variants.setFormat",
+    group: GROUP,
+    description:
+      "Change what a variant is on its platform (post / short / video / story / video_note), e.g. when the task " +
+      "asks for a Shorts. Only before approval (draft, generating, pending_review, changes_requested); else CONFLICT. " +
+      FORMAT_GUIDE,
+    inputSchema: {
+      type: "object",
+      properties: { variantId: idSchema("Variant"), format: formatSchema },
+      required: ["variantId", "format"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").setVariantFormat(actor, int(p, "variantId", { required: true }), oneOf(p, "format", VARIANT_FORMATS, { required: true })!);
+    },
+  }),
+
+  defineTool({
+    name: "openpost.content.variants.readiness",
+    group: GROUP,
+    description:
+      "Check a variant before submitting: does the content fit its format (one vertical video for a short, one " +
+      "photo/video for a story…) and, when OpenPost's bot sends it, may the bot post this format. Returns `ok` and " +
+      "`checks` [{group: content|delivery, ok, level: error|warning|info, text}] in Russian. Fix the error-level ones.",
+    inputSchema: {
+      type: "object",
+      properties: { variantId: idSchema("Variant") },
+      required: ["variantId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const variantId = int(p, "variantId", { required: true });
+      await service("workflow").listRevisions(actor, variantId); // access check
+      return variantReadiness(variantId);
     },
   }),
 

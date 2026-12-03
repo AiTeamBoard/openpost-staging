@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { CharCounter, LimitWarnings, MediaThumb } from "@/components/v2";
 import { checkLimits, effectiveTextLimit, networkMeta, plainText } from "@/v2/networks";
+import { formatLimits, textLabel, type VariantFormat } from "@/v2/formats";
 import { toPreviewMedia } from "@/v2/types";
 import type { GMedia } from "./api";
 import { MediaPicker, uploadFiles } from "./MediaPicker";
@@ -21,6 +22,8 @@ export interface ContentEditorProps {
   idPrefix: string;
   projectId: number;
   network: string;
+  /** post (default) | short | video | story | video_note: limits and field names. */
+  format?: VariantFormat;
   value: DraftContent;
   onChange: (patch: Partial<DraftContent>) => void;
   mediaById: Record<number, GMedia>;
@@ -34,15 +37,28 @@ export interface ContentEditorProps {
 }
 
 /** Left half of the editor: title, text, counter and limit warnings, media attach/detach/upload. */
-export function ContentEditor({ idPrefix, projectId, network, value, onChange, mediaById, onKnownMedia, readOnly, textTools, showWarnings = true }: ContentEditorProps) {
-  const meta = networkMeta(network);
+export function ContentEditor({
+  idPrefix,
+  projectId,
+  network,
+  format = "post",
+  value,
+  onChange,
+  mediaById,
+  onKnownMedia,
+  readOnly,
+  textTools,
+  showWarnings = true,
+}: ContentEditorProps) {
+  const meta = { ...networkMeta(network), limits: formatLimits(network, format) };
   const media = React.useMemo(() => previewMediaList(value.mediaIds, mediaById), [value.mediaIds, mediaById]);
   const issues = React.useMemo(
-    () => checkLimits(network, { content: value.content, title: value.title, media }),
-    [network, value.content, value.title, media],
+    () => checkLimits(network, { content: value.content, title: value.title, media }, format),
+    [network, value.content, value.title, media, format],
   );
-  const limit = effectiveTextLimit(network, media.length > 0);
+  const limit = effectiveTextLimit(network, media.length > 0, format);
   const showTitle = meta.limits.title !== undefined || value.title.trim().length > 0;
+  const fieldLabel = textLabel(format);
   const [pickerOpen, setPickerOpen] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const [uploadErrors, setUploadErrors] = React.useState<string[]>([]);
@@ -82,14 +98,14 @@ export function ContentEditor({ idPrefix, projectId, network, value, onChange, m
             value={value.title}
             readOnly={readOnly}
             onChange={(e) => onChange({ title: e.target.value })}
-            placeholder="Заголовок статьи"
+            placeholder={format === "post" ? "Заголовок статьи" : "Заголовок видео"}
           />
         </div>
       )}
 
       <div className="grid gap-1.5">
         <div className="flex items-center justify-between">
-          <Label htmlFor={`${idPrefix}-content`}>Текст поста</Label>
+          <Label htmlFor={`${idPrefix}-content`}>{fieldLabel}</Label>
           <CharCounter text={plainText(value.content)} limit={limit} />
         </div>
         <Textarea
@@ -99,7 +115,7 @@ export function ContentEditor({ idPrefix, projectId, network, value, onChange, m
           onChange={(e) => onChange({ content: e.target.value })}
           rows={14}
           className="min-h-[240px] font-[inherit] leading-relaxed"
-          placeholder="Текст поста…"
+          placeholder={`${fieldLabel}…`}
         />
         {textTools}
         {showWarnings && <LimitWarnings issues={issues} />}

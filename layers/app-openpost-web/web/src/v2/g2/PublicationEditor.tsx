@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ApprovalBar, NetworkIcon, PostPreviewPanel, VariantStatusBadge, VideoEditsContext } from "@/components/v2";
+import { ApprovalBar, FormatBadge, NetworkIcon, PostPreviewPanel, VariantStatusBadge, VideoEditsContext } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
 import { networkMeta } from "@/v2/networks";
@@ -45,6 +45,8 @@ import { DiscussionPanel, PublishResult, ScheduledBanner, SchedulePassedNote } f
 import { ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
 import { hasVideo, VideoReview } from "./video/VideoReview";
 import { VIDEO_FIRST } from "./video/platform";
+import { FormatPicker, ReadinessPanel } from "./FormatPanel";
+import { FORMAT_META, formatLabel, formatsOfNetwork, type VariantFormat } from "@/v2/formats";
 
 // ---- drafts ------------------------------------------------------------------------------
 
@@ -272,6 +274,10 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         <h1 className="text-base font-semibold">
           Публикация #{pub.id} · {pub.name}
         </h1>
+        {variant && variant.format !== "post" && (
+          // What the open variant is: «это шортс, а не пост».
+          <FormatBadge network={networkOf(variant)} format={variant.format} className="text-sm" />
+        )}
         {pub.topic && (
           <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">
             <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: pub.topic.color ?? "#94a3b8" }} />
@@ -308,6 +314,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
             >
               <NetworkIcon network={networkOf(v)} size="xs" decorative className="rounded-full" />
               <span className="max-w-[160px] truncate">{label(v)}</span>
+              <FormatBadge network={networkOf(v)} format={v.format} size="xs" />
               <VariantStatusBadge status={v.status} publishMode={v.publishMode} size="sm" iconOnly />
               {isDirty(drafts[v.id]) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="Есть несохранённая правка" />}
             </button>
@@ -357,6 +364,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         onOpenChange={setAddOpen}
         accounts={freeAccounts}
         initial={variant ? drafts[variant.id]?.value ?? baseOf(variant) : { title: "", content: "", mediaIds: [] }}
+        initialFormat={variant?.format ?? "post"}
         onAdd={async (input) => {
           let newId = 0;
           await act(
@@ -428,7 +436,7 @@ function VariantWorkspace({
   const [focusMediaId, setFocusMediaId] = React.useState<number | null>(null);
   const openNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open").length;
   React.useEffect(() => {
-    if (withVideo && VIDEO_FIRST.has(networkOf(variant))) autoVideo();
+    if (withVideo && (FORMAT_META[variant.format]?.videoFirst || (variant.format === "post" && VIDEO_FIRST.has(networkOf(variant))))) autoVideo();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per variant (the workspace is keyed by it)
   }, [withVideo]);
   const value = draft?.value ?? baseOf(variant);
@@ -539,6 +547,9 @@ function VariantWorkspace({
             )}
           </div>
 
+          <FormatPicker variant={variant} act={act} />
+          <ReadinessPanel variant={variant} projectId={projectId} dirty={dirty} />
+
           <PublishResult variant={variant} projectId={projectId} />
           <ScheduledBanner
             variant={variant}
@@ -587,6 +598,7 @@ function VariantWorkspace({
             idPrefix={`v${variant.id}`}
             projectId={projectId}
             network={network}
+            format={variant.format}
             value={value}
             onChange={(patch) => setDraft({ ...value, ...patch })}
             mediaById={mediaById}
@@ -631,6 +643,7 @@ function VariantWorkspace({
             >
             <PostPreviewPanel
               network={network}
+              format={variant.format}
               content={value.content}
               title={value.title}
               media={previewMediaList(value.mediaIds, mediaById)}
@@ -805,15 +818,25 @@ function AddVariantDialog({
   onOpenChange,
   accounts,
   initial,
+  initialFormat,
   onAdd,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   accounts: GAccount[];
   initial: DraftContent;
-  onAdd: (input: { accountId: number; content: string; title: string | null; mediaIds: number[]; submit: boolean }) => Promise<void>;
+  /** The open tab's format: kept when the new platform has it. */
+  initialFormat: VariantFormat;
+  onAdd: (input: { accountId: number; content: string; title: string | null; mediaIds: number[]; submit: boolean; format: VariantFormat }) => Promise<void>;
 }) {
   const [accountId, setAccountId] = React.useState<number | null>(null);
+  const account = accounts.find((a) => a.id === accountId) ?? null;
+  const formats = account ? formatsOfNetwork(account.socialNetwork, account.formats) : (["post"] as VariantFormat[]);
+  const [format, setFormat] = React.useState<VariantFormat>("post");
+  React.useEffect(() => {
+    setFormat(formats.includes(initialFormat) ? initialFormat : formats[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-pick when the platform changes
+  }, [accountId, initialFormat]);
   const [copy, setCopy] = React.useState(true);
   const [submit, setSubmit] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -845,6 +868,7 @@ function AddVariantDialog({
                 title: copy && initial.title.trim() ? initial.title : null,
                 mediaIds: copy ? initial.mediaIds : [],
                 submit,
+                format,
               });
               onOpenChange(false);
             } catch (err) {
@@ -868,6 +892,18 @@ function AddVariantDialog({
                   <option key={a.id} value={a.id}>
                     {a.name} · {networkMeta(a.socialNetwork).label}
                     {a.isActive ? "" : " (неактивна)"}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+          )}
+          {account && formats.length > 1 && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="add-variant-format">Формат</Label>
+              <NativeSelect id="add-variant-format" value={format} onChange={(e) => setFormat(e.target.value as VariantFormat)}>
+                {formats.map((f) => (
+                  <option key={f} value={f}>
+                    {formatLabel(account.socialNetwork, f)} — {FORMAT_META[f].hint}
                   </option>
                 ))}
               </NativeSelect>

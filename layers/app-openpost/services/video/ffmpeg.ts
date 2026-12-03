@@ -248,3 +248,46 @@ export async function proxy(file: string, out: string, info: Pick<ProbeResult, "
   await run(FFMPEG(), args, { timeoutMs: 30 * 60_000 });
   return size;
 }
+
+// ---- platform-ready copies for OpenPost's sender (Telegram video notes and stories) -------------
+
+/** Telegram «кружок»: centre square crop, ≤ 640 px, ≤ 60 s, H.264 + AAC. Returns the side. */
+export async function videoNoteCopy(file: string, out: string, info: Pick<ProbeResult, "width" | "height" | "hasAudio">): Promise<number> {
+  const side = Math.min(640, Math.floor(Math.min(info.width ?? 640, info.height ?? 640) / 2) * 2);
+  const args = [
+    "-v", "error", "-y", "-i", file, "-t", "60",
+    "-map", "0:v:0", ...(info.hasAudio ? ["-map", "0:a:0"] : []),
+    "-vf", `crop='min(iw,ih)':'min(iw,ih)',scale=${side}:${side}`,
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+    ...(info.hasAudio ? ["-c:a", "aac", "-b:a", "96k", "-ac", "2"] : ["-an"]),
+    "-movflags", "+faststart", out,
+  ];
+  await run(FFMPEG(), args, { timeoutMs: 10 * 60_000 });
+  return side;
+}
+
+/**
+ * Telegram story video (Bot API InputStoryContentVideo): 720×1280, H.265 in MP4, a key frame every
+ * second, ≤ 60 s, ≤ 30 MB. The picture is scaled to cover 9:16 and centre-cropped.
+ */
+export async function storyVideoCopy(file: string, out: string, info: Pick<ProbeResult, "hasAudio">): Promise<void> {
+  const args = [
+    "-v", "error", "-y", "-i", file, "-t", "60",
+    "-map", "0:v:0", ...(info.hasAudio ? ["-map", "0:a:0"] : []),
+    "-vf", "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps=30",
+    "-c:v", "libx265", "-preset", "fast", "-b:v", "2500k", "-maxrate", "3000k", "-bufsize", "6000k",
+    "-x265-params", "keyint=30:min-keyint=30:scenecut=0:log-level=error", "-tag:v", "hvc1", "-pix_fmt", "yuv420p",
+    ...(info.hasAudio ? ["-c:a", "aac", "-b:a", "128k", "-ac", "2"] : ["-an"]),
+    "-movflags", "+faststart", out,
+  ];
+  await run(FFMPEG(), args, { timeoutMs: 15 * 60_000 });
+}
+
+/** Telegram story photo (InputStoryContentPhoto): 1080×1920 JPEG, cover + centre crop, ≤ 10 MB. */
+export async function storyPhotoCopy(file: string, out: string): Promise<void> {
+  const args = [
+    "-v", "error", "-y", "-i", file, "-frames:v", "1",
+    "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920", "-q:v", "3", out,
+  ];
+  await run(FFMPEG(), args, { timeoutMs: 120_000 });
+}

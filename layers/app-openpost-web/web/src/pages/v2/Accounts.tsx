@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/sonner";
-import { CategoryBadge, NetworkIcon } from "@/components/v2";
+import { CategoryBadge, FormatBadge, NetworkIcon } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { ACCOUNT_CATEGORIES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, type AccountCategory, type FeedbackCheck } from "@/v2/types";
@@ -415,6 +415,14 @@ function AccountCard({
           {account.failedCount}
         </dd>
       </dl>
+      {(account.formats?.length ?? 0) > 1 && (
+        <div className="flex flex-wrap items-center gap-1 text-xs" aria-label="Форматы площадки">
+          <span className="text-muted-foreground">Форматы:</span>
+          {account.formats!.map((f) => (
+            <FormatBadge key={f} network={account.socialNetwork} format={f} size="xs" showPost />
+          ))}
+        </div>
+      )}
       <PublishModeSection account={account} onChanged={onPatched} />
       <div className="mt-auto flex items-center gap-2 border-t pt-3">
         <Switch

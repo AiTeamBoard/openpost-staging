@@ -4,6 +4,7 @@
  */
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
 import type { AccountPublishMode, ActorType, MediaDTO, ReviewEventDTO, RevisionDTO, VariantStatus } from "@/v2/types";
+import type { VariantFormat } from "@/v2/formats";
 
 // ---- shapes ------------------------------------------------------------------------------
 
@@ -16,6 +17,9 @@ export interface GAccount {
   category: string;
   url: string | null;
   isActive: boolean;
+  /** Formats the platform has (first = default): post | short | video | story | video_note. */
+  formats?: string[];
+  publishMode?: AccountPublishMode;
 }
 
 export interface GTopic {
@@ -54,6 +58,8 @@ export interface GVariant {
   platformScheduledAt: string | null;
   /** v3: who publishes — the agent or OpenPost's own sender. */
   publishMode: AccountPublishMode;
+  /** post | short | video | story | video_note */
+  format: VariantFormat;
   errorReason: string | null;
   needsHuman: boolean;
   openTaskId: number | null;
@@ -224,10 +230,10 @@ const AUDIENCE = `variantId accountId accountName socialNetwork`;
 export const VIDEO_NOTE = `id variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
   props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
   authorType authorUserId authorWorkerId frameUrl endFrameUrl createdAt updatedAt`;
-const ACCOUNT = `id name socialNetwork category url isActive`;
+const ACCOUNT = `id name socialNetwork category url isActive formats publishMode`;
 const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status content mediaIds media { ${MEDIA} }
   scheduledAt effectiveScheduledAt currentRevisionId currentRevisionNumber currentRevision { ${REVISION} }
-  approvedRevisionId approvedAt approvedByUserId externalUrl screenshotUrl publishedAt platformScheduledAt publishMode
+  approvedRevisionId approvedAt approvedByUserId externalUrl screenshotUrl publishedAt platformScheduledAt publishMode format
   errorReason needsHuman openTaskId waitingSince`;
 const EVENT = `id variantId revisionId action fromStatus toStatus comment actorType userId workerId taskId data createdAt`;
 const VARIANT_FULL = `${VARIANT} revisions { ${REVISION} } events { ${EVENT} } videoNotes { ${VIDEO_NOTE} } videoPeers { ${AUDIENCE} }`;
@@ -376,26 +382,67 @@ export const mutations = {
       `mutation G2Schedule($variantId: Int!, $scheduledAt: String) { setVariantSchedule(variantId: $variantId, scheduledAt: $scheduledAt) { id scheduledAt } }`,
       { variantId, scheduledAt },
     ),
-  addVariant: (input: { publicationId: number; accountId: number; content: string; title: string | null; mediaIds: number[]; submit: boolean }) =>
+  addVariant: (input: {
+    publicationId: number;
+    accountId: number;
+    content: string;
+    title: string | null;
+    mediaIds: number[];
+    submit: boolean;
+    format?: VariantFormat | null;
+  }) =>
     graphqlRequest<{ addVariant: { id: number } }>(
-      `mutation G2AddVariant($publicationId: Int!, $accountId: Int!, $content: String!, $title: String, $mediaIds: [Int!], $submit: Boolean) {
-        addVariant(publicationId: $publicationId, accountId: $accountId, content: $content, title: $title, mediaIds: $mediaIds, submit: $submit) { id }
+      `mutation G2AddVariant($publicationId: Int!, $accountId: Int!, $content: String!, $title: String, $mediaIds: [Int!], $submit: Boolean, $format: String) {
+        addVariant(publicationId: $publicationId, accountId: $accountId, content: $content, title: $title, mediaIds: $mediaIds, submit: $submit, format: $format) { id }
       }`,
-      input,
+      { ...input, format: input.format ?? null },
     ).then((d) => d.addVariant),
+  setFormat: (variantId: number, format: VariantFormat) =>
+    graphqlRequest<{ setVariantFormat: { id: number; format: VariantFormat } }>(
+      `mutation G2SetFormat($variantId: Int!, $format: String!) { setVariantFormat(variantId: $variantId, format: $format) { id format } }`,
+      { variantId, format },
+    ).then((d) => d.setVariantFormat),
   createPublication: (input: {
     projectId: number;
     name: string;
     topicId: number | null;
     scheduledAt: string | null;
     submit: boolean;
-    variants: Array<{ accountId: number; content: string; title: string | null; mediaIds: number[] }>;
+    variants: Array<{ accountId: number; content: string; title: string | null; mediaIds: number[]; format?: VariantFormat | null }>;
   }) =>
     graphqlRequest<{ createPublication: { id: number; variants: Array<{ id: number }> } }>(
       `mutation G2CreatePublication($input: CreatePublicationInput!) { createPublication(input: $input) { id variants { id } } }`,
       { input },
     ).then((d) => d.createPublication),
 };
+
+// ---- readiness ---------------------------------------------------------------------------
+
+export interface GReadinessCheck {
+  group: "content" | "delivery";
+  ok: boolean;
+  level: "error" | "warning" | "info";
+  text: string;
+}
+
+export interface GReadiness {
+  variantId: number;
+  format: VariantFormat;
+  formatLabel: string;
+  publishMode: AccountPublishMode;
+  ok: boolean;
+  sender: string | null;
+  checks: GReadinessCheck[];
+}
+
+/** Content vs format + the bot's rights for this format (Telegram API call on the server). */
+export async function fetchReadiness(variantId: number): Promise<GReadiness> {
+  const d = await graphqlRequest<{ publishReadiness: GReadiness }>(
+    `query G2Readiness($variantId: Int!) { publishReadiness(variantId: $variantId) { variantId format formatLabel publishMode ok sender checks { group ok level text } } }`,
+    { variantId },
+  );
+  return d.publishReadiness;
+}
 
 /** Raw upload: POST bytes to /api/media/upload?projectId=&name= with the file's Content-Type. */
 export async function uploadMedia(projectId: number, file: File): Promise<GMedia> {

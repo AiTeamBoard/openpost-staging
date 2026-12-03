@@ -4,6 +4,7 @@ import type { PublicationModel } from "../../models/Publication.js";
 import type { ReviewEventModel } from "../../models/ReviewEvent.js";
 import type { VariantRevisionModel } from "../../models/VariantRevision.js";
 import { revisionVideoOf } from "../video/revisionVideo.js";
+import { normalizeFormat } from "../formats.js";
 import type { VariantStatus } from "../../models/enums.js";
 import type {
   PublicationDTO,
@@ -129,6 +130,7 @@ export function toVariantDTO(
     publishedAt: iso(v.publishedAt),
     platformScheduledAt: iso(v.platformScheduledAt),
     publishMode: extra.publishMode ?? "agent",
+    format: normalizeFormat(v.format),
     errorReason: v.errorReason ?? null,
     needsHuman: !!v.needsHuman,
     openTaskId: extra.openTaskId,

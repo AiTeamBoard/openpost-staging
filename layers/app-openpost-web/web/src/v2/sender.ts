@@ -29,6 +29,19 @@ export function setTelegramSender(accountId: number, botToken: string, chatId: s
   ).then((d) => d.setTelegramSender);
 }
 
+/**
+ * Telegram stories: the bot posts them on behalf of a business account connected to it (Bot API
+ * postStory). Without `businessConnectionId` the server takes the latest connection from getUpdates.
+ */
+export function setTelegramStories(accountId: number, businessConnectionId: string | null, clear = false): Promise<SenderCheck> {
+  return graphqlRequest<{ setTelegramStories: SenderCheck }>(
+    `mutation SetTelegramStories($accountId: Int!, $id: String, $clear: Boolean) {
+      setTelegramStories(accountId: $accountId, businessConnectionId: $id, clear: $clear) { ok label error }
+    }`,
+    { accountId, id: businessConnectionId, clear },
+  ).then((d) => d.setTelegramStories);
+}
+
 export function clearSender(accountId: number): Promise<boolean> {
   return graphqlRequest<{ clearSender: { id: number } }>(`mutation ClearSender($accountId: Int!) { clearSender(accountId: $accountId) { id } }`, { accountId }).then(
     (d) => Boolean(d.clearSender),

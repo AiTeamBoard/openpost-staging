@@ -172,6 +172,7 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
         <div className="pt-3">
           <PostPreview
             network={account?.socialNetwork ?? "other"}
+            format={variant.format}
             content={after.content}
             title={after.title}
             media={previewMediaList(after.mediaIds, { ...mediaById, ...Object.fromEntries(after.media.map((m) => [m.id, m])) })}

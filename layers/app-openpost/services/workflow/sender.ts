@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { VariantFormat } from "../../models/enums.js";
+import { normalizeFormat } from "../formats.js";
 import { Op, type Transaction } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
@@ -44,6 +46,8 @@ export interface SendJob {
   accountId: number;
   credentials: Record<string, unknown>;
   revisionId: number;
+  /** post | short | video | story | video_note */
+  format: VariantFormat;
   text: string;
   title: string | null;
   /** storagePath relative to MEDIA_ROOT, in order. */
@@ -152,6 +156,7 @@ export async function claimForSend(variantId: number, now: Date, leaseMs = SEND_
       accountId: num(account.id),
       credentials: jsonObject(account.credentials),
       revisionId: num(revision.id),
+      format: normalizeFormat(variant.format),
       text: revision.content ?? "",
       title: revision.title ?? null,
       media: mediaIds.map((id) => {

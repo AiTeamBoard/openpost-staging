@@ -56,6 +56,14 @@ export const SOCIAL_NETWORKS = [
   "saashub",
   "google_play",
   "app_store",
+  // v11
+  "rutube",
+  "pinterest",
+  "mastodon",
+  "discord",
+  "viber",
+  "tumblr",
+  "bitrix24",
 ] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
 

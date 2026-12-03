@@ -8,7 +8,8 @@ import * as React from "react";
 import { Bot, Clapperboard, ExternalLink, Eye, Loader2, PencilLine, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
-import { ApprovalBar, MediaThumb, NetworkIcon, PostPreviewPanel, VideoEditsContext } from "@/components/v2";
+import { ApprovalBar, FormatBadge, MediaThumb, NetworkIcon, PostPreviewPanel, VideoEditsContext } from "@/components/v2";
+import { FORMAT_META } from "@/v2/formats";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
@@ -286,8 +287,10 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   );
 }
 
+/** Shorts, videos and video notes open on their video review (the post is the video). */
 function editorHref(projectId: number, v: GVariant): string {
-  return `${routes.publication(projectId, v.publicationId, v.id)}&from=review`;
+  const video = FORMAT_META[v.format]?.videoFirst && hasVideoNow(v);
+  return `${routes.publication(projectId, v.publicationId, v.id)}&from=review${video ? "&video=1" : ""}`;
 }
 
 function QueueRow({
@@ -314,7 +317,7 @@ function QueueRow({
   const rev = variant.currentRevision;
   const media = rev?.media ?? variant.media;
   const text = plainText(rev?.content ?? variant.content);
-  const issues = checkLimits(network, { content: text, title: rev?.title, media: media.map(toPreviewMedia) });
+  const issues = checkLimits(network, { content: text, title: rev?.title, media: media.map(toPreviewMedia) }, variant.format);
   const errors = issues.filter((i) => i.level === "error").length;
   const author =
     rev?.authorType === "agent"
@@ -353,6 +356,7 @@ function QueueRow({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 text-sm">
             <span className="font-medium">{variant.account?.name ?? networkMeta(network).label}</span>
+            <FormatBadge network={network} format={variant.format} size="xs" />
             {topic && <span className="text-xs text-muted-foreground">{topic.name}</span>}
             {errors > 0 && (
               <span className="rounded bg-red-50 dark:bg-red-950/40 px-1 text-[11px] text-red-700 dark:text-red-300" title={issues.map((i) => i.message).join("\n")}>
@@ -464,7 +468,7 @@ function QuickReview({
             </>
           ),
         },
-        { value: "post", label: <><Eye className="h-3.5 w-3.5" aria-hidden />Пост</> },
+        { value: "post", label: <><Eye className="h-3.5 w-3.5" aria-hidden />{v.format === "post" ? "Пост" : "Предпросмотр"}</> },
       ]}
     />
   ) : null;
@@ -474,6 +478,7 @@ function QuickReview({
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
         <NetworkIcon network={network} size="sm" decorative />
         <span className="font-medium">{name}</span>
+        <FormatBadge network={network} format={v.format} />
         <span className="truncate text-muted-foreground">· {row.group.publication.name}</span>
         <span className="ml-auto text-xs text-muted-foreground">{position}</span>
         <a href={editorHref(projectId, v)} className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300 hover:underline">
@@ -517,6 +522,7 @@ function QuickReview({
         >
         <PostPreviewPanel
           network={network}
+          format={v.format}
           content={rev?.content ?? v.content}
           title={rev?.title}
           media={previewMediaList(mediaIds, mediaById)}

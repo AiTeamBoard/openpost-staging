@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { networkMeta } from "@/v2/networks";
 import { PUBLISH_MODE_LABELS } from "@/v2/statuses";
 import { ACCOUNT_PUBLISH_MODES, type AccountPublishMode } from "@/v2/types";
-import { checkSender, clearSender, forgetSenderCheck, setTelegramSender, supportsOpenPostSender, type SenderCheck } from "@/v2/sender";
+import { checkSender, clearSender, forgetSenderCheck, setTelegramSender, setTelegramStories, supportsOpenPostSender, type SenderCheck } from "@/v2/sender";
 import { errorText, gql, type AccountRow } from "./api";
 import { ConfirmDialog, Field } from "./ui";
 
@@ -157,6 +157,7 @@ export function PublishModeSection({ account, onChanged }: { account: AccountRow
               </>
             )}
           </div>
+          {account.senderConfigured && account.socialNetwork === "telegram" && <TelegramStoriesBlock account={account} onChanged={onChanged} />}
         </div>
       )}
 
@@ -307,4 +308,98 @@ function TelegramBotDialog({
 function guessChat(url: string | null): string {
   const m = url?.match(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\/([A-Za-z0-9_]{4,})\/?$/);
   return m ? `@${m[1]}` : "";
+}
+
+/**
+ * «Сторис»: bots can't post stories to a channel; they post on behalf of a business account that
+ * connected the bot (Telegram для бизнеса → Чат-боты, right «Управление историями»).
+ */
+function TelegramStoriesBlock({ account, onChanged }: { account: AccountRow; onChanged: (patch: Partial<AccountRow>) => void }) {
+  const [busy, setBusy] = React.useState(false);
+  const [manual, setManual] = React.useState("");
+  const [showManual, setShowManual] = React.useState(false);
+  const [result, setResult] = React.useState<SenderCheck | null>(null);
+  const configured = !!account.storiesConfigured;
+
+  const connect = async (id: string | null) => {
+    setBusy(true);
+    try {
+      const r = await setTelegramStories(account.id, id);
+      setResult(r);
+      if (r.ok) {
+        onChanged({ storiesConfigured: true });
+        toast.success(r.label ?? "Сторис подключены");
+      }
+    } catch (e) {
+      setResult({ ok: false, label: null, error: errorText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    setBusy(true);
+    try {
+      await setTelegramStories(account.id, null, true);
+      setResult(null);
+      onChanged({ storiesConfigured: false });
+      toast.success("Сторис отключены");
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5 border-t pt-2">
+      <div className="text-xs font-medium">Сторис</div>
+      {configured && (!result || result.ok) ? (
+        <p className="flex items-center gap-1.5 text-xs text-emerald-800 dark:text-emerald-200">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {result?.label ?? "Бот подключён к бизнес-аккаунту и может публиковать истории"}
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          В канал бот сторис не публикует — только от имени бизнес-аккаунта. В @BotFather включите у бота Business Mode, затем в Telegram:
+          Настройки → Telegram для бизнеса → Чат-боты → добавьте бота и разрешите «Управление историями». После этого нажмите «Найти подключение».
+        </p>
+      )}
+      {result && !result.ok && (
+        <p role="alert" className="flex items-start gap-1.5 text-xs text-red-800 dark:text-red-200">
+          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          {result.error}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button size="sm" variant={configured ? "outline" : "default"} className="h-7 px-2 text-xs" disabled={busy} onClick={() => void connect(null)}>
+          {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Bot aria-hidden />}
+          {configured ? "Найти заново" : "Найти подключение"}
+        </Button>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setShowManual((v) => !v)}>
+          Ввести id вручную
+        </Button>
+        {configured && (
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-red-700 dark:text-red-300" disabled={busy} onClick={() => void disconnect()}>
+            <Unplug aria-hidden />
+            Отключить сторис
+          </Button>
+        )}
+      </div>
+      {showManual && (
+        <form
+          className="flex gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (manual.trim()) void connect(manual.trim());
+          }}
+        >
+          <Input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="business_connection_id" className="h-7 text-xs" aria-label="Business connection id" />
+          <Button type="submit" size="sm" className="h-7 px-2 text-xs" disabled={busy || !manual.trim()}>
+            Проверить и сохранить
+          </Button>
+        </form>
+      )}
+    </div>
+  );
 }

@@ -50,6 +50,14 @@ export const SOCIAL_NETWORKS = [
   "saashub",
   "google_play",
   "app_store",
+  // v11
+  "rutube",
+  "pinterest",
+  "mastodon",
+  "discord",
+  "viber",
+  "tumblr",
+  "bitrix24",
 ] as const;
 
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];
@@ -162,6 +170,18 @@ export type MediaStatus = (typeof MEDIA_STATUSES)[number];
 /** video covers clips / Reels / Shorts; thread = a chain of posts (Threads, Bluesky, X); video_note = Telegram «кружок». */
 export const CONTENT_FORMATS = ["text", "image", "video", "carousel", "article", "story", "poll", "thread", "video_note"] as const;
 export type ContentFormat = (typeof CONTENT_FORMATS)[number];
+
+/**
+ * What a variant is on its platform (where it lands, how it is previewed and sent):
+ *  - post — a regular feed post (text, photos, video, album; an article on blogs);
+ *  - short — vertical video 9:16 (YouTube Shorts, Reels, VK/OK Клипы, TikTok, Telegram vertical video);
+ *  - video — a regular (horizontal) video (YouTube, VK Видео, Дзен);
+ *  - story — 24h story (Instagram, VK, Facebook; Telegram via a business-connected bot);
+ *  - video_note — Telegram «кружок» (square video ≤ 60 s, no caption).
+ * Which formats a network has: services/formats.ts NETWORK_FORMATS.
+ */
+export const VARIANT_FORMATS = ["post", "short", "video", "story", "video_note"] as const;
+export type VariantFormat = (typeof VARIANT_FORMATS)[number];
 
 /**
  * How often the agent checks an account's comments and reviews (a `check_feedback` task), at

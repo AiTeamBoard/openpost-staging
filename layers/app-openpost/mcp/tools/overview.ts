@@ -103,6 +103,12 @@ One PUT per slot; the slot expires in an hour. Reuse existing files via \`openpo
 - Revise loop: edit the video → upload → \`content.variants.upsert\` { variantId, taskId, mediaIds: [new video], note } (no submit yet) → \`openpost.video.notes.resolve\` for **every** note (done / declined + reply; newStartSec/newEndSec when your edit moved the moment) → \`openpost.review.submit\` { variantId, taskId }. Questions → \`openpost.video.notes.reply\`.
 - \`openpost.video.frame\` { mediaId, t } gives a frame URL to check your result.
 
+## Formats (post, short, story…)
+- Every variant has a \`format\`: \`post\` (feed post), \`short\` (one vertical 9:16 video: YouTube Shorts, Reels, VK/OK Клипы, TikTok, a vertical video in Telegram/MAX), \`video\` (one regular video), \`story\` (one photo or vertical video, 24 h), \`video_note\` (Telegram «кружок»: one square video ≤ 60 s, no caption — text goes as a reply).
+- Each account lists its formats in the task's \`accounts[].formats\` (first = default). When the task, topic or plan asks for a short/story, pass \`format\` per variant in \`publications.create\` / \`variants.add\`, or change it with \`openpost.content.variants.setFormat\` (before approval).
+- Write for the format: a short gets a short caption (YouTube: a \`title\` ≤ 100), a story or video note gets almost no text.
+- Before submitting, \`openpost.content.variants.readiness\` { variantId } checks the content against the format and (for accounts OpenPost's bot posts to) whether the bot may post it. Fix every error-level check.
+
 ## Overview
 \`openpost.overview.publications.list\` / \`variants.list\` (filter by status, needsHuman); \`openpost.content.variants.history\` for revisions and the review journal.
 `;

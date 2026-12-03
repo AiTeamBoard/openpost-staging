@@ -29,7 +29,9 @@ import {
 import { PostTypeModel } from "../../models/PostType.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { MEDIA_MIME_TYPES, maxBytesFor } from "../../services/media/MediaServiceImpl.js";
-import { hasSender, senderFor } from "../../services/publisher/Publisher.js";
+import { hasSender, senderFor, telegramSender } from "../../services/publisher/Publisher.js";
+import { formatsOf } from "../../services/formats.js";
+import { variantReadiness } from "../../services/readiness.js";
 import { telegramCredentialsOf } from "../../services/publisher/telegram.js";
 import { cronFromSchedule, scheduleFromCron, type PlanSchedule } from "../../services/scheduler/PlanSchedulerImpl.js";
 import { WorkflowError, notFound, type UserActor } from "../../services/workflow/contracts.js";
@@ -136,7 +138,9 @@ async function projectCounters(projectId: number) {
 // ---- accounts ------------------------------------------------------------------------------
 
 const LISTING_NETWORKS: SocialNetwork[] = ["yandex_maps", "twogis", "google_business", "zoon"];
-const BLOG_NETWORKS: SocialNetwork[] = ["dzen", "vc", "pikabu", "teletype", "website", "medium", "devto", "sostav", "tenchat", "workspace", "tbank"];
+const BLOG_NETWORKS: SocialNetwork[] = ["dzen", "vc", "pikabu", "teletype", "website", "medium", "devto", "sostav", "tenchat", "workspace", "tbank", "tumblr"];
+/** Chats and corporate feeds: someone else's or a team's space. */
+const COMMUNITY_NETWORKS: SocialNetwork[] = ["discord", "bitrix24"];
 /** Product directories, stores and catalogs: one card, updated on changes. */
 const CATALOG_NETWORKS: SocialNetwork[] = [
   "producthunt", "sourceforge", "alternativeto", "selfhst", "dockerhub", "github", "a2is", "soware", "toolfox",
@@ -146,6 +150,7 @@ const CATALOG_NETWORKS: SocialNetwork[] = [
 export function defaultCategory(network: SocialNetwork): AccountCategory {
   if (LISTING_NETWORKS.includes(network) || CATALOG_NETWORKS.includes(network)) return "listing";
   if (BLOG_NETWORKS.includes(network)) return "blog";
+  if (COMMUNITY_NETWORKS.includes(network)) return "community";
   return "social";
 }
 
@@ -175,7 +180,7 @@ function assertPublishMode(network: string, mode: string | undefined) {
 }
 
 /** Only the sender's keys; other credentials (v1 token…) are kept. */
-const SENDER_KEYS = ["botToken", "chatId"];
+const SENDER_KEYS = ["botToken", "chatId", "businessConnectionId"];
 
 function credentialsOf(row: AccountModel): Record<string, unknown> {
   const raw = row.credentials as unknown;
@@ -380,6 +385,14 @@ export const configQueries: Record<string, Resolver> = {
     return result.ok ? { ok: true, label: result.label, error: null } : { ok: false, label: null, error: result.error };
   }),
 
+  publishReadiness: authed(async (actor, args) => {
+    const variantId = id(args.variantId, "variantId");
+    const variant = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId"] });
+    if (!variant) throw notFound("Variant");
+    await loadScoped(actor, "Variant", () => PublicationModel.findByPk(variant.publicationId));
+    return variantReadiness(variantId);
+  }),
+
   workers: authed(async (actor) => {
     const rows = await AgentWorkerModel.findAll({
       where: actor.isAdmin ? {} : { ownerId: actor.userId },
@@ -492,6 +505,30 @@ export const configMutations: Record<string, Resolver> = {
     const result = await senderFor("telegram")!.check({ botToken, chatId });
     if (!result.ok) return { ok: false, label: null, error: result.error };
     await row.update({ credentials: { ...credentialsOf(row), botToken, chatId } });
+    return { ok: true, label: result.label, error: null };
+  }),
+
+  setTelegramStories: authed(async (actor, args) => {
+    const row = await loadAccountWithCredentials(actor, id(args.accountId, "accountId"));
+    if (row.socialNetwork !== "telegram") throw invalid("Stories via a bot are only for Telegram accounts", { field: "accountId" });
+    const credentials = credentialsOf(row);
+    if (args.clear === true) {
+      delete credentials.businessConnectionId;
+      await row.update({ credentials });
+      return { ok: true, label: null, error: null };
+    }
+    const c = telegramCredentialsOf(credentials);
+    if (!c) return { ok: false, label: null, error: "Сначала подключите бота: токен и chat id." };
+    const tg = telegramSender();
+    let connectionId = str(args.businessConnectionId, "businessConnectionId", { max: 128, nullable: true })?.trim() || "";
+    if (!connectionId) {
+      const found = await tg.findBusinessConnection(c.botToken);
+      if (!found.ok) return { ok: false, label: null, error: found.error };
+      connectionId = found.id;
+    }
+    const result = await tg.readiness!({ ...credentials, businessConnectionId: connectionId }, "story");
+    if (!result.ok) return { ok: false, label: null, error: result.checks.find((x) => !x.ok)?.text ?? "Подключение не подходит" };
+    await row.update({ credentials: { ...credentials, businessConnectionId: connectionId } });
     return { ok: true, label: result.label, error: null };
   }),
 
@@ -645,6 +682,11 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
       const row = await AccountModel.findByPk(a.id, { attributes: ["id", "socialNetwork", "credentials"] });
       return row ? senderConfigured(row) : false;
     }),
+    storiesConfigured: authed(async (_actor, _args, a: { id: number }) => {
+      const row = await AccountModel.findByPk(a.id, { attributes: ["id", "socialNetwork", "credentials"] });
+      return !!row && row.socialNetwork === "telegram" && !!telegramCredentialsOf(credentialsOf(row))?.businessConnectionId;
+    }),
+    formats: (a: { socialNetwork: string }) => formatsOf(a.socialNetwork),
   },
 
   ContentPlan: {

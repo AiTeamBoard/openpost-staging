@@ -707,3 +707,36 @@ describe("v3: publish modes, OpenPost's Telegram sender, scheduled variants", ()
     expect(await errCode(w.userId, `mutation($id: Int!) { updateAccount(id: $id, input: { publishMode: "agent" }) { id } }`, { id: w.tgId })).toBe("CONFLICT");
   });
 });
+
+describe("variant formats (post / short / story…) and readiness", () => {
+  it("format on create (default per network), change before approval, readiness for agent mode", async () => {
+    const w = await world();
+    const yt = Number((await AccountModel.create({ projectId: w.projectId, name: "YT", socialNetwork: "youtube", category: "social" } as never)).id);
+    const accounts = await ok(w.userId, `query($p: Int!) { accounts(projectId: $p) { socialNetwork formats storiesConfigured } }`, { p: w.projectId });
+    const byNet = Object.fromEntries((accounts.accounts as Array<{ socialNetwork: string; formats: string[] }>).map((a) => [a.socialNetwork, a.formats]));
+    expect(byNet.youtube).toEqual(["short", "video"]);
+    expect(byNet.telegram).toEqual(["post", "short", "video_note", "story"]);
+
+    const created = await ok(
+      w.userId,
+      `mutation($p: Int!, $tg: Int!, $yt: Int!) { createPublication(input: { projectId: $p, name: "Ролик", submit: true, variants: [
+        { accountId: $tg, content: "TG", format: "story" }, { accountId: $yt, content: "YT" } ] }) { variants { id format account { name } } } }`,
+      { p: w.projectId, tg: w.tgId, yt },
+    );
+    const [tgV, ytV] = created.createPublication.variants;
+    expect(tgV.format).toBe("story");
+    expect(ytV.format).toBe("short");
+
+    expect(await errCode(w.userId, `mutation($v: Int!) { setVariantFormat(variantId: $v, format: "story") { id } }`, { v: ytV.id })).toBe("VALIDATION");
+    const changed = await ok(w.userId, `mutation($v: Int!) { setVariantFormat(variantId: $v, format: "post") { format } }`, { v: tgV.id });
+    expect(changed.setVariantFormat.format).toBe("post");
+
+    const ready = await ok(w.userId, `query($v: Int!) { publishReadiness(variantId: $v) { ok format formatLabel sender checks { group ok level text } } }`, { v: ytV.id });
+    expect(ready.publishReadiness).toMatchObject({ ok: false, format: "short", formatLabel: "Shorts", sender: "Агент" });
+    expect(ready.publishReadiness.checks.find((c: { group: string; ok: boolean }) => c.group === "content" && !c.ok).text).toContain("нужно видео");
+
+    const approved = await ok(w.userId, `mutation($v: Int!) { saveVariantRevision(variantId: $v, content: "TG 2", approve: true) { variant { status } } }`, { v: tgV.id });
+    expect(approved.saveVariantRevision.variant.status).toBe("approved");
+    expect(await errCode(w.userId, `mutation($v: Int!) { setVariantFormat(variantId: $v, format: "short") { id } }`, { v: tgV.id })).toBe("CONFLICT");
+  });
+});

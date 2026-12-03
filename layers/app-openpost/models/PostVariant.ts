@@ -12,7 +12,7 @@ import {
   Table,
 } from "sequelize-typescript";
 import { AccountModel } from "./Account.js";
-import type { VariantStatus } from "./enums.js";
+import type { VariantFormat, VariantStatus } from "./enums.js";
 import { MediaFileModel } from "./MediaFile.js";
 import { PublicationModel } from "./Publication.js";
 
@@ -63,6 +63,12 @@ export class PostVariantModel extends Model {
   @Default("pending_review")
   @Column({ type: DataType.STRING(32), allowNull: false })
   declare status: VariantStatus;
+
+  /** post | short | video | story | video_note (VARIANT_FORMATS; which ones a network has: services/formats.ts). */
+  @AdminizerField({ title: "Format", type: "string", required: true })
+  @Default("post")
+  @Column({ type: DataType.STRING(16), allowNull: false })
+  declare format: VariantFormat;
 
   /** Latest revision; `content`/`mediaIds` mirror it. */
   @Column({ type: DataType.BIGINT, allowNull: true, field: "current_revision_id" })

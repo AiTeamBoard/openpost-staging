@@ -1,7 +1,8 @@
 import type { AccountCategory, PreviewMedia, SocialNetwork } from "./types";
+import { formatLabel, formatLimits, type VariantFormat } from "./formats";
 
 /** Which preview mockup renders a network. */
-export type PreviewKind = "telegram" | "vk" | "ok" | "article" | "shorts" | "listing" | "generic";
+export type PreviewKind = "telegram" | "vk" | "ok" | "article" | "shorts" | "listing" | "generic" | "story" | "video_note" | "video";
 
 export interface NetworkLimits {
   /** Hard text limit (characters). null = no practical limit. */
@@ -104,7 +105,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     limits: { text: 2200, media: 1, videoRequired: true, foldAt: 80 },
   },
   youtube: {
-    label: "YouTube Shorts",
+    label: "YouTube",
     mark: "YT",
     color: "#E62117",
     category: "social",
@@ -198,7 +199,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#101010",
     category: "social",
     preview: "generic",
-    limits: { text: 500, media: 10, foldAt: 500 },
+    limits: { text: 500, media: 20, foldAt: 500 },
   },
   bluesky: {
     label: "Bluesky",
@@ -392,6 +393,63 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     preview: "listing",
     limits: { text: 4000, title: 30, media: 10 },
   },
+  // v11: limits — see the note above NETWORK_META (sources: platform docs, Postmypost help «Требования»).
+  rutube: {
+    label: "Rutube",
+    mark: "RT",
+    color: "#14191F",
+    category: "social",
+    preview: "generic",
+    limits: { text: 5000, title: 100, titleRequired: true, media: 1, videoRequired: true, foldAt: 200 },
+  },
+  pinterest: {
+    label: "Pinterest",
+    mark: "Pi",
+    color: "#C8232C",
+    category: "social",
+    preview: "generic",
+    limits: { text: 500, title: 100, media: 5, mediaRequired: true, foldAt: 120 },
+  },
+  mastodon: {
+    label: "Mastodon",
+    mark: "Ma",
+    color: "#6364FF",
+    category: "social",
+    preview: "generic",
+    limits: { text: 500, media: 4 },
+  },
+  discord: {
+    label: "Discord",
+    mark: "DC",
+    color: "#5865F2",
+    category: "community",
+    preview: "generic",
+    limits: { text: 2000, media: 10 },
+  },
+  viber: {
+    label: "Viber",
+    mark: "Vb",
+    color: "#7360F2",
+    category: "social",
+    preview: "telegram",
+    limits: { text: 7000, media: 10, foldAt: 700 },
+  },
+  tumblr: {
+    label: "Tumblr",
+    mark: "Tb",
+    color: "#36465D",
+    category: "blog",
+    preview: "article",
+    limits: { text: 4096, title: 250, media: 30 },
+  },
+  bitrix24: {
+    label: "Битрикс24",
+    mark: "Б24",
+    color: "#2FC6F6",
+    category: "community",
+    preview: "generic",
+    limits: { text: 20000, title: 255, media: 10, foldAt: 500 },
+  },
   other: {
     label: "Другое",
     mark: "•",
@@ -472,8 +530,8 @@ export interface LimitInput {
 }
 
 /** Effective text limit for this post (Telegram caption limit applies when media is attached). */
-export function effectiveTextLimit(network: string, hasMedia: boolean): number | null {
-  const { limits } = networkMeta(network);
+export function effectiveTextLimit(network: string, hasMedia: boolean, format: VariantFormat = "post"): number | null {
+  const limits = formatLimits(network, format);
   if (hasMedia && limits.textWithMedia) return limits.textWithMedia;
   return limits.text;
 }
@@ -482,18 +540,18 @@ export function effectiveTextLimit(network: string, hasMedia: boolean): number |
  * Platform limit check, shared by previews and the editor (UI-v2: «Предупреждения о лимитах
  * показываются и в предпросмотре, и в редакторе»). Messages are Russian and name the platform.
  */
-export function checkLimits(network: string, input: LimitInput): LimitIssue[] {
+export function checkLimits(network: string, input: LimitInput, format: VariantFormat = "post"): LimitIssue[] {
   const meta = networkMeta(network);
-  const { limits } = meta;
+  const limits = formatLimits(network, format);
   const media = input.media ?? [];
   const text = plainText(input.content);
   const chars = countChars(text);
   const title = (input.title ?? "").trim();
   const issues: LimitIssue[] = [];
-  const name = meta.label;
+  const name = format === "post" ? meta.label : `${meta.label} · ${formatLabel(network, format)}`;
 
   if (!text.trim() && media.length === 0 && meta.preview !== "listing") {
-    issues.push({ code: "text_empty", level: "warning", message: `${name}: пустой текст поста` });
+    issues.push({ code: "text_empty", level: "warning", message: `${name}: ${format === "post" ? "пустой текст поста" : "нет ни подписи, ни медиа"}` });
   }
 
   if (media.length > 0 && limits.textWithMedia && chars > limits.textWithMedia) {
@@ -529,7 +587,7 @@ export function checkLimits(network: string, input: LimitInput): LimitIssue[] {
     });
   }
   if (limits.videoRequired && !media.some((m) => m.kind === "video")) {
-    issues.push({ code: "video_missing", level: "error", message: `${name}: нужно вертикальное видео` });
+    issues.push({ code: "video_missing", level: "error", message: `${name}: ${format === "video" ? "нужно видео" : format === "video_note" ? "нужно видео для кружка" : "нужно вертикальное видео"}` });
   }
   if (limits.mediaRequired && media.length === 0) {
     issues.push({ code: "media_missing", level: "error", message: `${name}: нужно хотя бы одно фото или видео` });

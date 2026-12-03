@@ -3,8 +3,12 @@ import { Monitor, Smartphone } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { PreviewAccount, PreviewMedia, PreviewMode, SocialNetwork } from "@/v2/types";
 import { checkLimits, effectiveTextLimit, networkMeta, plainText, type PreviewKind } from "@/v2/networks";
+import { FORMAT_META, formatLabel, formatLimits, previewKindFor, type VariantFormat } from "@/v2/formats";
 import {
   ArticlePreview,
+  StoryPreview,
+  VideoNotePreview,
+  VideoPreview,
   GenericPreview,
   ListingPreview,
   OkPreview,
@@ -23,6 +27,9 @@ const RENDERERS: Record<PreviewKind, React.ComponentType<NetworkPreviewProps>> =
   shorts: ShortsPreview,
   listing: ListingPreview,
   generic: GenericPreview,
+  story: StoryPreview,
+  video_note: VideoNotePreview,
+  video: VideoPreview,
 };
 
 const SURFACES: Record<PreviewKind, string> = {
@@ -33,10 +40,15 @@ const SURFACES: Record<PreviewKind, string> = {
   shorts: "bg-slate-950",
   listing: "bg-slate-100",
   generic: "bg-slate-50",
+  story: "bg-slate-950",
+  video_note: "bg-gradient-to-b from-sky-100 to-emerald-50",
+  video: "bg-slate-100",
 };
 
 export interface PostPreviewProps {
   network: SocialNetwork | string;
+  /** What the variant is: post (default), short, video, story, video_note — picks the mockup and limits. */
+  format?: VariantFormat;
   /** Variant/revision body. Plain text; HTML (v1) is stripped. */
   content: string | null | undefined;
   title?: string | null;
@@ -57,6 +69,7 @@ export interface PostPreviewProps {
  */
 export function PostPreview({
   network,
+  format = "post",
   content,
   title,
   media = [],
@@ -68,27 +81,37 @@ export function PostPreview({
 }: PostPreviewProps) {
   const meta = networkMeta(network);
   const text = React.useMemo(() => plainText(content), [content]);
-  const limit = effectiveTextLimit(network, media.length > 0);
-  const issues = React.useMemo(() => checkLimits(network, { content: text, title, media }), [network, text, title, media]);
-  const Renderer = RENDERERS[meta.preview];
+  const limit = effectiveTextLimit(network, media.length > 0, format);
+  const issues = React.useMemo(() => checkLimits(network, { content: text, title, media }, format), [network, text, title, media, format]);
+  const kind = previewKindFor(network, format);
+  const Renderer = RENDERERS[kind];
+  const maxMedia = formatLimits(network, format).media;
+  const FormatIcon = FORMAT_META[format].icon;
 
   return (
     <PreviewFrame
       mode={mode}
-      label={`Предпросмотр: ${meta.label}, ${mode === "mobile" ? "мобильный" : "десктоп"}`}
-      surfaceClassName={SURFACES[meta.preview]}
+      label={`Предпросмотр: ${meta.label}${format === "post" ? "" : ` · ${formatLabel(network, format)}`}, ${mode === "mobile" ? "мобильный" : "десктоп"}`}
+      surfaceClassName={SURFACES[kind]}
       className={className}
       footer={
         showLimits ? (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
+              <span className="inline-flex items-center gap-1">
                 {meta.label}
-                {media.length > 0 && meta.limits.media !== undefined && (
+                {format !== "post" && (
+                  <>
+                    {" · "}
+                    <FormatIcon className="h-3 w-3" aria-hidden />
+                    {formatLabel(network, format)}
+                  </>
+                )}
+                {media.length > 0 && maxMedia !== undefined && (
                   <>
                     {" · медиа "}
-                    <span className={cn("tabular-nums", media.length > meta.limits.media && "font-semibold text-red-700 dark:text-red-300")}>
-                      {media.length} / {meta.limits.media}
+                    <span className={cn("tabular-nums", media.length > maxMedia && "font-semibold text-red-700 dark:text-red-300")}>
+                      {media.length} / {maxMedia}
                     </span>
                   </>
                 )}

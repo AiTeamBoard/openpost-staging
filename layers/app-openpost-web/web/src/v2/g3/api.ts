@@ -83,6 +83,8 @@ export interface GVariant {
   platformScheduledAt: string | null;
   /** v3: "agent" | "openpost". */
   publishMode: string;
+  /** post | short | video | story | video_note */
+  format?: string;
   errorReason: string | null;
   needsHuman: boolean;
   openTaskId: number | null;
@@ -161,7 +163,7 @@ export const TASK_FIELDS = `id projectId type status title instructions planId p
 
 export const VARIANT_FIELDS = `id publicationId publication { id name scheduledAt topicId } accountId
   account { id name socialNetwork category } status content mediaIds scheduledAt effectiveScheduledAt currentRevisionNumber
-  externalUrl screenshotMediaId screenshotUrl publishedAt platformScheduledAt publishMode errorReason needsHuman openTaskId waitingSince`;
+  externalUrl screenshotMediaId screenshotUrl publishedAt platformScheduledAt publishMode format errorReason needsHuman openTaskId waitingSince`;
 
 export const MEDIA_FIELDS = `id projectId variantId name kind source mimeType size status url previewUrl generationPrompt createdAt`;
 

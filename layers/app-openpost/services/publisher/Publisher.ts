@@ -1,7 +1,8 @@
 import path from "node:path";
 import { ENV_DEFAULTS, type PlatformSender, type Publisher } from "../workflow/contracts.js";
 import { claimForSend, completeSend, dueForSender, failSend } from "../workflow/sender.js";
-import { createTelegramSender, explainTelegramError } from "./telegram.js";
+import { formatLabel } from "../formats.js";
+import { createTelegramSender, explainTelegramError, type TelegramSender } from "./telegram.js";
 
 /** Networks OpenPost can post to itself (publishMode=openpost is allowed only for these). */
 export const SENDER_NETWORKS = ["telegram"] as const;
@@ -13,6 +14,11 @@ export function hasSender(network: string): boolean {
 /** The built-in sender for a network (null when OpenPost can't post there). */
 export function senderFor(network: string, senders: PlatformSender[] = defaultSenders()): PlatformSender | null {
   return senders.find((s) => s.network === network) ?? null;
+}
+
+/** The Telegram sender (business-connection discovery is Telegram-only). */
+export function telegramSender(senders: PlatformSender[] = defaultSenders()): TelegramSender {
+  return senders.find((s) => s.network === "telegram") as TelegramSender;
 }
 
 export function defaultSenders(): PlatformSender[] {
@@ -57,9 +63,14 @@ export function createPublisher(opts: PublisherOptions = {}): Publisher {
       await failSend(job, `OpenPost не умеет публиковать в ${job.network}: переключите площадку на публикацию агентом.`);
       return true;
     }
+    if (!(sender.formats ?? ["post"]).includes(job.format)) {
+      await failSend(job, `OpenPost не умеет публиковать в ${job.network} формат «${formatLabel(job.network, job.format)}»: его опубликует агент или человек.`);
+      return true;
+    }
     try {
       const root = mediaRoot();
       const result = await sender.send(job.credentials, {
+        format: job.format,
         text: job.text,
         title: job.title,
         media: job.media.map((m) => ({ path: path.resolve(root, m.storagePath), mimeType: m.mimeType, kind: m.kind, name: m.name })),

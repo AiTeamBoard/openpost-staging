@@ -20,7 +20,8 @@ import { ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
-import { NetworkBadge, NetworkIcon, VariantStatusBadge } from "@/components/v2";
+import { FormatBadge, NetworkBadge, NetworkIcon, VariantStatusBadge } from "@/components/v2";
+import { formatLabel, normalizeFormat } from "@/v2/formats";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
 import { SCHEDULED_WHERE, VARIANT_STATUS_META, VARIANT_STATUS_ORDER, variantStatusHint } from "@/v2/statuses";
@@ -47,7 +48,7 @@ const PUBLICATIONS = `query G3Publications($projectId: Int!, $limit: Int, $offse
   publications(projectId: $projectId, limit: $limit, offset: $offset) {
     total
     items { id name topicId scheduledAt rollup
-      variants { id status content accountId account { id name socialNetwork category } effectiveScheduledAt platformScheduledAt publishMode publishedAt errorReason } }
+      variants { id status content accountId account { id name socialNetwork category } effectiveScheduledAt platformScheduledAt publishMode format publishedAt errorReason } }
   }
 }`;
 
@@ -64,6 +65,7 @@ interface BoardVariant {
   effectiveScheduledAt: string | null;
   platformScheduledAt: string | null;
   publishMode: string;
+  format?: string;
   publishedAt: string | null;
   errorReason: string | null;
 }
@@ -328,7 +330,13 @@ function PublicationCard({ p, projectId, topic }: { p: BoardPublication; project
       <div className="mt-2 flex flex-wrap gap-1">
         {p.variants.map((v) =>
           v.account ? (
-            <NetworkBadge key={v.id} network={v.account.socialNetwork} label={v.account.name} status={v.status} size="sm" />
+            <NetworkBadge
+              key={v.id}
+              network={v.account.socialNetwork}
+              label={v.format && v.format !== "post" ? `${v.account.name} · ${formatLabel(v.account.socialNetwork, normalizeFormat(v.format))}` : v.account.name}
+              status={v.status}
+              size="sm"
+            />
           ) : (
             <VariantStatusBadge key={v.id} status={v.status} size="sm" />
           ),
@@ -468,6 +476,7 @@ function VariantChip({ v, projectId, compact }: { v: GVariant; projectId: number
     >
       <span className="flex items-center gap-1">
         {v.account && <NetworkIcon network={v.account.socialNetwork} size="xs" decorative />}
+        {v.account && <FormatBadge network={v.account.socialNetwork} format={v.format} size="xs" iconOnly />}
         <VariantStatusBadge status={v.status} publishMode={v.publishMode} size="sm" iconOnly />
         <span className="text-muted-foreground">{formatTime(w)}</span>
         <span className="min-w-0 flex-1 truncate font-medium">{v.publication.name}</span>

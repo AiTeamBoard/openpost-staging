@@ -11,9 +11,12 @@ import {
   CONTENT_FORMATS,
   TASK_STATUSES,
   TASK_TYPES,
+  VARIANT_FORMATS,
   VARIANT_STATUSES,
   type ReviewAction,
+  type VariantFormat,
 } from "../../models/enums.js";
+import { isVariantFormat } from "../../services/formats.js";
 import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
 import { findPostType, postTypeSnapshot } from "../../services/postTypes.js";
 import { notFound, type CreateTaskInput, type PublicationDTO, type RevisionDTO, type TaskContext, type TaskDTO, type UserActor, type VariantDTO } from "../../services/workflow/contracts.js";
@@ -37,6 +40,13 @@ import {
 import { accountDTO, topicDTO } from "./mappers.js";
 
 const wf = () => services().workflow;
+
+/** null/undefined/"" → null (the platform default); else one of VARIANT_FORMATS (the network check is in the service). */
+function formatArg(value: unknown): VariantFormat | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (!isVariantFormat(value)) throw invalid(`format must be one of: ${VARIANT_FORMATS.join(", ")}`, { field: "format" });
+  return value;
+}
 
 /** Per-request memo for lookups repeated by field resolvers (a publication shared by its variants). */
 function memo<T>(context: V2Context, key: string, load: () => Promise<T>): Promise<T> {
@@ -375,6 +385,7 @@ export const contentMutations: Record<string, Resolver> = {
       variants: (input.variants as Array<Record<string, unknown>>).map((v) => ({
         accountId: id(v.accountId, "accountId"),
         scheduledAt: date(v.scheduledAt, "scheduledAt") ?? null,
+        format: formatArg(v.format),
         revision: revisionInput(v),
       })),
     });
@@ -383,8 +394,15 @@ export const contentMutations: Record<string, Resolver> = {
   addVariant: authed((actor, args) =>
     wf().addVariant(actor, id(args.publicationId, "publicationId"), id(args.accountId, "accountId"), revisionInput(args), {
       submit: args.submit === true,
+      format: formatArg(args.format),
     }),
   ),
+
+  setVariantFormat: authed((actor, args) => {
+    const format = formatArg(args.format);
+    if (!format) throw invalid("format is required", { field: "format" });
+    return wf().setVariantFormat(actor, id(args.variantId, "variantId"), format);
+  }),
 
   setVariantSchedule: authed((actor, args) =>
     wf().setVariantSchedule(actor, id(args.variantId, "variantId"), date(args.scheduledAt, "scheduledAt") ?? null),

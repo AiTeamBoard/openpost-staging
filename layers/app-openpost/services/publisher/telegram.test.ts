@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTelegramSender, splitText, telegramMessageUrl, TELEGRAM_CAPTION_LIMIT } from "./telegram.js";
+import { chatRights, createTelegramSender, splitText, telegramMessageUrl, TELEGRAM_CAPTION_LIMIT, type PreparedFile } from "./telegram.js";
 
 type Call = { method: string; json?: any; form?: FormData };
 
@@ -10,6 +10,8 @@ function fakeApi(opts: {
   getMe?: { ok: boolean; error_code?: number; description?: string };
   getChatError?: { error_code: number; description: string };
   rateLimitOnce?: string;
+  business?: Record<string, unknown> | null;
+  updates?: unknown[] | { error_code: number; description: string };
 } = {}) {
   const calls: Call[] = [];
   let nextId = 100;
@@ -36,6 +38,15 @@ function fakeApi(opts: {
         return reply({ ok: true, result: chat });
       case "getChatMember":
         return reply({ ok: true, result: opts.member ?? { status: "administrator", can_post_messages: true } });
+      case "getBusinessConnection":
+        if (!opts.business) return reply({ ok: false, error_code: 400, description: "Bad Request: business connection not found" }, 400);
+        return reply({ ok: true, result: opts.business });
+      case "getUpdates":
+        if (opts.updates && !Array.isArray(opts.updates)) return reply({ ok: false, ...opts.updates }, opts.updates.error_code);
+        return reply({ ok: true, result: opts.updates ?? [] });
+      case "postStory":
+        return reply({ ok: true, result: { id: 7, chat: { id: 555, type: "private", username: "coffee_owner" } } });
+      case "sendVideoNote":
       case "sendMessage":
       case "sendPhoto":
       case "sendVideo":
@@ -176,5 +187,102 @@ describe("helpers", () => {
     expect(parts.length).toBe(3);
     expect(parts.every((p) => p.length <= 4096)).toBe(true);
     expect(splitText("коротко")).toEqual(["коротко"]);
+  });
+});
+
+const prepared: string[] = [];
+const fakePrepare = async (kind: string, path: string): Promise<PreparedFile> => {
+  prepared.push(`${kind}:${path}`);
+  const video = kind !== "story_photo";
+  return {
+    path: `/tmp/${kind}`,
+    mimeType: video ? "video/mp4" : "image/jpeg",
+    name: video ? "x.mp4" : "x.jpg",
+    width: kind === "video_note" ? 480 : undefined,
+    height: kind === "video_note" ? 480 : undefined,
+    durationSec: video ? 12.5 : undefined,
+    cleanup: async () => undefined,
+  };
+};
+
+describe("TelegramSender formats", () => {
+  const BIZ = { ...CREDS, businessConnectionId: "bc1" };
+
+  it("short: exactly one video via sendVideo, streaming, caption", async () => {
+    const api = fakeApi();
+    const sender = createTelegramSender({ fetch: api.fetchImpl, readFile, sleep: noSleep });
+    const r = await sender.send(CREDS, { format: "short", text: "Смотрите", title: null, media: [file("a.mp4", "video/mp4", "video")] });
+    expect(api.calls.map((c) => c.method)).toEqual(["getChat", "sendVideo"]);
+    expect(api.calls[1].form!.get("caption")).toBe("Смотрите");
+    expect(api.calls[1].form!.get("supports_streaming")).toBe("true");
+    expect(r.externalUrl).toBe("https://t.me/coffee/100");
+    await expect(
+      sender.send(CREDS, { format: "short", text: "", title: null, media: [file("a.png"), file("b.mp4", "video/mp4", "video")] }),
+    ).rejects.toThrow(/ровно одно видео/);
+  });
+
+  it("video_note: square copy via sendVideoNote, the text as a reply", async () => {
+    const api = fakeApi();
+    prepared.length = 0;
+    const sender = createTelegramSender({ fetch: api.fetchImpl, readFile, sleep: noSleep, prepare: fakePrepare });
+    await sender.send(CREDS, { format: "video_note", text: "Подпись", title: null, media: [file("a.mp4", "video/mp4", "video")] });
+    expect(prepared).toEqual(["video_note:/media/a.mp4"]);
+    expect(api.calls.map((c) => c.method)).toEqual(["getChat", "sendVideoNote", "sendMessage"]);
+    expect(api.calls[1].form!.get("length")).toBe("480");
+    expect(api.calls[1].form!.get("caption")).toBeNull();
+    expect(api.calls[2].json.reply_parameters.message_id).toBe(100);
+  });
+
+  it("story: postStory from the business account, 24 h, story link", async () => {
+    const api = fakeApi();
+    prepared.length = 0;
+    const sender = createTelegramSender({ fetch: api.fetchImpl, readFile, sleep: noSleep, prepare: fakePrepare });
+    const r = await sender.send(BIZ, { format: "story", text: "Акция", title: null, media: [file("a.mp4", "video/mp4", "video")] });
+    expect(prepared).toEqual(["story_video:/media/a.mp4"]);
+    expect(api.calls.map((c) => c.method)).toEqual(["postStory"]);
+    const form = api.calls[0].form!;
+    expect(form.get("business_connection_id")).toBe("bc1");
+    expect(form.get("active_period")).toBe("86400");
+    expect(JSON.parse(String(form.get("content")))).toEqual({ type: "video", video: "attach://story", duration: 12.5 });
+    expect(r.externalUrl).toBe("https://t.me/coffee_owner/s/7");
+    await expect(sender.send(CREDS, { format: "story", text: "", title: null, media: [file("a.png")] })).rejects.toThrow(/бизнес/);
+  });
+
+  it("readiness: story needs a business connection with can_manage_stories", async () => {
+    const none = createTelegramSender({ fetch: fakeApi().fetchImpl });
+    expect((await none.readiness!(CREDS, "story")).ok).toBe(false);
+    const noRight = createTelegramSender({ fetch: fakeApi({ business: { id: "bc1", is_enabled: true, rights: {} } }).fetchImpl });
+    const r1 = await noRight.readiness!(BIZ, "story");
+    expect(r1.ok).toBe(false);
+    expect(r1.checks[0].text).toContain("историями");
+    const good = createTelegramSender({
+      fetch: fakeApi({ business: { id: "bc1", is_enabled: true, user: { first_name: "Анна" }, rights: { can_manage_stories: true } } }).fetchImpl,
+    });
+    expect(await good.readiness!(BIZ, "story")).toMatchObject({ ok: true, label: "Сторис от имени Анна" });
+  });
+
+  it("findBusinessConnection: the latest enabled one from getUpdates; webhook → manual", async () => {
+    const tg = createTelegramSender({
+      fetch: fakeApi({
+        updates: [
+          { update_id: 1, business_connection: { id: "old", is_enabled: true, user: { first_name: "A" } } },
+          { update_id: 2, business_connection: { id: "new", is_enabled: true, user: { first_name: "B" } } },
+          { update_id: 3, business_connection: { id: "off", is_enabled: false } },
+        ],
+      }).fetchImpl,
+    });
+    expect(await tg.findBusinessConnection("t")).toEqual({ ok: true, id: "new", label: "B" });
+    const hook = createTelegramSender({ fetch: fakeApi({ updates: { error_code: 409, description: "Conflict: webhook is active" } }).fetchImpl });
+    expect(await hook.findBusinessConnection("t")).toMatchObject({ ok: false, error: expect.stringContaining("webhook") });
+  });
+
+  it("chatRights: channel admin; group member by the group's permissions", () => {
+    expect(chatRights({ type: "channel" }, { status: "administrator", can_post_messages: true }, "short")[0].ok).toBe(true);
+    expect(chatRights({ type: "channel" }, { status: "member" }, "post")[0].ok).toBe(false);
+    const group = { type: "supergroup", permissions: { can_send_messages: true, can_send_videos: false, can_send_video_notes: true } };
+    expect(chatRights(group, { status: "member" }, "video_note").every((x) => x.ok)).toBe(true);
+    expect(chatRights(group, { status: "member" }, "short").some((x) => !x.ok)).toBe(true);
+    expect(chatRights(group, { status: "restricted", can_send_messages: false }, "post")[0].ok).toBe(false);
+    expect(chatRights(group, { status: "left" }, "post")[0].ok).toBe(false);
   });
 });

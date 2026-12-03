@@ -169,10 +169,14 @@ export interface AccountRow {
   feedbackLastAt: string | null;
   /** v3: a sender (Telegram bot) is stored for the account. The token itself is never returned. */
   senderConfigured: boolean;
+  /** Telegram: the bot's business connection for stories is stored. */
+  storiesConfigured?: boolean;
+  /** Formats the platform has (post | short | video | story | video_note), first = default. */
+  formats?: string[];
 }
 
 export const ACCOUNT_FIELDS = `id projectId name socialNetwork category url postingDescription cadence isActive lastPublishedAt failedCount
-  publishMode senderConfigured language timezone postTime feedbackCheck feedbackNextAt feedbackLastAt`;
+  publishMode senderConfigured storiesConfigured formats language timezone postTime feedbackCheck feedbackNextAt feedbackLastAt`;
 
 export interface AccountGroupRow {
   category: string;

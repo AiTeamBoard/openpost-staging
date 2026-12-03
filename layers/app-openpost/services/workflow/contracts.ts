@@ -25,6 +25,7 @@ import type {
   ReviewAction,
   TaskStatus,
   TaskType,
+  VariantFormat,
   VariantStatus,
 } from "../../models/enums.js";
 import type { Readable } from "node:stream";
@@ -170,6 +171,8 @@ export interface VariantDTO {
   platformScheduledAt: string | null;
   /** Who publishes this variant: the account's publish mode. */
   publishMode: AccountPublishMode;
+  /** post | short | video | story | video_note — what it is on the platform (services/formats.ts). */
+  format: VariantFormat;
   errorReason: string | null;
   needsHuman: boolean;
   /** Open task on this variant (revise/publish), if any. */
@@ -265,6 +268,8 @@ export interface TaskContext {
     postTime: string | null;
     /** agent | openpost | human. `human` accounts are written and posted only by a person: skip them. */
     publishMode: AccountPublishMode;
+    /** Formats the platform has (post, short, video, story, video_note); the first is the default. */
+    formats: VariantFormat[];
   }>;
   /** revise/publish: the variant, its current revision and the reviewer's last comment. */
   variant: VariantDTO | null;
@@ -298,7 +303,7 @@ export interface CreatePublicationInput {
   /** The generate task this answers (closed by completeTask, not here). */
   taskId?: number | null;
   /** One variant per platform, each starting with revision #1. */
-  variants: Array<{ accountId: number; scheduledAt?: Date | null; revision: RevisionInput }>;
+  variants: Array<{ accountId: number; scheduledAt?: Date | null; format?: VariantFormat | null; revision: RevisionInput }>;
   /** true → variants go straight to pending_review (agent default); false → draft. */
   submit?: boolean;
 }
@@ -394,13 +399,24 @@ export interface WorkflowService {
   createPublication(actor: Actor, input: CreatePublicationInput): Promise<PublicationDTO>;
   getPublication(actor: Actor, publicationId: number): Promise<PublicationDTO>;
   /** Adds variant for another platform to an existing publication. */
-  addVariant(actor: Actor, publicationId: number, accountId: number, revision: RevisionInput, opts?: { submit?: boolean }): Promise<VariantDTO>;
+  addVariant(
+    actor: Actor,
+    publicationId: number,
+    accountId: number,
+    revision: RevisionInput,
+    opts?: { submit?: boolean; format?: VariantFormat | null },
+  ): Promise<VariantDTO>;
   /** New immutable revision. Resets approval. Agent: variant must be generating/changes_requested/pending_review/draft. */
   addRevision(actor: Actor, variantId: number, input: RevisionInput, opts?: { taskId?: number }): Promise<RevisionDTO>;
   listRevisions(actor: Actor, variantId: number): Promise<RevisionDTO[]>;
   listEvents(actor: Actor, variantId: number): Promise<ReviewEventDTO[]>;
   listVariants(actor: Actor, filter: VariantFilter): Promise<{ items: VariantDTO[]; total: number }>;
   setVariantSchedule(actor: Actor, variantId: number, scheduledAt: Date | null): Promise<VariantDTO>;
+  /**
+   * Changes what the variant is on its platform (post → short…). Not after approval: an approved /
+   * scheduled / published variant must be taken back first (CONFLICT).
+   */
+  setVariantFormat(actor: Actor, variantId: number, format: VariantFormat): Promise<VariantDTO>;
 
   // review
   /** draft/generating/changes_requested → pending_review. Closes the revise task if taskId given. */
@@ -571,9 +587,13 @@ export interface TelegramCredentials {
   botToken: string;
   /** Numeric chat id (-100…) or @channelusername. */
   chatId: string;
+  /** Telegram Business connection of the bot (stories go out from that account, Bot API postStory). */
+  businessConnectionId?: string;
 }
 
 export interface PlatformPostInput {
+  /** post | short | video | story | video_note; default post. */
+  format?: VariantFormat;
   text: string;
   title: string | null;
   /** Local files, in order. */
@@ -593,6 +613,17 @@ export interface PlatformSender {
   /** Validates credentials against the platform (e.g. getMe + getChat); returns a human label. */
   check(credentials: Record<string, unknown>): Promise<{ ok: true; label: string } | { ok: false; error: string }>;
   send(credentials: Record<string, unknown>, post: PlatformPostInput): Promise<PlatformPostResult>;
+  /** Formats this sender can post (others: the agent or a human). Absent = post only. */
+  formats?: readonly VariantFormat[];
+  /** Can the stored credentials post this format right now (bot rights, business connection)? */
+  readiness?(credentials: Record<string, unknown>, format: VariantFormat): Promise<SenderReadiness>;
+}
+
+export interface SenderReadiness {
+  ok: boolean;
+  /** e.g. «@my_bot → Кофейня (канал)» */
+  label: string | null;
+  checks: Array<{ ok: boolean; level: "error" | "warning" | "info"; text: string }>;
 }
 
 /**

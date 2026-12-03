@@ -7,6 +7,8 @@ import { down as downV6, up as upV6 } from "./umzug/1764900000000_v6_accounts.js
 import { down as downV7, up as upV7 } from "./umzug/1765000000000_v7_video_notes.js";
 import { down as downV8, up as upV8 } from "./umzug/1765100000000_v8_video_notes_shared.js";
 import { down as downV9, up as upV9 } from "./umzug/1765200000000_v9_post_types.js";
+import { down as downV10, up as upV10 } from "./umzug/1765300000000_v10_variant_format.js";
+import { down as downV11, up as upV11 } from "./umzug/1765400000000_v11_more_networks.js";
 
 /**
  * The layer's schema. A model change needs a new migration here: ORM_ALTER=false, so nothing
@@ -21,4 +23,6 @@ export const migrations: Migration[] = [
   { name: "v7_video_notes", timestamp: 1765000000000, up: upV7, down: downV7 },
   { name: "v8_video_notes_shared", timestamp: 1765100000000, up: upV8, down: downV8 },
   { name: "v9_post_types", timestamp: 1765200000000, up: upV9, down: downV9 },
+  { name: "v10_variant_format", timestamp: 1765300000000, up: upV10, down: downV10 },
+  { name: "v11_more_networks", timestamp: 1765400000000, up: upV11, down: downV11 },
 ];

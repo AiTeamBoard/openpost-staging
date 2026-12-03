@@ -7,7 +7,9 @@ import { Loader2, Save, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { LimitWarnings, PostPreviewPanel } from "@/components/v2";
+import { FormatBadge, LimitWarnings, PostPreviewPanel } from "@/components/v2";
+import { FORMAT_META, VARIANT_FORMATS, formatLabel, formatsOfNetwork, type VariantFormat } from "@/v2/formats";
+import { cn } from "@/lib/utils";
 import { navigate } from "@/lib/navigation";
 import { checkLimits } from "@/v2/networks";
 import { routes } from "@/v2/routes";
@@ -45,6 +47,8 @@ function NewPublication({ projectId }: { projectId: number }) {
   const [busy, setBusy] = React.useState<"draft" | "submit" | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [touched, setTouched] = React.useState(false);
+  /** «Формат публикации»: each platform gets it when it has it, else its own default (YouTube: Shorts). */
+  const [kind, setKind] = React.useState<VariantFormat>("post");
 
   const load = React.useCallback(() => {
     setLoadError(null);
@@ -84,7 +88,13 @@ function NewPublication({ projectId }: { projectId: number }) {
   const chosen = accounts.filter((a) => selected.includes(a.id));
   const previewAcc = chosen.find((a) => a.id === previewId) ?? chosen[0] ?? null;
   const media = previewMediaList(draft.mediaIds, mediaById);
-  const allIssues = chosen.flatMap((a) => checkLimits(a.socialNetwork, { content: draft.content, title: draft.title, media }));
+  const formatOf = (a: GAccount): VariantFormat => {
+    const list = formatsOfNetwork(a.socialNetwork, a.formats);
+    return list.includes(kind) ? kind : list[0];
+  };
+  const fallback = chosen.filter((a) => formatOf(a) !== kind);
+  const previewFormat = previewAcc ? formatOf(previewAcc) : kind;
+  const allIssues = chosen.flatMap((a) => checkLimits(a.socialNetwork, { content: draft.content, title: draft.title, media }, formatOf(a)));
   const issues = allIssues.filter((i, idx) => allIssues.findIndex((j) => j.message === i.message) === idx).map((i, idx) => ({ ...i, code: `${i.code}-${idx}` as typeof i.code }));
   const nameMissing = !name.trim();
   const noAccounts = selected.length === 0;
@@ -106,6 +116,7 @@ function NewPublication({ projectId }: { projectId: number }) {
           content: draft.content,
           title: draft.title.trim() ? draft.title : null,
           mediaIds: draft.mediaIds,
+          format: formatOf(a),
         })),
       });
       navigate(routes.publication(projectId, pub.id, pub.variants[0]?.id));
@@ -156,6 +167,51 @@ function NewPublication({ projectId }: { projectId: number }) {
         </div>
 
         <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Формат публикации</legend>
+          <div role="radiogroup" aria-label="Формат публикации" className="flex flex-wrap gap-1.5">
+            {VARIANT_FORMATS.map((f) => {
+              const meta = FORMAT_META[f];
+              const active = kind === f;
+              const supported = accounts.some((a) => formatsOfNetwork(a.socialNetwork, a.formats).includes(f));
+              if (!supported) return null;
+              return (
+                <button
+                  key={f}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={meta.hint}
+                  onClick={() => setKind(f)}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active ? cn(meta.tone, "ring-1 ring-current") : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  <meta.icon className="h-4 w-4" aria-hidden />
+                  {meta.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-muted-foreground">{FORMAT_META[kind].hint}. Формат можно поменять у каждой площадки в редакторе.</p>
+          {chosen.length > 0 && (kind !== "post" || fallback.length > 0) && (
+            <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Что уйдёт на каждую площадку">
+              {chosen.map((a) => (
+                <li key={a.id} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5">
+                  {a.name}:
+                  <FormatBadge network={a.socialNetwork} format={formatOf(a)} size="xs" showPost />
+                </li>
+              ))}
+            </ul>
+          )}
+          {fallback.length > 0 && (
+            <p className="text-xs text-amber-800 dark:text-amber-200">
+              Нет формата «{FORMAT_META[kind].label}»: {fallback.map((a) => `${a.name} → ${formatLabel(a.socialNetwork, formatOf(a))}`).join(", ")}.
+            </p>
+          )}
+        </fieldset>
+
+        <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Площадки</legend>
           <PlatformChooser
             projectId={projectId}
@@ -175,6 +231,7 @@ function NewPublication({ projectId }: { projectId: number }) {
           idPrefix="new-pub"
           projectId={projectId}
           network={previewAcc?.socialNetwork ?? "other"}
+          format={previewFormat}
           showWarnings={chosen.length === 1}
           value={draft}
           onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
@@ -224,6 +281,7 @@ function NewPublication({ projectId }: { projectId: number }) {
             {previewAcc && (
               <PostPreviewPanel
                 network={previewAcc.socialNetwork}
+                format={previewFormat}
                 content={draft.content}
                 title={draft.title}
                 media={media}
