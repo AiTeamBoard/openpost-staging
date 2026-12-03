@@ -30,6 +30,16 @@ Never put the key in a URL, a file or the log. Full guide: `openpost.help.workfl
    Can't do it → `tasks.release`. Broken → `tasks.fail { error, retry }`.
 6. Back to 1.
 
+## Questions to the human: only through OpenPost
+
+Do not ask questions in your own chat, terminal or question dialog. Nobody watches it, and the task hangs.
+1. `openpost.tasks.ask { taskId, question, header?, options: [{ label, description }], multiSelect?, allowOther? }`.
+   Write a self-contained question. Give 2–4 options with the recommended one first. The human may also write their own answer.
+2. Call `openpost.tasks.question { questionId, waitSeconds: 55 }` in a loop until `status` is `answered`.
+   Read `answer.selected` (option labels) and `answer.text`. Waiting keeps your lease. `cancelled` means the task was closed.
+3. You may work on other stages meanwhile. If you lost the task, the answer comes back in `questions` when you claim it again.
+Ask only what the brief, the prompts and the review notes don't decide.
+
 ## Picture and cover edits
 
 A revise task may carry `videoNotes` with `mediaKind: "image"`. These are marks on a picture and have no time:

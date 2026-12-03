@@ -1,6 +1,7 @@
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
+import { AgentTaskQuestionModel } from "../../models/AgentTaskQuestion.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
@@ -48,6 +49,7 @@ function targets(): Target[] {
     { model: AgentTaskModel, entity: "task" },
     // the work log is part of the task card
     { model: AgentTaskLogModel, entity: "task" },
+    { model: AgentTaskQuestionModel, entity: "task" },
     { model: ContentPlanModel, entity: "plan" },
     { model: AgentWorkerModel, entity: "worker" },
   ];

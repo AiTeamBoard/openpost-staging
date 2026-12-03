@@ -214,6 +214,27 @@ curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" \
 Если что-то сделать не получилось, правку нужно закрыть как `declined` с причиной и отправить
 `tasks.progress` с `level: "error"`: человек получит уведомление в колокольчике.
 
+### 5.5b. Вопросы человеку — только через OpenPost
+
+Агент **не задаёт вопросы в своём окне** (чат Claude Code, терминал, диалог выбора). Их никто не видит, и
+задание висит. Вопрос задаётся так:
+
+```bash
+# { "taskId": 17, "header": "Слайд 6", "question": "Как показать, что настроек скидки несколько?",
+#   "options": [ {"label": "Чек-лист", "description": "3–4 пункта с галочками"},
+#                {"label": "Галочки к карточке"}, {"label": "Сам опишу"} ] }
+#   → openpost.tasks.ask → { id: 5, status: "open" }
+# { "questionId": 5, "waitSeconds": 55 }  → openpost.tasks.question, повторять, пока status = "open"
+#   → { status: "answered", answer: { selected: ["Чек-лист"], text: "зелёные галочки" } }
+```
+
+Вопрос сразу появляется у человека: в колокольчике («Агент спрашивает»), вверху главной проекта, в карточке
+задания и в редакторе публикации. Человек отвечает кнопками вариантов и/или своим текстом.
+
+Пока агент ждёт ответа, аренда задания продлевается. Можно делать другие этапы и проверить ответ позже.
+Если задание закрыли, вопрос получает статус `cancelled`. Если агент потерял задание, ответ придёт в поле
+`questions` контекста при следующем claim.
+
 ### 5.6. Публикация и отчёт
 
 Задание `publish` приходит только после одобрения человеком. Опубликуйте **ровно** `currentRevision`, затем:
@@ -341,11 +362,13 @@ export OPENPOST_KEY=opw_xxxxxxxx
 1. Один раз: openpost.workers.me и openpost.help.workflow. Выполняй гайд из help.workflow.
 2. Цикл: openpost.tasks.claim → result null? подожди 2 минуты и повтори.
 3. Выполняй project.agentPrompt, topic.prompt и accounts[].postingDescription; пиши на языке аккаунта.
-4. Сразу после claim — openpost.tasks.plan (свои этапы, см. reporting.suggestedStages), затем
+4. Вопросы человеку — только через openpost.tasks.ask, ответ ждать через openpost.tasks.question
+   { questionId, waitSeconds: 55 }. Никогда не спрашивай в своём чате или терминале.
+5. Сразу после claim — openpost.tasks.plan (свои этапы, см. reporting.suggestedStages), затем
    openpost.tasks.progress в начале каждого этапа и раз в несколько минут на долгих. Это обязательно:
    человек следит за ходом работы. progress продлевает аренду. LEASE_LOST → брось задание.
-5. Ничего не одобряй и не публикуй без задания publish; публикуй только currentRevision.
-6. Каждое задание закрывай: complete / variants.upsert(submit) / publish.done|scheduled|failed / fail / release.
+6. Ничего не одобряй и не публикуй без задания publish; публикуй только currentRevision.
+7. Каждое задание закрывай: complete / variants.upsert(submit) / publish.done|scheduled|failed / fail / release.
 ```
 
 ## 9. Чек-лист перед запуском

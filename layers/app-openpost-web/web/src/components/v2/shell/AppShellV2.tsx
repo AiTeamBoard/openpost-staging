@@ -22,6 +22,7 @@ import {
   BellRing,
   CalendarX,
   type LucideIcon,
+  HelpCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { navigate } from "@/lib/navigation";
@@ -55,7 +56,7 @@ export interface ShellProject {
 export type CountTone = "default" | "warning" | "danger";
 export type ShellCount = number | { value: number; tone?: CountTone };
 
-export type ShellNotificationKind = "review_pending" | "review_reminder" | "publish_failed" | "agent_offline" | "plan_failed" | "task_failed";
+export type ShellNotificationKind = "review_pending" | "review_reminder" | "publish_failed" | "agent_offline" | "plan_failed" | "task_failed" | "agent_question";
 
 export interface ShellNotification {
   id: number | string;
@@ -321,6 +322,7 @@ const NOTIFICATION_ICONS: Record<ShellNotificationKind, { icon: LucideIcon; clas
   agent_offline: { icon: WifiOff, className: "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300" },
   plan_failed: { icon: CalendarX, className: "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300" },
   task_failed: { icon: AlertTriangle, className: "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300" },
+  agent_question: { icon: HelpCircle, className: "bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200" },
 };
 
 export interface NotificationBellProps {

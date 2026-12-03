@@ -37,6 +37,7 @@ export const NOTIFICATION_KIND_LABELS: Record<string, string> = {
   manual_published: "Опубликовано вручную",
   task_failed: "Задание не выполнено",
   task_error: "Агент не смог",
+  task_question: "Агент спрашивает",
 };
 
 export const MEDIA_SOURCE_LABELS: Record<string, string> = { agent: "Агент", user: "Человек" };

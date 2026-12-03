@@ -48,6 +48,8 @@ export interface GTask {
   /** The agent's stage plan and where it is now; null until it reports. */
   progress: GTaskProgress | null;
   lastActivityAt: string | null;
+  /** Agent questions waiting for a human answer. */
+  openQuestionCount: number;
 }
 
 export interface GTaskStage {
@@ -185,7 +187,7 @@ export const ACCOUNT_FIELDS = `id name socialNetwork category url isActive lastP
 
 export const TASK_FIELDS = `id projectId type status title instructions planId publicationId variantId accountIds payload
   runAt workerId assignedWorkerId workerName claimedAt lockedUntil attempt maxAttempts result lastError createdAt finishedAt source
-  lastActivityAt progress { current percent message updatedAt stages { key title status startedAt finishedAt note } }`;
+  lastActivityAt openQuestionCount progress { current percent message updatedAt stages { key title status startedAt finishedAt note } }`;
 
 export const VARIANT_FIELDS = `id publicationId publication { id name scheduledAt topicId } accountId
   account { id name socialNetwork category } status content mediaIds scheduledAt effectiveScheduledAt currentRevisionNumber

@@ -31,9 +31,10 @@ const KIND: Record<string, ShellNotification["kind"]> = {
   publish_failed: "publish_failed",
   task_failed: "task_failed",
   task_error: "task_failed",
+  task_question: "agent_question",
 };
 
-const TASK_PREFIX: Record<string, string> = { task_failed: "Не выполнено", task_error: "Агент не смог" };
+const TASK_PREFIX: Record<string, string> = { task_failed: "Не выполнено", task_error: "Агент не смог", task_question: "Агент спрашивает" };
 
 /** Shell data (project rail, counters, bell). Re-fetch with `reload()` after mutations that change counters. */
 export function useShellData() {

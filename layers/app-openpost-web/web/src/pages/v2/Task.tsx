@@ -36,6 +36,7 @@ import {
   SourceBadge,
 } from "@/v2/g3/tasks";
 import { FeedbackReportView } from "@/v2/g3/FeedbackReport";
+import { QUESTION_FIELDS, QuestionCard, type GTaskQuestion } from "@/v2/g3/Questions";
 import { TASK_LOG_FIELDS, TaskAlertBadge, TaskLog, TaskProgressPanel, taskAlert, useNow, type GTaskLogEntry } from "@/v2/g3/TaskProgress";
 import { CONNECTION_LABELS, ConfirmDialog, EmptyBlock, ErrorBlock, FORMAT_LABELS, LoadingBlock, Section, Spinner } from "@/v2/g3/ui";
 
@@ -51,6 +52,7 @@ const QUERY = `query G3Task($id: Int!) {
     publication { id name rollup scheduledAt variants { id status account { id name socialNetwork } currentRevisionNumber errorReason externalUrl } }
     events { ${EVENT_FIELDS} }
     log { ${TASK_LOG_FIELDS} }
+    questions { ${QUESTION_FIELDS} }
   }
   workers { ${WORKER_FIELDS} }
 }`;
@@ -80,6 +82,7 @@ interface Ctx {
   } | null;
   events: GReviewEvent[];
   log: GTaskLogEntry[];
+  questions: GTaskQuestion[];
 }
 
 export default function TaskPage(props: V2ServerProps) {
@@ -196,6 +199,16 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
           </div>
         )}
       </section>
+
+      {ctx.questions.length > 0 && (
+        <Section title="Вопросы агента" count={ctx.questions.length}>
+          <div className="space-y-2">
+            {[...ctx.questions].sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || b.id - a.id).map((q) => (
+              <QuestionCard key={q.id} q={q} onAnswered={onReload} />
+            ))}
+          </div>
+        </Section>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="Ход работы">

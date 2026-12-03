@@ -41,6 +41,14 @@ function objectParam(p: Params, key: string): Record<string, unknown> | undefine
   return value as Record<string, unknown>;
 }
 
+function waitParam(p: Params): number {
+  const v = p.waitSeconds;
+  if (v === undefined || v === null) return 0;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) throw invalid("waitSeconds must be 0–55");
+  return Math.min(55, n);
+}
+
 export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.claim",
@@ -78,7 +86,9 @@ export const tasksTools: IMcpTool[] = [
       "The lease lasts TASK_LEASE_SECONDS (15 min by default): report progress (or call `openpost.tasks.heartbeat`) " +
       "before `task.lockedUntil`.\n" +
       "REQUIRED: progress reporting. The context has `reporting` (howTo + suggestedStages): call `openpost.tasks.plan` " +
-      "right after claiming, then `openpost.tasks.progress` at every stage — the human sees it live on the task card.",
+      "right after claiming, then `openpost.tasks.progress` at every stage — the human sees it live on the task card.\n" +
+      "QUESTIONS to the human go through `openpost.tasks.ask` (then wait with `openpost.tasks.question`), never through " +
+      "your own chat or terminal. `questions` in the context lists earlier questions of this task with their answers.",
     inputSchema: {
       type: "object",
       properties: {
@@ -196,6 +206,75 @@ export const tasksTools: IMcpTool[] = [
         level: oneOf(p, "level", ["info", "warn", "error"] as const) ?? undefined,
         data: objectParam(p, "data") ?? null,
       });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.ask",
+    group: GROUP,
+    description:
+      "Ask the human a question about the task you hold — instead of asking in your own chat / terminal, which " +
+      "nobody watches. The question appears at once in the OpenPost UI (task card, publication editor, the bell). Give " +
+      "2–4 `options` (label + description, recommended one first) when there are clear choices; the human may also " +
+      "write their own answer (allowOther, default true). Returns the question { id, status: \"open\" }. Then wait " +
+      "for the answer with `openpost.tasks.question { questionId, waitSeconds }` (repeat while status is open; it keeps " +
+      "your lease), or go on with other parts of the work and check later. Released / lost the task? The answer comes " +
+      "in the task context (`questions`) when the task is claimed again. Ask only what you can't decide yourself.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: taskIdSchema,
+        question: { type: "string", description: "The full question, self-contained (the human may see only it)." },
+        header: { type: "string", maxLength: 64, description: "Short chip: «Слайд 6», «Обложка»." },
+        options: {
+          type: "array",
+          maxItems: 8,
+          items: {
+            type: "object",
+            properties: {
+              label: { type: "string", maxLength: 200, description: "1–5 words." },
+              description: { type: "string", description: "What this choice means." },
+            },
+            required: ["label"],
+            additionalProperties: false,
+          },
+        },
+        multiSelect: { type: "boolean", default: false, description: "Several options may be chosen." },
+        allowOther: { type: "boolean", default: true, description: "The human may write their own answer." },
+      },
+      required: ["taskId", "question"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").askQuestion(actor as AgentActor, int(p, "taskId", { required: true })!, {
+        question: str(p, "question", { required: true }),
+        header: str(p, "header", { nullable: true }),
+        options: Array.isArray(p.options) ? (p.options as Array<{ label: string; description?: string | null }>) : undefined,
+        multiSelect: bool(p, "multiSelect"),
+        allowOther: bool(p, "allowOther"),
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.question",
+    group: GROUP,
+    description:
+      "A question you asked, with the human's answer once given: status open | answered | cancelled (the task was " +
+      "closed), answer { selected: [option labels], text }. `waitSeconds` (≤ 55) waits that long for the answer " +
+      "and keeps your lease alive — call it in a loop while status is open. Report what you are waiting for with " +
+      "tasks.progress if the wait is long.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        questionId: idSchema("Question"),
+        waitSeconds: { type: "integer", minimum: 0, maximum: 55, default: 0 },
+      },
+      required: ["questionId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").getQuestion(actor, int(p, "questionId", { required: true })!, { waitSeconds: waitParam(p) });
     },
   }),
 

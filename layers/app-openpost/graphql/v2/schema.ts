@@ -311,6 +311,8 @@ type Task {
   progress: TaskProgress
   "Last sign of life from the holder (claim, heartbeat or progress)."
   lastActivityAt: String
+  "Questions of the agent waiting for a human answer."
+  openQuestionCount: Int!
 }
 
 type TaskStage {
@@ -331,12 +333,44 @@ type TaskProgress {
   updatedAt: String!
 }
 
+type TaskQuestionOption {
+  label: String!
+  description: String
+}
+
+type TaskQuestionAnswer {
+  "Chosen option labels."
+  selected: [String!]!
+  text: String
+}
+
+"A question the agent asked a human on a task."
+type TaskQuestion {
+  id: Int!
+  taskId: Int!
+  projectId: Int!
+  workerId: Int
+  header: String
+  question: String!
+  options: [TaskQuestionOption!]!
+  multiSelect: Boolean!
+  allowOther: Boolean!
+  "open | answered | cancelled"
+  status: String!
+  answer: TaskQuestionAnswer
+  answeredByUserId: Int
+  answeredAt: String
+  createdAt: String!
+  "The task it is about."
+  task: Task
+}
+
 "A line of the task's work log: lifecycle (kind status) or the agent's plan / progress."
 type TaskLogEntry {
   id: Int!
   taskId: Int!
   attempt: Int!
-  "status | plan | progress"
+  "status | plan | progress | question | answer"
   kind: String!
   "info | warn | error"
   level: String!
@@ -396,6 +430,8 @@ type TaskContext {
   publication: Publication
   "Journal entries written while working on this task."
   events: [ReviewEvent!]!
+  "Questions the agent asked on this task, with answers."
+  questions: [TaskQuestion!]!
   "The task's work log (lifecycle + the agent's progress), oldest first."
   log(limit: Int = 500): [TaskLogEntry!]!
 }
@@ -792,7 +828,7 @@ type Notification {
   id: Int!
   "Unique: review:<id> | task:<id>."
   key: String!
-  "submitted | publish_failed | published | manual_published | task_failed (an agent task failed) | task_error (the agent reported it could not do something)"
+  "submitted | publish_failed | published | manual_published | task_failed (an agent task failed) | task_error (the agent reported it could not do something) | task_question (the agent asks a human)"
   kind: String!
   createdAt: String!
   projectId: Int!
@@ -830,6 +866,8 @@ extend type Query {
 
   tasks(filter: TaskFilterInput): TaskPage!
   task(id: Int!): TaskContext!
+  "Questions of the agent (default: open ones) across accessible projects."
+  taskQuestions(projectId: Int, status: [String!]): [TaskQuestion!]!
 
   "Variants waiting for a decision, grouped by publication."
   reviewQueue(projectId: Int!, filter: ReviewQueueFilterInput): ReviewQueue!
@@ -893,6 +931,8 @@ extend type Mutation {
   "workerId null = anyone may take it."
   reassignTask(id: Int!, workerId: Int): Task!
   completeTask(id: Int!, result: JSON): Task!
+  "Answer the agent's question: chosen option labels and / or text."
+  answerTaskQuestion(id: Int!, selected: [String!], text: String): TaskQuestion!
 
   approveVariant(variantId: Int!, expectedRevisionId: Int!, comment: String): Variant!
   "comment is optional when the variant has open video notes: they go to the agent with the task."

@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { formatAgo, formatShortDateTime } from "@/v2/format";
 import { routes } from "@/v2/routes";
 import { TASK_FIELDS, useGql, type GTask, type GTaskStage } from "./api";
+import { QUESTION_FIELDS, QuestionCard, type GTaskQuestion } from "./Questions";
 
 /** No sign of life from the holder for this long → «агент молчит». */
 export const SILENT_AFTER_MIN = 10;
@@ -27,10 +28,13 @@ export function useNow(ms = 30_000): Date {
 
 const minutesSince = (iso: string | null | undefined, now: Date) => (iso ? (now.getTime() - new Date(iso).getTime()) / 60_000 : 0);
 
-export type TaskAlert = { kind: "silent" | "waiting" | "no_plan"; text: string } | null;
+export type TaskAlert = { kind: "silent" | "waiting" | "no_plan" | "question"; text: string } | null;
 
 /** Is the task stuck? Claimed and silent, or due and unclaimed for long. */
 export function taskAlert(task: GTask, now: Date): TaskAlert {
+  if (task.openQuestionCount > 0 && (task.status === "claimed" || task.status === "pending")) {
+    return { kind: "question", text: task.openQuestionCount > 1 ? `агент ждёт ответа на ${task.openQuestionCount} вопроса` : "агент ждёт вашего ответа" };
+  }
   if (task.status === "claimed") {
     const last = task.lastActivityAt ?? task.claimedAt;
     if (minutesSince(last, now) >= SILENT_AFTER_MIN) return { kind: "silent", text: `агент молчит ${formatAgo(last!, now).replace(" назад", "")}` };
@@ -263,11 +267,12 @@ export function TaskLog({ entries, workerNames, stageTitles }: { entries: GTaskL
 
 // ---- the open task of a variant (publication editor) -----------------------------------------
 
-const OPEN_TASK = `query G3OpenTask($id: Int!) { task(id: $id) { task { ${TASK_FIELDS} } } }`;
+const OPEN_TASK = `query G3OpenTask($id: Int!) { task(id: $id) { task { ${TASK_FIELDS} } questions { ${QUESTION_FIELDS} } } }`;
 
 /** «Агент работает над правками»: the variant's open task with its progress and a link to the card. */
 export function AgentWorkBanner({ taskId, projectId, compact }: { taskId: number; projectId: number; compact?: boolean }) {
-  const state = useGql<{ task: { task: GTask } }>(OPEN_TASK, { id: taskId });
+  const state = useGql<{ task: { task: GTask; questions: GTaskQuestion[] } }>(OPEN_TASK, { id: taskId });
+  const questions = (state.data?.task.questions ?? []).filter((q) => q.status === "open");
   const now = useNow();
   const task = state.data?.task.task;
   if (!task || (task.status !== "pending" && task.status !== "claimed")) return null;
@@ -283,6 +288,7 @@ export function AgentWorkBanner({ taskId, projectId, compact }: { taskId: number
           {task.progress?.percent != null && ` · ${task.progress.percent}%`}
         </span>
         {alert && <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />}
+        {questions.length > 0 && <span className="shrink-0 rounded bg-amber-500 px-1 text-[10px] font-semibold text-white">вопрос</span>}
       </a>
     );
   }
@@ -298,6 +304,9 @@ export function AgentWorkBanner({ taskId, projectId, compact }: { taskId: number
         </a>
       </div>
       <TaskProgressLine task={task} now={now} />
+      {questions.map((q) => (
+        <QuestionCard key={q.id} q={q} onAnswered={state.reload} />
+      ))}
     </div>
   );
 }

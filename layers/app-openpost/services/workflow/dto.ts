@@ -1,5 +1,6 @@
 import type { AgentTaskModel } from "../../models/AgentTask.js";
 import type { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
+import type { AgentTaskQuestionModel } from "../../models/AgentTaskQuestion.js";
 import { parseProgress } from "./progress.js";
 import type { PostVariantModel } from "../../models/PostVariant.js";
 import type { PublicationModel } from "../../models/Publication.js";
@@ -15,6 +16,7 @@ import type {
   RevisionDTO,
   TaskDTO,
   TaskLogEntryDTO,
+  TaskQuestionDTO,
   VariantDTO,
 } from "./contracts.js";
 
@@ -75,6 +77,28 @@ export function toTaskDTO(t: AgentTaskModel): TaskDTO {
     finishedAt: iso(t.finishedAt),
     progress: parseProgress(t.progress),
     lastActivityAt: iso(t.heartbeatAt ?? t.claimedAt),
+  };
+}
+
+export function toQuestionDTO(q: AgentTaskQuestionModel): TaskQuestionDTO {
+  const parse = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v);
+  const options = parse(q.options);
+  const answer = parse(q.answer);
+  return {
+    id: num(q.id),
+    taskId: num(q.taskId),
+    projectId: num(q.projectId),
+    workerId: numOrNull(q.workerId),
+    header: q.header ?? null,
+    question: q.question,
+    options: Array.isArray(options) ? options : [],
+    multiSelect: !!q.multiSelect,
+    allowOther: !!q.allowOther,
+    status: q.status,
+    answer: answer && typeof answer === "object" ? answer : null,
+    answeredByUserId: numOrNull(q.answeredByUserId),
+    answeredAt: iso(q.answeredAt),
+    createdAt: iso(q.createdAt)!,
   };
 }
 

@@ -7,7 +7,7 @@ import { WORKFLOW_GUIDE } from "../../mcp/tools/overview.js";
 import { resetServices, setServices } from "../../services/registry.js";
 import { createWorkerKeys } from "../../services/workerKeys.js";
 import { createProjectAccess } from "../../services/workflow/access.js";
-import type { AgentActor, TaskContext, TaskDTO, TaskLogEntryDTO, UserActor, WorkflowService } from "../../services/workflow/contracts.js";
+import type { AgentActor, TaskContext, TaskDTO, TaskLogEntryDTO, TaskQuestionDTO, UserActor, WorkflowService } from "../../services/workflow/contracts.js";
 import type { TaskProgress } from "../../services/workflow/progress.js";
 import { createWorkflowService } from "../../services/workflow/WorkflowServiceImpl.js";
 import { call, callError, fakeScheduler, serverWithTools } from "./helpers.js";
@@ -117,6 +117,57 @@ describe("task progress: the agent plans its stages and reports them", () => {
       (await callError(server, agent, "openpost.tasks.plan", { taskId: task.id, message: "x", stages: [{ key: "a", title: "A" }, { key: "A", title: "B" }] })).message,
     ).toMatch(/^VALIDATION:.*repeated/);
     expect((await callError(server, other, "openpost.tasks.progress", { taskId: task.id, message: "hi" })).message).toMatch(/^LEASE_LOST:/);
+  });
+
+  it("questions: the agent asks, the human answers in OpenPost, the agent gets the answer", async () => {
+    const task = await workflow.createTask(user, { projectId, type: "generate", title: "Слайды", accountIds: [accountId] });
+    const ctx = (await call(server, agent, "openpost.tasks.claim")) as TaskContext;
+    expect(ctx.task.id).toBe(task.id);
+    expect(ctx.questions).toEqual([]);
+
+    const q = (await call(server, agent, "openpost.tasks.ask", {
+      taskId: task.id,
+      header: "Слайд 6",
+      question: "Как показать, что настроек скидки несколько?",
+      options: [
+        { label: "Чек-лист", description: "3–4 пункта с галочками" },
+        { label: "Галочки к карточке" },
+        { label: "Сам опишу" },
+      ],
+    })) as TaskQuestionDTO;
+    expect(q).toMatchObject({ status: "open", header: "Слайд 6", multiSelect: false, allowOther: true });
+    expect(q.options[0]).toEqual({ label: "Чек-лист", description: "3–4 пункта с галочками" });
+
+    // nothing yet: a short wait returns the open question
+    expect(((await call(server, agent, "openpost.tasks.question", { questionId: q.id, waitSeconds: 0 })) as TaskQuestionDTO).status).toBe("open");
+    expect((await workflow.listQuestions(user, { projectId, status: ["open"] })).map((x) => x.id)).toEqual([q.id]);
+
+    // validation of the human's answer
+    await expect(workflow.answerQuestion(user, q.id, { selected: ["Нет такого"] })).rejects.toThrow(/Unknown option/);
+    await expect(workflow.answerQuestion(user, q.id, { selected: ["Чек-лист", "Сам опишу"] })).rejects.toThrow(/one option/);
+    await expect(workflow.answerQuestion(user, q.id, {})).rejects.toThrow(/Choose an option/);
+
+    // the agent waits; the human answers meanwhile
+    const waiting = call(server, agent, "openpost.tasks.question", { questionId: q.id, waitSeconds: 5 }) as Promise<TaskQuestionDTO>;
+    await new Promise((r) => setTimeout(r, 200));
+    await workflow.answerQuestion(user, q.id, { selected: ["Чек-лист"], text: "зелёные галочки, как в сцене 5" });
+    const answered = await waiting;
+    expect(answered).toMatchObject({ status: "answered", answer: { selected: ["Чек-лист"], text: "зелёные галочки, как в сцене 5" } });
+    await expect(workflow.answerQuestion(user, q.id, { text: "ещё раз" })).rejects.toThrow(/already answered/);
+
+    // the answer comes with the task context too, and both are in the log
+    const again = (await call(server, agent, "openpost.tasks.get", { taskId: task.id })) as TaskContext;
+    expect(again.questions[0].answer?.selected).toEqual(["Чек-лист"]);
+    const kinds = (await workflow.listTaskLog(user, task.id)).map((e) => e.kind);
+    expect(kinds).toContain("question");
+    expect(kinds).toContain("answer");
+
+    // an open question is cancelled when the task closes; only the holder may ask
+    const open = (await call(server, agent, "openpost.tasks.ask", { taskId: task.id, question: "Цвет фона?" })) as TaskQuestionDTO;
+    expect(open.allowOther).toBe(true);
+    expect((await callError(server, other, "openpost.tasks.ask", { taskId: task.id, question: "?" })).message).toMatch(/^LEASE_LOST:/);
+    await call(server, agent, "openpost.tasks.complete", { taskId: task.id });
+    expect((await workflow.getQuestion(user, open.id)).status).toBe("cancelled");
   });
 
   it("finishing logs the lifecycle; a new claim starts with an empty plan", async () => {

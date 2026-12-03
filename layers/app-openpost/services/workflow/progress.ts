@@ -257,7 +257,7 @@ export function isVideoTask(payload: Record<string, unknown>, variantFormat: str
 export interface ReportingInstructions {
   required: true;
   howTo: string;
-  tools: { plan: string; progress: string; log: string };
+  tools: { plan: string; progress: string; log: string; ask: string; question: string };
   suggestedStages: StageInput[];
 }
 
@@ -271,9 +271,10 @@ export function reportingInstructions(type: TaskType, opts: { video?: boolean; i
       "stage, message } (the previous stage is closed for you); for long stages report again every few minutes with " +
       "what is happening and percent. 3) Problems: progress with level warn/error; a stage you drop: stageStatus " +
       "skipped. Could not do something (generation failed, a note you must decline)? progress with level error — the " +
-      "human gets a bell notification. progress also extends the lease like heartbeat. Then finish the task as usual (complete / submit / " +
+      "human gets a bell notification. Need a decision from the human? openpost.tasks.ask (never your own chat), then " +
+      "openpost.tasks.question { questionId, waitSeconds } until answered. progress also extends the lease like heartbeat. Then finish the task as usual (complete / submit / " +
       "publish.*). A task without a plan and progress shows up to the human as «агент молчит».",
-    tools: { plan: "openpost.tasks.plan", progress: "openpost.tasks.progress", log: "openpost.tasks.log" },
+    tools: { plan: "openpost.tasks.plan", progress: "openpost.tasks.progress", log: "openpost.tasks.log", ask: "openpost.tasks.ask", question: "openpost.tasks.question" },
     suggestedStages: suggestedStages(type, opts),
   };
 }

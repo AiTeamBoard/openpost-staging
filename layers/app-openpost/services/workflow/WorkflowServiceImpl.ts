@@ -2,6 +2,7 @@ import { Op, literal, type Transaction, type WhereOptions } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentTaskLogModel, type TaskLogKind, type TaskLogLevel } from "../../models/AgentTaskLog.js";
+import { AgentTaskQuestionModel, type QuestionOption } from "../../models/AgentTaskQuestion.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
@@ -38,6 +39,7 @@ import {
   type Actor,
   type AgentActor,
   type CreatePublicationInput,
+  type AskQuestionInput,
   type CreateTaskInput,
   type ProjectAccess,
   type PublicationDTO,
@@ -60,6 +62,7 @@ import {
   toPublicationDTO,
   toRevisionDTO,
   toTaskDTO,
+  toQuestionDTO,
   toTaskLogDTO,
   toVariantDTO,
 } from "./dto.js";
@@ -592,6 +595,52 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     };
     const [message, level] = messages[event] ?? [`Статус: ${event}${why}`, "info"];
     await appendLog(t, task, actor, { kind: "status", stage: event, message, level });
+    // A closed task asks nothing any more (a task back in the queue keeps its questions).
+    if (event === "done" || event === "failed" || event === "cancelled") {
+      await AgentTaskQuestionModel.update({ status: "cancelled" }, { where: { taskId: task.id, status: "open" }, transaction: t });
+    }
+  }
+
+  function cleanQuestion(input: AskQuestionInput) {
+    const question = nonEmpty(input?.question, "question");
+    if (question.length > 4000) throw validation("question is longer than 4000 characters", { field: "question" });
+    const header = typeof input.header === "string" && input.header.trim() ? input.header.trim().slice(0, 64) : null;
+    const raw = input.options ?? [];
+    if (!Array.isArray(raw)) throw validation("options must be an array", { field: "options" });
+    if (raw.length > 8) throw validation("at most 8 options", { field: "options" });
+    const seen = new Set<string>();
+    const options: QuestionOption[] = raw.map((o, i) => {
+      const label = nonEmpty(o?.label, `options[${i}].label`).slice(0, 200);
+      if (seen.has(label)) throw validation(`option «${label}» is repeated`, { field: "options" });
+      seen.add(label);
+      const description = typeof o?.description === "string" && o.description.trim() ? o.description.trim().slice(0, 1000) : null;
+      return { label, description };
+    });
+    return {
+      question,
+      header,
+      options,
+      multiSelect: options.length > 0 && input.multiSelect === true,
+      // Without options the human can only write.
+      allowOther: options.length === 0 || input.allowOther !== false,
+    };
+  }
+
+  async function loadQuestion(actor: Actor, questionId: number) {
+    const q = await AgentTaskQuestionModel.findByPk(questionId);
+    if (!q) throw notFound("Question");
+    try {
+      await loadTask(actor, num(q.taskId));
+    } catch (e) {
+      if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Question");
+      throw e;
+    }
+    return q;
+  }
+
+  async function questionsOf(taskId: number) {
+    const rows = await AgentTaskQuestionModel.findAll({ where: { taskId }, order: [["id", "ASC"]] });
+    return rows.map(toQuestionDTO);
   }
 
   async function accountName(accountId: number | null, t?: Transaction) {
@@ -980,6 +1029,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       lastFeedback,
       // Open edits + the ones this task was given (another platform's task may have answered a shared one).
       videoNotes,
+      questions: await questionsOf(num(task.id)),
       // With review notes, what they are on decides (a cover on a YouTube variant is still a picture).
       reporting: reportingInstructions(
         task.type,
@@ -1206,6 +1256,95 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         });
         return { lockedUntil: lockedUntil.toISOString(), progress };
       });
+    },
+
+    async askQuestion(actor, taskId, input) {
+      assertAgent(actor);
+      const q = cleanQuestion(input);
+      const row = await runTx(async (t) => {
+        const task = await loadTask(actor, taskId, t);
+        assertHolder(actor, task);
+        const now = clock();
+        await AgentTaskModel.update(
+          { lockedUntil: leaseUntil(now), heartbeatAt: now },
+          { where: { id: task.id, status: "claimed", workerId: actor.workerId }, transaction: t },
+        );
+        const row = await AgentTaskQuestionModel.create(
+          { taskId: task.id, projectId: task.projectId, workerId: actor.workerId, ...q, status: "open" },
+          { transaction: t },
+        );
+        await appendLog(t, task, actor, {
+          kind: "question",
+          level: "warn",
+          message: `Вопрос: ${q.question}`,
+          data: { questionId: num(row.id), options: q.options.map((o) => o.label) },
+        });
+        return row;
+      });
+      return toQuestionDTO(row);
+    },
+
+    async getQuestion(actor, questionId, opts = {}) {
+      let q = await loadQuestion(actor, questionId);
+      const wait = Math.min(Math.max(Number(opts.waitSeconds) || 0, 0), 55);
+      const until = Date.now() + wait * 1000;
+      while (q.status === "open" && Date.now() < until) {
+        if (actor.type === "agent") {
+          // Waiting for a human is work: keep the lease.
+          const now = clock();
+          await AgentTaskModel.update(
+            { lockedUntil: leaseUntil(now), heartbeatAt: now },
+            { where: { id: q.taskId, status: "claimed", workerId: actor.workerId } },
+          );
+        }
+        await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(50, until - Date.now()))));
+        q = (await AgentTaskQuestionModel.findByPk(questionId))!;
+      }
+      return toQuestionDTO(q);
+    },
+
+    async listQuestions(actor, filter = {}) {
+      const scope = await scopeOf(actor);
+      const where: Record<string | symbol, unknown> = {};
+      if (filter.taskId != null) {
+        const task = await loadTask(actor, filter.taskId);
+        where.taskId = task.id;
+      } else if (filter.projectId != null) {
+        if (scope && !scope.includes(Number(filter.projectId))) return [];
+        where.projectId = Number(filter.projectId);
+      } else if (scope) {
+        where.projectId = { [Op.in]: scope };
+      }
+      if (filter.status?.length) where.status = { [Op.in]: filter.status };
+      const rows = await AgentTaskQuestionModel.findAll({ where, order: [["id", "ASC"]], limit: 500 });
+      return rows.map(toQuestionDTO);
+    },
+
+    async answerQuestion(actor, questionId, raw) {
+      assertHuman(actor);
+      const row = await runTx(async (t) => {
+        const q = await loadQuestion(actor, questionId);
+        await q.reload({ transaction: t, lock: t.LOCK.UPDATE });
+        if (q.status !== "open") throw new WorkflowError("CONFLICT", q.status === "answered" ? "The question is already answered" : "The task is closed: the question is no longer asked");
+        const dto = toQuestionDTO(q);
+        const labels = new Set(dto.options.map((o) => o.label));
+        const selected = [...new Set((raw?.selected ?? []).map((x) => String(x)))];
+        for (const label of selected) if (!labels.has(label)) throw validation(`Unknown option «${label}»`, { field: "selected" });
+        if (!dto.multiSelect && selected.length > 1) throw validation("Choose one option", { field: "selected" });
+        const text = typeof raw?.text === "string" && raw.text.trim() ? raw.text.trim().slice(0, 4000) : null;
+        if (!selected.length && !text) throw validation("Choose an option or write an answer", { field: "selected" });
+        if (!selected.length && !dto.allowOther) throw validation("Choose one of the options", { field: "selected" });
+        q.set({ status: "answered", answer: { selected, text }, answeredByUserId: actor.userId, answeredAt: clock() });
+        await q.save({ transaction: t });
+        const task = (await AgentTaskModel.findByPk(q.taskId, { transaction: t }))!;
+        await appendLog(t, task, actor, {
+          kind: "answer",
+          message: `Ответ: ${[selected.join(", "), text].filter(Boolean).join(" — ")}`,
+          data: { questionId: num(q.id) },
+        });
+        return q;
+      });
+      return toQuestionDTO(row);
     },
 
     async listTaskLog(actor, taskId, opts = {}) {

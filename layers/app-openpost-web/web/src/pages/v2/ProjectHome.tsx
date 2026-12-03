@@ -1,6 +1,7 @@
 /* 3. Главная проекта (UI-v2 §3). Route /p/:projectId */
 import * as React from "react";
 import { TaskProgressLine } from "@/v2/g3/TaskProgress";
+import { QUESTION_FIELDS, QuestionCard, type GTaskQuestion } from "@/v2/g3/Questions";
 import { AlertTriangle, ArrowRight, CalendarClock, Clock, Loader2, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -50,10 +51,12 @@ const QUERY = `query G3Home($projectId: Int!) {
   topics(projectId: $projectId) { id name color prompt expectedOutput formats }
   postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
   notifications(projectId: $projectId, limit: 10) { ${NOTIFICATION_FIELDS} }
+  questions: taskQuestions(projectId: $projectId) { ${QUESTION_FIELDS} task { id title projectId } }
   workers { ${WORKER_FIELDS} }
 }`;
 
 interface HomeData {
+  questions: GTaskQuestion[];
   project: {
     id: number;
     name: string;
@@ -133,6 +136,13 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
   return (
     <div className="space-y-4">
       {error && <ErrorBlock message={error} onRetry={onReload} />}
+      {d.questions.length > 0 && (
+        <section aria-label="Вопросы агента" className="space-y-2">
+          {d.questions.map((q) => (
+            <QuestionCard key={q.id} q={q} showTask onAnswered={onReload} />
+          ))}
+        </section>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Counter label="Заданий в работе" value={c.tasksOpen} href={routes.tasks(projectId) + "?status=open"} />
         <Counter label="Ждут согласования" value={c.pendingReview} href={routes.review(projectId)} tone={c.pendingReview ? "warning" : undefined} />

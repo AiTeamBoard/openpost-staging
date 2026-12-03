@@ -2,8 +2,11 @@ import { AutoIncrement, BelongsTo, Column, DataType, Default, ForeignKey, Model,
 import type { ActorType } from "./enums.js";
 import { AgentTaskModel } from "./AgentTask.js";
 
-/** status — written by OpenPost (created, claimed, done, failed…); plan / progress — reported by the agent. */
-export const TASK_LOG_KINDS = ["status", "plan", "progress"] as const;
+/**
+ * status — written by OpenPost (created, claimed, done, failed…); plan / progress — reported by the agent;
+ * question — the agent asked a human; answer — the human answered.
+ */
+export const TASK_LOG_KINDS = ["status", "plan", "progress", "question", "answer"] as const;
 export type TaskLogKind = (typeof TASK_LOG_KINDS)[number];
 
 export const TASK_LOG_LEVELS = ["info", "warn", "error"] as const;

@@ -3,6 +3,7 @@ import { AccountModel } from "../../models/Account.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
+import { AgentTaskQuestionModel } from "../../models/AgentTaskQuestion.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { PublicationModel } from "../../models/Publication.js";
@@ -22,7 +23,7 @@ import { isVariantFormat } from "../../services/formats.js";
 import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
 import { findPostType, postTypeSnapshot } from "../../services/postTypes.js";
 import { notFound, type CreateTaskInput, type PublicationDTO, type RevisionDTO, type TaskContext, type TaskDTO, type UserActor, type VariantDTO } from "../../services/workflow/contracts.js";
-import { iso, num, numOrNull, toEventDTO, toRevisionDTO } from "../../services/workflow/dto.js";
+import { iso, num, numOrNull, toEventDTO, toRevisionDTO, toTaskDTO } from "../../services/workflow/dto.js";
 import { variantDTOsFor } from "../../services/workflow/WorkflowServiceImpl.js";
 import {
   authed,
@@ -108,7 +109,7 @@ function page(args: { limit?: unknown; offset?: unknown }, def = 50, max = 500) 
 
 const REVIEW_NOTIFICATION_KINDS = ["submitted", "publish_failed", "published", "manual_published"] as const satisfies readonly ReviewAction[];
 /** From the task work log: task_failed — a task ended as failed; task_error — the agent reported it could not do something. */
-const TASK_NOTIFICATION_KINDS = ["task_failed", "task_error"] as const;
+const TASK_NOTIFICATION_KINDS = ["task_failed", "task_error", "task_question"] as const;
 const NOTIFICATION_KINDS = [...REVIEW_NOTIFICATION_KINDS, ...TASK_NOTIFICATION_KINDS] as const;
 /** Publish/verify failures already come as publish_failed (on the post). */
 const PUBLISH_TASKS = ["publish", "verify"];
@@ -129,6 +130,12 @@ export const contentQueries: Record<string, Resolver> = {
   }),
 
   task: authed((actor, args) => wf().getTask(actor, id(args.id))),
+  taskQuestions: authed((actor, args) =>
+    wf().listQuestions(actor, {
+      projectId: optId(args.projectId, "projectId") ?? undefined,
+      status: listOf(args.status, ["open", "answered", "cancelled"] as const, "status") ?? ["open"],
+    }),
+  ),
 
   reviewQueue: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
@@ -293,9 +300,10 @@ export const contentQueries: Record<string, Resolver> = {
 /** Bell items from the task work log: failed tasks and the agent's error reports. */
 async function taskNotifications(kinds: string[], scope: number[] | null, since: Date | null | undefined, limit: number) {
   const or: Record<string, unknown>[] = [];
-  if (kinds.includes("task_failed")) or.push({ kind: "status", stage: "failed" });
-  if (kinds.includes("task_error")) or.push({ kind: { [Op.in]: ["progress", "plan"] } });
-  const where: Record<string | symbol, unknown> = { level: "error", [Op.or]: or };
+  if (kinds.includes("task_failed")) or.push({ kind: "status", stage: "failed", level: "error" });
+  if (kinds.includes("task_error")) or.push({ kind: { [Op.in]: ["progress", "plan"] }, level: "error" });
+  if (kinds.includes("task_question")) or.push({ kind: "question" });
+  const where: Record<string | symbol, unknown> = { [Op.or]: or };
   if (scope) where.projectId = { [Op.in]: scope };
   if (since) where.createdAt = { [Op.gt]: since };
   const logs = await AgentTaskLogModel.findAll({ where, order: [["id", "DESC"]], limit: limit * 2 });
@@ -321,6 +329,7 @@ async function taskNotifications(kinds: string[], scope: number[] | null, since:
     const task = taskOf.get(num(log.taskId));
     if (!task) continue;
     const failed = log.kind === "status";
+    const question = log.kind === "question";
     if (failed && PUBLISH_TASKS.includes(task.type)) continue;
     const variant = task.variantId != null ? variantOf.get(num(task.variantId)) : undefined;
     const publication = variant?.publication ?? (task.publicationId != null ? pubOf.get(num(task.publicationId)) : undefined);
@@ -329,7 +338,7 @@ async function taskNotifications(kinds: string[], scope: number[] | null, since:
       key: `task:${num(log.id)}`,
       taskId: num(task.id),
       taskTitle: task.title,
-      kind: failed ? "task_failed" : "task_error",
+      kind: question ? "task_question" : failed ? "task_failed" : "task_error",
       createdAt: iso(log.createdAt)!,
       projectId: num(task.projectId),
       publicationId: publication ? num(publication.id) : null,
@@ -338,7 +347,7 @@ async function taskNotifications(kinds: string[], scope: number[] | null, since:
       accountId: variant ? numOrNull(variant.accountId) : null,
       accountName: variant?.account?.name ?? null,
       socialNetwork: variant?.account?.socialNetwork ?? null,
-      comment: log.message,
+      comment: question ? log.message.replace(/^Вопрос: /, "") : log.message,
       actorType: log.actorType,
     });
   }
@@ -392,6 +401,11 @@ export const contentMutations: Record<string, Resolver> = {
   }),
 
   cancelTask: authed((actor, args) => wf().cancelTask(actor, id(args.id))),
+  answerTaskQuestion: authed((actor, args) => {
+    if (actor.type !== "user") throw notFound("Question");
+    const selected = Array.isArray(args.selected) ? (args.selected as unknown[]).map(String) : [];
+    return wf().answerQuestion(actor, id(args.id), { selected, text: typeof args.text === "string" ? args.text : null });
+  }),
   reassignTask: authed((actor, args) => wf().reassignTask(actor, id(args.id), optId(args.workerId, "workerId") ?? null)),
   completeTask: authed((actor, args) => {
     const result = args.result;
@@ -516,11 +530,19 @@ async function mediaOf(mediaIds: number[], projectId?: number) {
 export const contentTypes: Record<string, Record<string, Resolver>> = {
   Task: {
     source: (t: TaskDTO) => (t.planId != null ? "plan" : ["revise", "publish", "verify", "unschedule", "check_feedback"].includes(t.type) ? "auto" : "human"),
+    openQuestionCount: authed((_actor, _args, t: TaskDTO) => AgentTaskQuestionModel.count({ where: { taskId: t.id, status: "open" } })),
     workerName: authed(async (_actor, _args, t: TaskDTO, context) => {
       const workerId = t.workerId ?? t.assignedWorkerId;
       if (workerId == null) return null;
       const row = await memo(context, `worker:${workerId}`, () => AgentWorkerModel.findByPk(workerId, { attributes: ["id", "name"] }));
       return row?.name ?? null;
+    }),
+  },
+
+  TaskQuestion: {
+    task: authed(async (_actor, _args, q: { taskId: number }) => {
+      const row = await AgentTaskModel.findByPk(q.taskId);
+      return row ? toTaskDTO(row) : null;
     }),
   },
 

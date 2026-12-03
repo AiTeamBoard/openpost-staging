@@ -32,6 +32,7 @@ import type { Readable } from "node:stream";
 import type { RevisionVideo } from "../../models/VariantRevision.js";
 import type { VideoNoteDTO } from "../video/notes.js";
 import type { TaskLogKind, TaskLogLevel } from "../../models/AgentTaskLog.js";
+import type { QuestionAnswer, QuestionOption, QuestionStatus } from "../../models/AgentTaskQuestion.js";
 import type { ProgressInput, ReportingInstructions, TaskProgress } from "./progress.js";
 
 // ---- actors ------------------------------------------------------------------------------
@@ -252,6 +253,34 @@ export interface TaskDTO {
   lastActivityAt: string | null;
 }
 
+/** A question the agent asked a human on a task. */
+export interface TaskQuestionDTO {
+  id: number;
+  taskId: number;
+  projectId: number;
+  workerId: number | null;
+  header: string | null;
+  question: string;
+  options: QuestionOption[];
+  multiSelect: boolean;
+  /** The human may write their own answer (or a note to a chosen option). */
+  allowOther: boolean;
+  /** open (waiting for a human) | answered | cancelled (the task closed unanswered). */
+  status: QuestionStatus;
+  answer: QuestionAnswer | null;
+  answeredByUserId: number | null;
+  answeredAt: string | null;
+  createdAt: string;
+}
+
+export interface AskQuestionInput {
+  question: string;
+  header?: string | null;
+  options?: Array<{ label: string; description?: string | null }>;
+  multiSelect?: boolean;
+  allowOther?: boolean;
+}
+
 /** One line of the task's work log (agent_task_logs). */
 export interface TaskLogEntryDTO {
   id: number;
@@ -303,6 +332,8 @@ export interface TaskContext {
   videoNotes: VideoNoteDTO[];
   /** You must report progress: how, with which tools, and a suggested stage plan. */
   reporting: ReportingInstructions;
+  /** Questions asked on this task (any attempt) with the human's answers. */
+  questions: TaskQuestionDTO[];
 }
 
 export interface CreateTaskInput {
@@ -414,6 +445,16 @@ export interface WorkflowService {
   heartbeat(actor: AgentActor, taskId: number): Promise<{ lockedUntil: string }>;
   /** The holder plans stages / reports a step. Appends to the log and extends the lease like heartbeat. */
   reportProgress(actor: AgentActor, taskId: number, input: ProgressInput): Promise<{ lockedUntil: string; progress: TaskProgress }>;
+  /** The holder asks a human a question (shown in the UI and the bell). */
+  askQuestion(actor: AgentActor, taskId: number, input: AskQuestionInput): Promise<TaskQuestionDTO>;
+  /**
+   * A question with its answer. `waitSeconds` > 0: wait up to that long for the answer (long poll);
+   * the holder's lease is extended meanwhile.
+   */
+  getQuestion(actor: Actor, questionId: number, opts?: { waitSeconds?: number }): Promise<TaskQuestionDTO>;
+  listQuestions(actor: Actor, filter: { taskId?: number; projectId?: number; status?: QuestionStatus[] }): Promise<TaskQuestionDTO[]>;
+  /** Human only: choose options and / or write an answer. */
+  answerQuestion(actor: UserActor, questionId: number, answer: { selected?: string[]; text?: string | null }): Promise<TaskQuestionDTO>;
   /** The task's work log, oldest first; `afterId` for polling new lines. */
   listTaskLog(actor: Actor, taskId: number, opts?: { afterId?: number; limit?: number }): Promise<TaskLogEntryDTO[]>;
   completeTask(actor: Actor, taskId: number, result?: Record<string, unknown>): Promise<TaskDTO>;

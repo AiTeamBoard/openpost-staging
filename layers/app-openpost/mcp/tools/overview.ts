@@ -97,6 +97,12 @@ The human sees the task card with your stages as a checklist, a progress bar, th
 - \`progress\` and \`plan\` extend the lease like heartbeat. \`openpost.tasks.log\` shows the log, including earlier attempts — continue from where a previous attempt stopped.
 - Then finish the task as usual (complete / submit / publish.*); OpenPost logs that itself.
 
+## Questions to the human
+- Never ask in your own chat or terminal: nobody watches it. Ask with \`openpost.tasks.ask\` { taskId, question, header?, options?: [{ label, description }], multiSelect?, allowOther? } — it shows up at once in the OpenPost UI and the bell.
+- Then \`openpost.tasks.question\` { questionId, waitSeconds: 55 } in a loop until \`status\` is \`answered\` (answer: { selected: [labels], text }). Waiting keeps your lease. \`cancelled\` = the task was closed.
+- You may continue other stages meanwhile. If you lost or released the task, the answer comes with the task next time (\`questions\` in the claim context).
+- Ask only what you can't decide from the brief, project/topic prompts and the review notes.
+
 ## Uploading media (never in JSON)
 1. \`openpost.content.media.uploadSlot\` { projectId, name, mimeType, size } → { mediaId, uploadUrl, maxBytes, expiresAt }.
 2. HTTP \`PUT <OpenPost host><uploadUrl>\` with headers \`Authorization: Bearer <your key>\` and \`Content-Type: <mimeType>\`, raw bytes as body:

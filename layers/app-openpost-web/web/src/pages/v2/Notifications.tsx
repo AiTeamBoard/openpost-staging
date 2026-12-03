@@ -1,6 +1,6 @@
 /* 18. Уведомления — полная лента (UI-v2 §18). Route /p/:projectId/notifications (?all=1 — все проекты) */
 import * as React from "react";
-import { AlertTriangle, Bot, CheckCircle2, Hand, Hourglass, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Hand, HelpCircle, Hourglass, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { NetworkIcon, TONE_BADGE_CLASSES } from "@/components/v2";
@@ -23,6 +23,7 @@ const KIND_META: Record<string, { icon: LucideIcon; tone: Tone }> = {
   manual_published: { icon: Hand, tone: "published" },
   task_failed: { icon: AlertTriangle, tone: "danger" },
   task_error: { icon: Bot, tone: "danger" },
+  task_question: { icon: HelpCircle, tone: "warning" },
 };
 const KINDS = Object.keys(NOTIFICATION_KIND_LABELS);
 const STEP = 50;
