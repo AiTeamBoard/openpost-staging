@@ -7,6 +7,7 @@ import * as React from "react";
 import { ArrowLeft, CalendarClock, Clapperboard, History as HistoryIcon, Loader2, MessageSquare, Plus, Eye, Image as ImageIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,7 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ApprovalBar, FormatBadge, NetworkIcon, PostPreviewPanel, VariantStatusBadge, VideoEditsContext } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
-import { networkMeta } from "@/v2/networks";
+import { networkMeta, languageLabel } from "@/v2/networks";
 import { routes } from "@/v2/routes";
 import { ACTOR_LABELS } from "@/v2/statuses";
 import type { PreviewMode } from "@/v2/types";
@@ -367,16 +368,26 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         accounts={freeAccounts}
         initial={variant ? drafts[variant.id]?.value ?? baseOf(variant) : { title: "", content: "", mediaIds: [] }}
         initialFormat={variant?.format ?? "post"}
-        onAdd={async (input) => {
+        sourceName={variant ? label(variant) : ""}
+        sourceLanguage={variant?.account?.language ?? null}
+        onAdd={async ({ adaptComment, ...input }) => {
           let newId = 0;
           await act(
             async () => {
               const r = await mutations.addVariant({ publicationId: pub.id, ...input });
               newId = r.id;
             },
-            { success: "Площадка добавлена" },
+            { success: adaptComment ? undefined : "Площадка добавлена" },
           );
-          if (newId) setActiveId(newId);
+          if (!newId) return;
+          setActiveId(newId);
+          if (!adaptComment) return;
+          // The variant already exists here, so a failure must not keep the dialog open for a retry.
+          try {
+            await act(() => mutations.requestChanges(newId, adaptComment), { select: newId, success: "Площадка добавлена, адаптация отправлена агенту" });
+          } catch (e) {
+            toast.error(`Площадка добавлена, но задание на адаптацию не отправлено: ${errorMessage(e)}`);
+          }
         }}
       />
     </div>
@@ -854,12 +865,39 @@ function ScheduleControl({
 
 // ---- add variant -------------------------------------------------------------------------
 
+/** Frame the agent can remake the copied media into. */
+const REFRAMES: Record<string, string> = {
+  "9:16": "Вертикальный 9:16",
+  "16:9": "Горизонтальный 16:9",
+  "1:1": "Квадрат 1:1",
+  "4:5": "Вертикальный 4:5",
+};
+
+/** Task text for the agent: translate, reframe and/or follow the human's note on the copy of the source variant. */
+function adaptTask(sourceName: string, language: string | null, frame: string, note: string): string | null {
+  if (!language && !frame && !note) return null;
+  return [
+    `Основа — вариант «${sourceName}», его текст и медиа скопированы сюда.`,
+    language &&
+      `Адаптируй под аудиторию площадки, язык: ${languageLabel(language)} (${language}). Адаптировать нужно всё: заголовок, текст, хэштеги, а в видео и на картинках — речь (переозвучить), субтитры и надписи. Ничего на исходном языке остаться не должно. Это адаптация, а не дословный перевод.`,
+    frame &&
+      `Переделай видео и картинки в кадр ${frame}. Перекомпонуй кадр, субтитры и надписи под новые пропорции: не растягивай, не обрезай важное и не добавляй чёрные поля.`,
+    (language || frame) && "Замени медиа на переделанные.",
+    "Если что-то сделать не получается, спроси, а не отправляй как есть.",
+    note && `\n\nПожелания человека (учесть обязательно):\n${note}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function AddVariantDialog({
   open,
   onOpenChange,
   accounts,
   initial,
   initialFormat,
+  sourceName,
+  sourceLanguage,
   onAdd,
 }: {
   open: boolean;
@@ -868,7 +906,10 @@ function AddVariantDialog({
   initial: DraftContent;
   /** The open tab's format: kept when the new platform has it. */
   initialFormat: VariantFormat;
-  onAdd: (input: { accountId: number; content: string; title: string | null; mediaIds: number[]; submit: boolean; format: VariantFormat }) => Promise<void>;
+  /** The open tab: what an adaptation starts from. */
+  sourceName: string;
+  sourceLanguage: string | null;
+  onAdd: (input: { accountId: number; content: string; title: string | null; mediaIds: number[]; submit: boolean; format: VariantFormat; adaptComment: string | null }) => Promise<void>;
 }) {
   const [accountId, setAccountId] = React.useState<number | null>(null);
   const account = accounts.find((a) => a.id === accountId) ?? null;
@@ -880,6 +921,16 @@ function AddVariantDialog({
   }, [accountId, initialFormat]);
   const [copy, setCopy] = React.useState(true);
   const [submit, setSubmit] = React.useState(false);
+  const [adapt, setAdapt] = React.useState(false);
+  const language = account?.language ?? null;
+  const [frame, setFrame] = React.useState("");
+  const [note, setNote] = React.useState("");
+  const hasMedia = initial.mediaIds.length > 0;
+  const hasTask = adapt || (hasMedia && !!frame) || !!note.trim();
+  // On by default when the platform speaks another language than the open tab.
+  React.useEffect(() => {
+    setAdapt(open && !!language && language !== sourceLanguage);
+  }, [open, accountId, language, sourceLanguage]);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -888,13 +939,15 @@ function AddVariantDialog({
       setAccountId(accounts[0]?.id ?? null);
       setCopy(true);
       setSubmit(false);
+      setFrame("");
+      setNote("");
       setError(null);
     }
   }, [open, accounts]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         <form
           className="grid gap-4"
           onSubmit={async (e) => {
@@ -903,13 +956,17 @@ function AddVariantDialog({
             setBusy(true);
             setError(null);
             try {
+              const task = adaptTask(sourceName, adapt ? language : null, hasMedia ? frame : "", note.trim());
+              const copied = copy || !!task;
               await onAdd({
                 accountId,
-                content: copy ? initial.content : "",
-                title: copy && initial.title.trim() ? initial.title : null,
-                mediaIds: copy ? initial.mediaIds : [],
-                submit,
+                content: copied ? initial.content : "",
+                title: copied && initial.title.trim() ? initial.title : null,
+                mediaIds: copied ? initial.mediaIds : [],
+                // Only a variant on review can be sent to the agent.
+                submit: submit || !!task,
                 format,
+                adaptComment: task,
               });
               onOpenChange(false);
             } catch (err) {
@@ -951,13 +1008,53 @@ function AddVariantDialog({
             </div>
           )}
           <div className="flex items-center gap-2">
-            <Checkbox id="add-variant-copy" checked={copy} onCheckedChange={(v) => setCopy(v === true)} />
+            <Checkbox id="add-variant-copy" checked={copy || hasTask} disabled={hasTask} onCheckedChange={(v) => setCopy(v === true)} />
             <Label htmlFor="add-variant-copy">Скопировать текст и медиа из текущей вкладки</Label>
           </div>
           <div className="flex items-center gap-2">
-            <Checkbox id="add-variant-submit" checked={submit} onCheckedChange={(v) => setSubmit(v === true)} />
+            <Checkbox id="add-variant-submit" checked={submit || hasTask} disabled={hasTask} onCheckedChange={(v) => setSubmit(v === true)} />
             <Label htmlFor="add-variant-submit">Сразу отправить на согласование</Label>
           </div>
+          {account && (
+            <div className="grid gap-1">
+              <div className="flex items-center gap-2">
+                <Checkbox id="add-variant-adapt" checked={adapt} disabled={!language} onCheckedChange={(v) => setAdapt(v === true)} />
+                <Label htmlFor="add-variant-adapt">Адаптировать на язык площадки{language ? ` (${languageLabel(language)})` : ""}</Label>
+              </div>
+              <p className="pl-6 text-xs text-muted-foreground">
+                {language
+                  ? "Агент получит задание переделать копию из текущей вкладки и вернёт её на согласование."
+                  : "У площадки не указан язык — задайте его на странице «Площадки»."}
+              </p>
+            </div>
+          )}
+          {account && hasMedia && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="add-variant-frame">Переделать кадр</Label>
+              <NativeSelect id="add-variant-frame" value={frame} onChange={(e) => setFrame(e.target.value)}>
+                <option value="">Оставить как есть</option>
+                {Object.entries(REFRAMES).map(([value, text]) => (
+                  <option key={value} value={value}>
+                    {text}
+                  </option>
+                ))}
+              </NativeSelect>
+              {frame && <p className="text-xs text-muted-foreground">Агент получит задание переделать медиа и вернёт вариант на согласование.</p>}
+            </div>
+          )}
+          {account && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="add-variant-note">Комментарий агенту (необязательно)</Label>
+              <Textarea
+                id="add-variant-note"
+                rows={3}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Например: используй региональные нюансы, перегенерируй фото"
+              />
+              {note.trim() && <p className="text-xs text-muted-foreground">Агент получит задание с этим комментарием и вернёт вариант на согласование.</p>}
+            </div>
+          )}
           {error && (
             <p role="alert" className="text-sm text-red-700 dark:text-red-300">
               {error}
