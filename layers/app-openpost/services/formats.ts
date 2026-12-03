@@ -24,6 +24,16 @@ export const NETWORK_FORMATS: Partial<Record<SocialNetwork, readonly VariantForm
   twitter: ["post", "video"],
   rutube: ["video", "short"],
   pinterest: ["post", "video"],
+  // Post only everywhere: Postmypost's own channel pages (help.postmypost.io/docs/channels/<network>,
+  // checked 2026-12-03) show no Story/Short/Video post type for these, just a regular post.
+  bluesky: ["post"],
+  mastodon: ["post"],
+  discord: ["post"],
+  tumblr: ["post"],
+  viber: ["post"],
+  bitrix24: ["post"],
+  reddit: ["post"],
+  medium: ["post"],
 };
 
 /** Russian names; `short` and `story` are called differently on each platform. */

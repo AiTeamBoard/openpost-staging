@@ -24,6 +24,15 @@ export const FALLBACK_FORMATS: Record<string, VariantFormat[]> = {
   twitter: ["post", "video"],
   rutube: ["video", "short"],
   pinterest: ["post", "video"],
+  // Post only everywhere: Postmypost's own channel pages show no Story/Short/Video post type for these.
+  bluesky: ["post"],
+  mastodon: ["post"],
+  discord: ["post"],
+  tumblr: ["post"],
+  viber: ["post"],
+  bitrix24: ["post"],
+  reddit: ["post"],
+  medium: ["post"],
 };
 
 export function formatsOfNetwork(network: string, fromServer?: string[] | null): VariantFormat[] {

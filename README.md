@@ -148,6 +148,10 @@ layers/app-openpost-web/   # веб (appId app-openpost-web)
       components/ui/ components/v2/ v2/ lib/
 ```
 
+## Внешний агент
+
+Как подключить агента (ключ, MCP, цикл «взять задание → отправить на проверку → опубликовать»): [AGENT-GUIDE.md](AGENT-GUIDE.md).
+
 ## Переменные окружения
 
 См. `.env.example`. Ключевые:
