@@ -873,6 +873,13 @@ const REFRAMES: Record<string, string> = {
   "4:5": "Вертикальный 4:5",
 };
 
+/** The one frame a format actually needs, when it needs a specific one (post/story take several). */
+const FORMAT_ASPECT: Partial<Record<VariantFormat, keyof typeof REFRAMES>> = {
+  short: "9:16",
+  video: "16:9",
+  video_note: "1:1",
+};
+
 /** Task text for the agent: translate, reframe and/or follow the human's note on the copy of the source variant. */
 function adaptTask(sourceName: string, language: string | null, frame: string, note: string): string | null {
   if (!language && !frame && !note) return null;
@@ -1033,12 +1040,27 @@ function AddVariantDialog({
               <Label htmlFor="add-variant-frame">Переделать кадр</Label>
               <NativeSelect id="add-variant-frame" value={frame} onChange={(e) => setFrame(e.target.value)}>
                 <option value="">Оставить как есть</option>
-                {Object.entries(REFRAMES).map(([value, text]) => (
-                  <option key={value} value={value}>
-                    {text}
-                  </option>
-                ))}
+                {Object.entries(REFRAMES).map(([value, text]) => {
+                  const expected = FORMAT_ASPECT[format];
+                  const mismatch = expected && value !== expected;
+                  return (
+                    <option key={value} value={value}>
+                      {text}
+                      {mismatch ? ` — не подходит для «${formatLabel(account.socialNetwork, format)}»` : ""}
+                    </option>
+                  );
+                })}
               </NativeSelect>
+              {FORMAT_ASPECT[format] && (
+                <p className="text-xs text-muted-foreground">
+                  Для формата «{formatLabel(account.socialNetwork, format)}» нужен кадр {REFRAMES[FORMAT_ASPECT[format]!].toLowerCase()}.
+                </p>
+              )}
+              {frame && FORMAT_ASPECT[format] && frame !== FORMAT_ASPECT[format] && (
+                <p className="text-xs text-amber-800 dark:text-amber-200">
+                  «{REFRAMES[frame]}» не подходит формату «{formatLabel(account.socialNetwork, format)}»: выберите {REFRAMES[FORMAT_ASPECT[format]!].toLowerCase()}.
+                </p>
+              )}
               {frame && <p className="text-xs text-muted-foreground">Агент получит задание переделать медиа и вернёт вариант на согласование.</p>}
             </div>
           )}
