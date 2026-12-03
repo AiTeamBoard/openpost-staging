@@ -4,7 +4,7 @@
  */
 import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
-import { ArrowLeft, CalendarClock, Clapperboard, History as HistoryIcon, Loader2, MessageSquare, Plus, Eye } from "lucide-react";
+import { ArrowLeft, CalendarClock, Clapperboard, History as HistoryIcon, Loader2, MessageSquare, Plus, Eye, Image as ImageIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -47,6 +47,8 @@ import { hasVideo, VideoReview } from "./video/VideoReview";
 import { VIDEO_FIRST } from "./video/platform";
 import { FormatPicker, ReadinessPanel } from "./FormatPanel";
 import { FORMAT_META, formatLabel, formatsOfNetwork, type VariantFormat } from "@/v2/formats";
+import { AgentWorkBanner } from "@/v2/g3/TaskProgress";
+import { hasImages, ImageReview } from "./video/ImageReview";
 
 // ---- drafts ------------------------------------------------------------------------------
 
@@ -121,7 +123,7 @@ export function PublicationEditorPage({ server }: { server: V2ServerProps }) {
   );
 }
 
-type RightTab = "preview" | "discussion" | "history" | "video";
+type RightTab = "preview" | "discussion" | "history" | "video" | "images";
 
 function PublicationEditor({ server, projectId, publicationId }: { server: V2ServerProps; projectId: number; publicationId: number }) {
   const reloadShell = useReloadShell();
@@ -135,7 +137,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   const [drafts, setDrafts] = React.useState<Record<number, Draft>>({});
   const [knownMedia, setKnownMedia] = React.useState<Record<number, GMedia>>({});
   const [rightTab, setRightTabState] = React.useState<RightTab>(
-    server.query.video === "1" ? "video" : server.query.tab === "history" ? "history" : "preview",
+    server.query.video === "1" ? "video" : server.query.tab === "history" ? "history" : server.query.tab === "images" ? "images" : "preview",
   );
   /** The human picked a tab (or the link did): don't switch to «Видео» on their behalf. */
   const tabChosen = React.useRef(server.query.video != null || server.query.tab != null);
@@ -434,7 +436,10 @@ function VariantWorkspace({
 }: WorkspaceProps) {
   const withVideo = hasVideo(variant);
   const [focusMediaId, setFocusMediaId] = React.useState<number | null>(null);
+  const withImages = hasImages(variant);
   const openNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open").length;
+  const openVideoNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open" && n.mediaKind !== "image").length;
+  const openImageNotes = openNotes - openVideoNotes;
   React.useEffect(() => {
     if (withVideo && (FORMAT_META[variant.format]?.videoFirst || (variant.format === "post" && VIDEO_FIRST.has(networkOf(variant))))) autoVideo();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per variant (the workspace is keyed by it)
@@ -486,7 +491,7 @@ function VariantWorkspace({
   const tabs = (
     <Segmented<RightTab>
       label="Правая панель"
-      value={rightTab === "video" && !withVideo ? "preview" : rightTab}
+      value={(rightTab === "video" && !withVideo) || (rightTab === "images" && !withImages) ? "preview" : rightTab}
       onChange={setRightTab}
       items={[
         { value: "preview", label: <><Eye className="h-3.5 w-3.5" aria-hidden />Предпросмотр</> },
@@ -497,7 +502,19 @@ function VariantWorkspace({
                 <>
                   <Clapperboard className="h-3.5 w-3.5" aria-hidden />
                   Видео
-                  {openNotes > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{openNotes}</span>}
+                  {openVideoNotes > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{openVideoNotes}</span>}
+                </>
+              ),
+            }]
+          : []),
+        ...(withImages
+          ? [{
+              value: "images" as RightTab,
+              label: (
+                <>
+                  <ImageIcon className="h-3.5 w-3.5" aria-hidden />
+                  Картинки
+                  {openImageNotes > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{openImageNotes}</span>}
                 </>
               ),
             }]
@@ -513,7 +530,25 @@ function VariantWorkspace({
 
   return (
     <>
-      {rightTab === "video" && withVideo ? (
+      {rightTab === "images" && withImages ? (
+        <ImageReview
+          variant={variant}
+          projectId={projectId}
+          userNames={userNames}
+          workerNames={workerNames}
+          reload={reload}
+          header={
+            <>
+              {tabs}
+              {variant.openTaskId != null && <AgentWorkBanner key={variant.openTaskId} taskId={variant.openTaskId} projectId={projectId} compact />}
+            </>
+          }
+          onSendEdits={(comment) =>
+            act(() => mutations.requestChanges(variant.id, comment), { success: `${name}: правки отправлены агенту`, decided: variant.id })
+          }
+          sendDisabledReason={variant.status === "pending_review" ? null : "Отправить правки можно, когда вариант на согласовании."}
+        />
+      ) : rightTab === "video" && withVideo ? (
         <VideoReview
           variant={variant}
           projectId={projectId}
@@ -522,7 +557,12 @@ function VariantWorkspace({
           workerNames={workerNames}
           initialTime={initialTime}
           reload={reload}
-          header={tabs}
+          header={
+            <>
+              {tabs}
+              {variant.openTaskId != null && <AgentWorkBanner key={variant.openTaskId} taskId={variant.openTaskId} projectId={projectId} compact />}
+            </>
+          }
           focusMediaId={focusMediaId}
           onSendEdits={(comment) =>
             act(() => mutations.requestChanges(variant.id, comment), { success: `${name}: правки отправлены агенту`, decided: variant.id })
@@ -550,6 +590,7 @@ function VariantWorkspace({
           <FormatPicker variant={variant} act={act} />
           <ReadinessPanel variant={variant} projectId={projectId} dirty={dirty} />
 
+          {variant.openTaskId != null && <AgentWorkBanner key={variant.openTaskId} taskId={variant.openTaskId} projectId={projectId} />}
           <PublishResult variant={variant} projectId={projectId} />
           <ScheduledBanner
             variant={variant}
@@ -631,14 +672,14 @@ function VariantWorkspace({
         {/* right: preview / discussion / history */}
         <div className="space-y-4 bg-muted/30 p-4">
           <div className="flex justify-center">{tabs}</div>
-          {(rightTab === "preview" || (rightTab === "video" && !withVideo)) && (
+          {(rightTab === "preview" || (rightTab === "video" && !withVideo) || (rightTab === "images" && !withImages)) && (
             <VideoEditsContext.Provider
               value={{
                 onEdits: (mediaId) => {
                   setFocusMediaId(mediaId ?? null);
                   setRightTab("video");
                 },
-                openCount: openNotes,
+                openCount: openVideoNotes,
               }}
             >
             <PostPreviewPanel

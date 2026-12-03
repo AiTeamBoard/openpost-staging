@@ -36,6 +36,7 @@ import {
   SourceBadge,
 } from "@/v2/g3/tasks";
 import { FeedbackReportView } from "@/v2/g3/FeedbackReport";
+import { TASK_LOG_FIELDS, TaskAlertBadge, TaskLog, TaskProgressPanel, taskAlert, useNow, type GTaskLogEntry } from "@/v2/g3/TaskProgress";
 import { CONNECTION_LABELS, ConfirmDialog, EmptyBlock, ErrorBlock, FORMAT_LABELS, LoadingBlock, Section, Spinner } from "@/v2/g3/ui";
 
 const QUERY = `query G3Task($id: Int!) {
@@ -49,6 +50,7 @@ const QUERY = `query G3Task($id: Int!) {
     lastFeedback
     publication { id name rollup scheduledAt variants { id status account { id name socialNetwork } currentRevisionNumber errorReason externalUrl } }
     events { ${EVENT_FIELDS} }
+    log { ${TASK_LOG_FIELDS} }
   }
   workers { ${WORKER_FIELDS} }
 }`;
@@ -77,6 +79,7 @@ interface Ctx {
     variants: Array<{ id: number; status: VariantStatus; account: GAccount | null; currentRevisionNumber: number | null; errorReason: string | null; externalUrl: string | null }>;
   } | null;
   events: GReviewEvent[];
+  log: GTaskLogEntry[];
 }
 
 export default function TaskPage(props: V2ServerProps) {
@@ -114,6 +117,14 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
   const stale = isLeaseStale(task, now);
   const workerNames = workerNameMap(workers);
   const currentWorker = workers.find((w) => w.id === (task.workerId ?? task.assignedWorkerId));
+  const liveNow = useNow();
+  const alert = taskAlert(task, liveNow);
+  const stageTitles = Object.fromEntries((task.progress?.stages ?? []).map((s) => [s.key, s.title]));
+  // Stage titles of earlier attempts (their plans are in the log).
+  for (const e of ctx.log) {
+    const stages = e.kind === "plan" && Array.isArray(e.data?.stages) ? (e.data!.stages as Array<{ key: string; title: string }>) : [];
+    for (const s of stages) stageTitles[s.key] ??= s.title;
+  }
 
   return (
     <div className="space-y-4">
@@ -142,6 +153,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
                   <AlertTriangle className="h-3.5 w-3.5" aria-hidden /> аренда истекла
                 </span>
               )}
+              {!stale && <TaskAlertBadge alert={alert} />}
             </div>
           </Item>
           <Item label="Агент">
@@ -161,7 +173,10 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
               "—"
             )}
             {currentWorker?.lastSeenAt && (
-              <span className="block text-xs text-muted-foreground">пульс агента: {formatAgo(currentWorker.lastSeenAt, now)}</span>
+              <span className="block text-xs text-muted-foreground">пульс агента: {formatAgo(currentWorker.lastSeenAt, liveNow)}</span>
+            )}
+            {task.status === "claimed" && task.lastActivityAt && (
+              <span className="block text-xs text-muted-foreground">по заданию: {formatAgo(task.lastActivityAt, liveNow)}</span>
             )}
           </Item>
           <Item label="Попытка">
@@ -181,6 +196,17 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
           </div>
         )}
       </section>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Section title="Ход работы">
+          <TaskProgressPanel task={task} now={liveNow} />
+        </Section>
+        <Section title="Лог работы" count={ctx.log.length}>
+          <div className="max-h-96 overflow-y-auto pr-1">
+            <TaskLog entries={ctx.log} workerNames={workerNames} stageTitles={stageTitles} />
+          </div>
+        </Section>
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* brief */}
@@ -283,7 +309,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
         </Section>
       </div>
 
-      <Section title="Журнал" count={ctx.events.length}>
+      <Section title="Журнал согласования" count={ctx.events.length}>
         {ctx.events.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {task.status === "pending" ? "Задание ждёт агента, записей пока нет." : "Записей нет."}

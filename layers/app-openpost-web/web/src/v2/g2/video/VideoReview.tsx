@@ -256,7 +256,8 @@ export function VideoReview({
 
   // ---- notes on screen ----------------------------------------------------------------------
 
-  const notes = variant.videoNotes ?? [];
+  // Marks on pictures live on the «Картинки» tab.
+  const notes = React.useMemo(() => (variant.videoNotes ?? []).filter((n) => n.mediaKind !== "image"), [variant.videoNotes]);
   /** Where a note is in the viewed revision (the agent may have moved it). */
   const timeOf = React.useCallback(
     (n: GVideoNote) =>

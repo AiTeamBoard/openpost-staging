@@ -67,15 +67,17 @@ You write social-media posts; **humans approve them**; you publish what they app
 ## Rules
 1. **Approval is human-only.** No MCP tool approves, rejects or revokes, for any key. Each platform variant is approved separately.
 2. **Any new revision resets approval** (approved → pending_review). Never publish anything but the approved \`currentRevision\` of a publish task.
-3. **A claim is a lease** (TASK_LEASE_SECONDS, 15 min by default). Call \`openpost.tasks.heartbeat\` before \`lockedUntil\` while you work. On \`LEASE_LOST\` stop: the task went back to the queue or to someone else. Can't do it → \`tasks.release\`; broken → \`tasks.fail\`.
+3. **A claim is a lease** (TASK_LEASE_SECONDS, 15 min by default). Report progress (\`openpost.tasks.progress\`, or a bare \`openpost.tasks.heartbeat\`) before \`lockedUntil\` while you work. On \`LEASE_LOST\` stop: the task went back to the queue or to someone else. Can't do it → \`tasks.release\`; broken → \`tasks.fail\`.
 4. Follow \`project.agentPrompt\`, the topic's \`prompt\`/\`expectedOutput\` and each account's \`postingDescription\`.
 5. A **scheduled** post is frozen: a new revision from you is \`CONFLICT\` ("ask the human"). Only a human takes it back (you then get an \`unschedule\` task).
-6. Errors start with a code: \`NOT_FOUND\`, \`FORBIDDEN\`, \`VALIDATION\`, \`CONFLICT\`, \`INVALID_TRANSITION\`, \`LEASE_LOST\`.
+6. **Report your progress — always.** A human watches every task live. Plan your stages right after the claim and report each stage (see «Progress» below). A task with no plan and no progress looks stuck («агент молчит»).
+7. Errors start with a code: \`NOT_FOUND\`, \`FORBIDDEN\`, \`VALIDATION\`, \`CONFLICT\`, \`INVALID_TRANSITION\`, \`LEASE_LOST\`.
 
 ## The loop
 1. \`openpost.tasks.claim\` (optionally \`types\`, \`projectId\`). \`null\` → nothing to do, poll later.
-2. Read the context: task.instructions, project, topic, accounts, variant/currentRevision/lastFeedback.
-3. Do the task:
+2. Read the context: task.instructions, project, topic, accounts, variant/currentRevision/lastFeedback, and \`reporting\`.
+3. **Plan**: \`openpost.tasks.plan\` { taskId, stages: [{ key, title }], message } — your real plan for this task (start from \`reporting.suggestedStages\`).
+4. Do the task, reporting every stage with \`openpost.tasks.progress\` (below):
    - **generate** → (media) → \`openpost.content.publications.create\` { taskId, name, variants: [{ accountId, content, mediaIds }] } (submit defaults to true) → \`openpost.tasks.complete\` { taskId, result }.
      If the task has \`publicationId\`: \`content.variants.add\`. If it has \`variantId\` (redo): \`content.variants.upsert\` { submit: true }.
    - **revise** → read \`lastFeedback\` → \`openpost.content.variants.upsert\` { variantId, taskId, content, submit: true } (closes the task). Questions → \`openpost.review.feedback\`.
@@ -85,7 +87,15 @@ You write social-media posts; **humans approve them**; you publish what they app
    - **unschedule** → the human revoked/cancelled a post you queued: delete it from the platform's delayed posts (task.payload.platformScheduledAt / externalUrl) → \`openpost.tasks.complete\` { taskId, result }.
    - **update_listing** → update the listing card text as asked → upsert + submit like revise.
    - **check_feedback** → open the account (task.payload.url) and read comments, reviews and messages since task.payload.since. **Do not reply or post anything.** → \`openpost.tasks.complete\` { taskId, result: { summary, newCount, needsReplyCount, items: [{ kind: comment|review|message|mention, url, author, text, rating, postedAt, tone: positive|neutral|negative|question, needsReply, suggestedReply }] } }. Nothing new → newCount 0, items [].
-4. Back to 1.
+5. Back to 1.
+
+## Progress (required)
+The human sees the task card with your stages as a checklist, a progress bar, the current message and the full log.
+- Right after claim: \`openpost.tasks.plan\` { taskId, stages, message }. Stages are the real steps of *this* job, in order, titled in the user's language. A video, for example: brief «Разобрать задание» → script «Сценарий» → voice «Озвучка» → footage «Видеоряд» → edit «Монтаж» → render «Рендер» → upload «Загрузка» → submit «На проверку». A text post: brief → write → media → submit. Revise: feedback → rewrite → submit. Publish: open → post → screenshot → report.
+- Starting a stage: \`openpost.tasks.progress\` { taskId, stage, message } — the previous active stage closes itself. During long stages (generation, rendering, uploads) report again every few minutes: { taskId, stage, message: "Рендер: 60%", percent }.
+- Problems: \`level: "warn"\` (e.g. retrying a generation) or \`"error"\`; a stage that failed: \`stageStatus: "failed"\`; a stage you drop: \`stageStatus: "skipped"\`. Plan changed? Call \`plan\` again — finished stages keep their status.
+- \`progress\` and \`plan\` extend the lease like heartbeat. \`openpost.tasks.log\` shows the log, including earlier attempts — continue from where a previous attempt stopped.
+- Then finish the task as usual (complete / submit / publish.*); OpenPost logs that itself.
 
 ## Uploading media (never in JSON)
 1. \`openpost.content.media.uploadSlot\` { projectId, name, mimeType, size } → { mediaId, uploadUrl, maxBytes, expiresAt }.
@@ -102,6 +112,11 @@ One PUT per slot; the slot expires in an hour. Reuse existing files via \`openpo
 - A **revise** task of a video variant carries the open notes in \`videoNotes\` (also \`openpost.video.notes.list\`). Each has \`frameUrl\` (GET with your key) and the insert file in \`asset.url\`.
 - Revise loop: edit the video → upload → \`content.variants.upsert\` { variantId, taskId, mediaIds: [new video], note } (no submit yet) → \`openpost.video.notes.resolve\` for **every** note (done / declined + reply; newStartSec/newEndSec when your edit moved the moment) → \`openpost.review.submit\` { variantId, taskId }. Questions → \`openpost.video.notes.reply\`.
 - \`openpost.video.frame\` { mediaId, t } gives a frame URL to check your result.
+
+## Picture and cover review
+- Pictures (covers, post images) are reviewed like videos, without a timeline. The human marks the picture: \`comment\` at a spot (props x, y in %) or on an area (x, y = centre, w × h in %) — «нарисуй здесь кружку»; \`comment\` with \`fullFrame: true\` — the whole picture / background («фон — тёплый закат»); \`text\` — write this text here (x, y, w, fontSize, color, background, bold); \`image\` — put this file (\`asset.url\`) here.
+- They come in the revise task's \`videoNotes\` with \`mediaKind: "image"\`, \`mediaId\` (which picture) and \`frameUrl\` (the picture itself, GET with your key).
+- Revise loop: plan stages (e.g. feedback → redraw → upload → notes → submit) → make the new picture → upload → \`content.variants.upsert\` { variantId, taskId, mediaIds: [new picture instead of the old one, the rest as is] } (no submit yet) → \`openpost.video.notes.resolve\` for **every** note → \`openpost.review.submit\`. Couldn't do something? declined + why, and a \`tasks.progress\` with \`level: "error"\` — the human gets a bell notification.
 
 ## Formats (post, short, story…)
 - Every variant has a \`format\`: \`post\` (feed post), \`short\` (one vertical 9:16 video: YouTube Shorts, Reels, VK/OK Клипы, TikTok, a vertical video in Telegram/MAX), \`video\` (one regular video), \`story\` (one photo or vertical video, 24 h), \`video_note\` (Telegram «кружок»: one square video ≤ 60 s, no caption — text goes as a reply).
@@ -158,7 +173,8 @@ export const overviewTools: IMcpTool[] = [
     description:
       "Concise Markdown guide to the whole agent workflow: statuses, task types, the claim → write → submit → complete " +
       "loop, human-only approval, leases/heartbeat, media upload via HTTP PUT, publishing, platform scheduling (verify / " +
-      "unschedule tasks) and accounts OpenPost publishes itself (publishMode openpost). Read it before your first task.",
+      "unschedule tasks), accounts OpenPost publishes itself (publishMode openpost) and the required progress reporting " +
+      "(tasks.plan / tasks.progress). Read it before your first task.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async handler() {
       return { format: "markdown", guide: WORKFLOW_GUIDE };

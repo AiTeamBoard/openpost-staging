@@ -64,6 +64,11 @@ const AUDIO_MODES: Array<{ value: AudioMode; label: string }> = [
 
 type Filter = "all" | "open" | "closed";
 
+/** Kinds offered per screen: a picture has no audio. */
+const KINDS_OF: Record<"video" | "image", VideoNoteKind[]> = { video: ["comment", "text", "image", "audio"], image: ["comment", "text", "image"] };
+const IMAGE_LABELS: Partial<Record<VideoNoteKind, string>> = { comment: "Метка", text: "Текст", image: "Вставка" };
+const kindLabel = (k: VideoNoteKind, mode: "video" | "image") => (mode === "image" ? (IMAGE_LABELS[k] ?? KIND_META[k].label) : KIND_META[k].label);
+
 export interface NotesPanelProps {
   notes: GVideoNote[];
   projectId: number;
@@ -96,10 +101,17 @@ export interface NotesPanelProps {
   /** «Отправить правки агенту»: the open edits go to the agent as one revise task. */
   onSendEdits?: (comment: string) => Promise<void>;
   sendDisabledReason?: string | null;
+  /** video (default): timecoded; image: marks on a picture, no time. */
+  mode?: "video" | "image";
+  /** Image mode: «+ Фон» — a remark about the whole picture. */
+  onNewBackground?: () => void;
+  /** Image mode: the mark's label in the list («1», «фон»…); default: the time range. */
+  labelOf?: (note: GVideoNote) => string;
 }
 
 export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps) {
   const { notes, selectedId, draft, canEdit, onNew } = props;
+  const mode = props.mode ?? "video";
   const [filter, setFilter] = React.useState<Filter>("all");
   const listRef = React.useRef<HTMLUListElement>(null);
 
@@ -132,17 +144,22 @@ export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps)
 
       {canEdit && !draft && (
         <div className="flex flex-wrap gap-1 border-b px-3 py-2">
-          {(Object.keys(KIND_META) as VideoNoteKind[]).map((k) => {
+          {KINDS_OF[mode].map((k) => {
             const M = KIND_META[k];
             return (
               <Button key={k} type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onNew(k)}>
                 <M.icon className={cn("h-3.5 w-3.5", M.tone)} aria-hidden />
-                {k === "comment" ? "+ Замечание" : `+ ${M.label}`}
-                {k === "comment" && <kbd className="ml-1 rounded border px-1 text-[10px] text-muted-foreground">M</kbd>}
-                {k === "text" && <kbd className="ml-1 rounded border px-1 text-[10px] text-muted-foreground">T</kbd>}
+                {k === "comment" && mode === "video" ? "+ Замечание" : `+ ${kindLabel(k, mode)}`}
+                {mode === "video" && k === "comment" && <kbd className="ml-1 rounded border px-1 text-[10px] text-muted-foreground">M</kbd>}
+                {mode === "video" && k === "text" && <kbd className="ml-1 rounded border px-1 text-[10px] text-muted-foreground">T</kbd>}
               </Button>
             );
           })}
+          {mode === "image" && props.onNewBackground && (
+            <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={props.onNewBackground}>
+              <ImageIcon className="h-3.5 w-3.5 text-amber-700 dark:text-amber-300" aria-hidden />+ Фон / вся картинка
+            </Button>
+          )}
         </div>
       )}
       {!canEdit && props.readOnlyReason && <p className="border-b px-3 py-2 text-xs text-muted-foreground">{props.readOnlyReason}</p>}
@@ -153,7 +170,9 @@ export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps)
         {shown.length === 0 && (
           <li className="px-3 py-6 text-center text-sm text-muted-foreground">
             {notes.length === 0
-              ? "Правок пока нет. Поставьте видео на паузу и нажмите M — замечание в этот момент, или выделите отрезок на таймлайне."
+              ? mode === "image"
+                ? "Правок пока нет. Кликните по картинке — метка «что тут нарисовать / поменять», протяните мышью — область. Текст и вставки — кнопками выше."
+                : "Правок пока нет. Поставьте видео на паузу и нажмите M — замечание в этот момент, или выделите отрезок на таймлайне."
               : "Нет правок с таким статусом."}
           </li>
         )}
@@ -241,8 +260,10 @@ function NoteItem({
   onReply,
   userNames,
   workerNames,
+  labelOf,
 }: NotesPanelProps & { note: GVideoNote }) {
   const M = KIND_META[n.kind];
+  const label = labelOf ? labelOf(n) : formatRange(n.startSec, n.endSec);
   const selected = n.id === selectedId;
   const [busy, setBusy] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<"reply" | "reopen" | "close" | null>(null);
@@ -276,13 +297,13 @@ function NoteItem({
           type="button"
           onClick={() => onPick(n)}
           className="flex min-w-0 flex-1 items-start gap-2 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`${M.label} ${formatRange(n.startSec, n.endSec)}`}
+          aria-label={`${M.label} ${label}`}
         >
           <M.icon className={cn("mt-0.5 h-4 w-4 shrink-0", M.tone)} aria-hidden />
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="font-mono text-xs tabular-nums text-sky-700 underline-offset-2 hover:underline dark:text-sky-300">
-                {formatRange(n.startSec, n.endSec)}
+                {label}
               </span>
               <StatusPill status={n.status} />
               <ScopeBadge note={n} />
@@ -436,24 +457,25 @@ export function noteSummary(n: Pick<GVideoNote, "kind" | "text" | "asset" | "pro
 
 // ---- editor --------------------------------------------------------------------------------
 
-function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId, thisPlatform, peers }: NotesPanelProps & { draft: NoteDraft }) {
+function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId, thisPlatform, peers, mode = "video" }: NotesPanelProps & { draft: NoteDraft }) {
+  const image = mode === "image";
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [picker, setPicker] = React.useState(false);
   const set = (patch: Partial<NoteDraft>) => setDraft({ ...draft, ...patch });
   const setProps = (patch: VideoNoteProps) => setDraft({ ...draft, props: { ...draft.props, ...patch } });
   const p = draft.props;
-  const needsRange = draft.kind === "text" || draft.kind === "image";
+  const needsRange = !image && (draft.kind === "text" || draft.kind === "image");
   const needsAsset = draft.kind === "image" || draft.kind === "audio";
 
   const problem =
-    draft.endSec != null && draft.endSec <= draft.startSec
+    !image && draft.endSec != null && draft.endSec <= draft.startSec
       ? "Конец должен быть позже начала"
       : needsRange && draft.endSec == null
         ? "Для вставки нужен отрезок: укажите конец"
         : (draft.kind === "comment" || draft.kind === "text") && !draft.text.trim()
           ? draft.kind === "comment"
-            ? "Напишите, что поменять"
+            ? image ? "Напишите, что здесь нарисовать или поменять" : "Напишите, что поменять"
             : "Введите текст вставки"
           : needsAsset && !draft.assetMediaId
             ? draft.kind === "image"
@@ -509,17 +531,19 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
                 props: DEFAULT_PROPS[kind],
                 assetMediaId: null,
                 asset: null,
-                endSec: draft.endSec ?? (kind === "text" || kind === "image" ? Math.min(duration, draft.startSec + 3) : null),
+                // keep the spot the human clicked
+                ...(image && draft.props.x != null ? { props: { ...DEFAULT_PROPS[kind], x: draft.props.x, y: draft.props.y } } : {}),
+                endSec: image ? null : draft.endSec ?? (kind === "text" || kind === "image" ? Math.min(duration, draft.startSec + 3) : null),
               })
             }
-            items={(Object.keys(KIND_META) as VideoNoteKind[]).map((k) => ({ value: k, label: KIND_META[k].label }))}
+            items={KINDS_OF[mode].map((k) => ({ value: k, label: kindLabel(k, mode) }))}
           />
         )}
       </div>
 
-      <ScopeChooser shared={draft.shared} onChange={(shared) => set({ shared })} thisPlatform={thisPlatform} peers={peers} />
+      <ScopeChooser shared={draft.shared} onChange={(shared) => set({ shared })} thisPlatform={thisPlatform} peers={peers} what={image ? "картинка" : "ролик"} />
 
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
+      {!image && <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
         <TimeField label="Начало" value={draft.startSec} onChange={(v) => set({ startSec: v ?? 0 })} onNow={() => set({ startSec: round1(getTime()) })} />
         <TimeField
           label={needsRange ? "Конец" : "Конец (необязательно)"}
@@ -528,22 +552,47 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
           onChange={(v) => set({ endSec: v })}
           onNow={() => set({ endSec: round1(getTime()) })}
         />
-      </div>
+      </div>}
 
       {(draft.kind === "comment" || draft.kind === "text") && (
         <div className="grid gap-1">
           <Label htmlFor="note-text" className="text-xs">
-            {draft.kind === "comment" ? "Что поменять" : "Текст на видео"}
+            {draft.kind === "comment" ? (image ? (p.fullFrame ? "Фон / вся картинка: что должно быть" : "Что здесь нарисовать или поменять") : "Что поменять") : image ? "Текст на картинке" : "Текст на видео"}
           </Label>
           <Textarea
             id="note-text"
             autoFocus
             rows={draft.kind === "comment" ? 3 : 2}
             value={draft.text}
-            placeholder={draft.kind === "comment" ? "Например: убрать логотип в углу, кадр темноват" : "Скидка −20% до 31.12"}
+            placeholder={
+              draft.kind === "comment"
+                ? image
+                  ? p.fullFrame
+                    ? "Например: фон — тёплый закат над морем, без людей, мягкий свет"
+                    : "Например: здесь чашка кофе с паром, крупно"
+                  : "Например: убрать логотип в углу, кадр темноват"
+                : "Скидка −20% до 31.12"
+            }
             onChange={(e) => set({ text: e.target.value })}
           />
-          {draft.kind === "comment" && (
+          {draft.kind === "comment" && image && (
+            <div className="space-y-1 text-[11px] text-muted-foreground">
+              <label className="flex items-center gap-2 text-xs text-foreground">
+                <Checkbox checked={!!p.fullFrame} onCheckedChange={(v) => setProps(v === true ? { fullFrame: true, x: undefined, y: undefined, w: undefined, h: undefined } : { fullFrame: false })} />
+                Про всю картинку / фон
+              </label>
+              {!p.fullFrame &&
+                (p.x != null ? (
+                  <p>
+                    {p.w != null && p.h != null ? `Область: ${Math.round(p.w)}% × ${Math.round(p.h)}%` : `Метка: ${Math.round(p.x)}% / ${Math.round(p.y ?? 0)}%`}. Кликните или протяните по картинке, чтобы
+                    переставить.
+                  </p>
+                ) : (
+                  <p>Кликните по картинке — метка, протяните — область.</p>
+                ))}
+            </div>
+          )}
+          {draft.kind === "comment" && !image && (
             <p className="text-[11px] text-muted-foreground">
               {p.x != null ? (
                 <>
@@ -579,7 +628,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
             <Checkbox checked={p.bold !== false} onCheckedChange={(v) => setProps({ bold: v === true })} />
             Жирный
           </label>
-          <span className="text-muted-foreground">Позиция: тяните блок на видео</span>
+          <span className="text-muted-foreground">{image ? "Позиция: кликните по картинке, где должен быть текст" : "Позиция: тяните блок на видео"}</span>
         </div>
       )}
 
@@ -597,7 +646,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
               <label className="flex items-center gap-2">
                 <Checkbox checked={!!p.fullFrame} onCheckedChange={(v) => setProps({ fullFrame: v === true, w: v === true ? 100 : 30 })} />
-                На весь кадр
+                {image ? "На всю картинку (фон)" : "На весь кадр"}
               </label>
               {!p.fullFrame && <RangeField label="Ширина" value={p.w ?? 30} min={5} max={100} step={1} suffix="%" onChange={(v) => setProps({ w: v })} />}
             </div>
@@ -652,7 +701,19 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
 }
 
 /** For all platforms with this video, or only for this one. */
-function ScopeChooser({ shared, onChange, thisPlatform, peers }: { shared: boolean; onChange: (v: boolean) => void; thisPlatform: string; peers: GNoteAudience[] }) {
+function ScopeChooser({
+  shared,
+  onChange,
+  thisPlatform,
+  peers,
+  what = "ролик",
+}: {
+  shared: boolean;
+  onChange: (v: boolean) => void;
+  thisPlatform: string;
+  peers: GNoteAudience[];
+  what?: string;
+}) {
   const all = [thisPlatform, ...peers.map((p) => p.accountName)];
   const option = (value: boolean, icon: React.ReactNode, title: string, hint: string) => (
     <button
@@ -676,7 +737,7 @@ function ScopeChooser({ shared, onChange, thisPlatform, peers }: { shared: boole
   );
   return (
     <div role="radiogroup" aria-label="Для каких площадок правка" className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-1.5">
-      {option(true, <Users className="h-3.5 w-3.5" aria-hidden />, "Для всех площадок", peers.length ? all.join(", ") : `сейчас ролик только в ${thisPlatform}`)}
+      {option(true, <Users className="h-3.5 w-3.5" aria-hidden />, "Для всех площадок", peers.length ? all.join(", ") : `сейчас ${what} только в ${thisPlatform}`)}
       {option(false, <User className="h-3.5 w-3.5" aria-hidden />, `Только ${thisPlatform}`, "другие площадки не затронет")}
     </div>
   );

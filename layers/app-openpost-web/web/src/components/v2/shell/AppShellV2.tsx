@@ -55,7 +55,7 @@ export interface ShellProject {
 export type CountTone = "default" | "warning" | "danger";
 export type ShellCount = number | { value: number; tone?: CountTone };
 
-export type ShellNotificationKind = "review_pending" | "review_reminder" | "publish_failed" | "agent_offline" | "plan_failed";
+export type ShellNotificationKind = "review_pending" | "review_reminder" | "publish_failed" | "agent_offline" | "plan_failed" | "task_failed";
 
 export interface ShellNotification {
   id: number | string;
@@ -320,6 +320,7 @@ const NOTIFICATION_ICONS: Record<ShellNotificationKind, { icon: LucideIcon; clas
   publish_failed: { icon: AlertTriangle, className: "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300" },
   agent_offline: { icon: WifiOff, className: "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300" },
   plan_failed: { icon: CalendarX, className: "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300" },
+  task_failed: { icon: AlertTriangle, className: "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300" },
 };
 
 export interface NotificationBellProps {

@@ -139,8 +139,74 @@ describe("OpenPost MCP video tools", () => {
     expect(platformChecks("dzen", 30, 1080, 1920)).toEqual([]);
   });
 
+  it("picture review: marks (spot, area, background, text) → revise task → agent redraws, answers, submits", async () => {
+    const image = async (name: string) =>
+      Number(
+        (
+          await MediaFileModel.create({
+            projectId,
+            name,
+            fileUrl: "/media/x",
+            mimeType: "image/png",
+            size: 10,
+            kind: "image",
+            source: "agent",
+            status: "ready",
+            storagePath: `${projectId}/${name}`,
+            metadata: {},
+          } as never)
+        ).id,
+      );
+    const cover = await image("cover.png");
+    const pub = (await call(server, agent, "openpost.content.publications.create", {
+      projectId,
+      name: "Обложка",
+      variants: [{ accountId, content: "Пост с обложкой", mediaIds: [cover] }],
+    })) as { variants: VariantDTO[] };
+    const variantId = pub.variants[0].id;
+    const { videoNotes, workflow } = getServices();
+
+    // a spot, an area, the background, a text — picture notes have no time
+    const spot = await videoNotes.add(user, variantId, { kind: "comment", text: "Здесь чашка кофе", props: { x: 30, y: 40 }, startSec: 99 });
+    const area = await videoNotes.add(user, variantId, { kind: "comment", text: "Убрать людей", props: { x: 70, y: 60, w: 20, h: 30 } });
+    const bg = await videoNotes.add(user, variantId, { kind: "comment", text: "Фон — тёплый закат", props: { fullFrame: true, x: 10, y: 10 } });
+    const text = await videoNotes.add(user, variantId, { kind: "text", text: "−20%", props: { x: 50, y: 15, fontSize: 8 } });
+    expect(spot).toMatchObject({ mediaKind: "image", mediaId: cover, startSec: 0, endSec: null, props: { x: 30, y: 40 }, frameUrl: `/media/${cover}` });
+    expect(area.props).toEqual({ x: 70, y: 60, w: 20, h: 30 });
+    expect(bg.props).toEqual({ fullFrame: true });
+    expect(text.props).toMatchObject({ x: 50, y: 15, fontSize: 8 });
+    await expect(videoNotes.add(user, variantId, { kind: "audio", assetMediaId: cover })).rejects.toThrow(/audio/);
+
+    await workflow.requestChanges(user, variantId, "Переделай обложку");
+    const ctx = (await call(server, agent, "openpost.tasks.claim", { types: ["revise"] })) as TaskContext;
+    expect(ctx.videoNotes.map((n) => n.id)).toEqual([spot.id, area.id, bg.id, text.id]);
+    expect(ctx.task.instructions).toContain("Правки на картинках (обложках) (4)");
+    expect(ctx.task.instructions).toContain("область: центр 70%/60%, 20% × 30%");
+    expect(ctx.task.instructions).toContain("весь кадр / фон");
+    expect(ctx.reporting.suggestedStages.map((s) => s.key)).toContain("redraw");
+
+    const cover2 = await image("cover2.png");
+    await call(server, agent, "openpost.tasks.plan", {
+      taskId: ctx.task.id,
+      message: "Перерисую обложку",
+      stages: [{ key: "redraw", title: "Перерисовать" }, { key: "submit", title: "На проверку" }],
+    });
+    await call(server, agent, "openpost.content.variants.upsert", { variantId, taskId: ctx.task.id, mediaIds: [cover2], note: "новая обложка" });
+    for (const n of [spot, area, bg]) await call(server, agent, "openpost.video.notes.resolve", { noteId: n.id, status: "done" });
+    await call(server, agent, "openpost.video.notes.resolve", { noteId: text.id, status: "declined", reply: "Генератор не пишет кириллицу" });
+    await call(server, agent, "openpost.tasks.progress", { taskId: ctx.task.id, stage: "redraw", message: "Не смог вписать текст «−20%»", level: "error" });
+    await call(server, agent, "openpost.review.submit", { variantId, taskId: ctx.task.id });
+
+    const all = await videoNotes.list(user, variantId);
+    expect(all.map((n) => n.status)).toEqual(["done", "done", "done", "declined"]);
+    // the agent's error report is in the task log, at level error (→ the bell)
+    const log = await workflow.listTaskLog(user, ctx.task.id);
+    expect(log.some((e) => e.level === "error" && e.message.includes("−20%"))).toBe(true);
+  });
+
   it("the guide explains the video loop", () => {
     expect(WORKFLOW_GUIDE).toContain("openpost.video.notes.resolve");
     expect(WORKFLOW_GUIDE).toContain("Video posts and video review");
+    expect(WORKFLOW_GUIDE).toContain("Picture and cover review");
   });
 });

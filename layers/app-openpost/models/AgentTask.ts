@@ -88,6 +88,10 @@ export class AgentTaskModel extends Model {
   @Column({ type: DataType.INTEGER, allowNull: false, field: "max_attempts" })
   declare maxAttempts: number;
 
+  /** The agent's stage plan and where it is now (TaskProgress); reset on every claim. */
+  @Column({ type: DataType.JSON, allowNull: true })
+  declare progress: Record<string, unknown> | null;
+
   @Column({ type: DataType.JSON, allowNull: true })
   declare result: Record<string, unknown> | null;
 

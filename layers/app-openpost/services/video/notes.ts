@@ -21,8 +21,10 @@ import { actorFields, journal, runTx } from "../workflow/WorkflowServiceImpl.js"
 import { mediaUrl, toMediaDTO } from "../media/MediaServiceImpl.js";
 
 /**
- * Video review notes (UI «Проверка видео», MCP `openpost.video.*`): a human places timecoded notes
- * and inserts on a video variant; «На доработку» hands the open ones to the agent with the revise
+ * Review notes on a variant's media (UI «Проверка видео» / «Правки картинки», MCP `openpost.video.*`):
+ * a human places timecoded notes and inserts on a video, or marks spots / areas on an image (a cover):
+ * «нарисуй тут…», «напиши тут…», «фон — …», «вставь эту картинку сюда». Image notes have no time
+ * (startSec 0, endSec null). The rest is the same: notes on a variant; «На доработку» hands the open ones to the agent with the revise
  * task; the agent answers each (done / declined + reply) and submits a new revision; the human may
  * reopen a note. Status changes are journalled (note_resolved / note_reopened).
  */
@@ -35,6 +37,8 @@ export interface VideoNoteProps {
   y?: number;
   /** Insert width, % of the frame width. */
   w?: number;
+  /** Area height, % of the frame height (a marked area on an image: x/y = centre, w × h). */
+  h?: number;
   /** Image covers the whole frame. */
   fullFrame?: boolean;
   /** Text: font size in % of the frame height. */
@@ -58,8 +62,13 @@ export interface NoteAudienceItem {
   socialNetwork: string | null;
 }
 
+/** What the note is placed on. */
+export type NoteMediaKind = "video" | "image";
+
 export interface VideoNoteDTO {
   id: number;
+  /** video: timecoded; image: a spot / area on a picture, no time. */
+  mediaKind: NoteMediaKind | null;
   /** The variant the edit was placed on. */
   variantId: number;
   publicationId: number | null;
@@ -166,10 +175,17 @@ export function normalizeProps(kind: VideoNoteKind, raw: unknown): VideoNoteProp
   const p = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   if (kind === "comment") {
     const out: VideoNoteProps = {};
-    // A comment may point at a spot in the frame («this logo»).
+    // The whole frame / picture («фон — тёплый закат»).
+    if (p.fullFrame === true) return { fullFrame: true };
+    // A comment may point at a spot in the frame («this logo») or mark an area (w × h around x/y).
     const x = clamp(p.x, 0, 100, "x");
     const y = clamp(p.y, 0, 100, "y");
-    if (x !== undefined && y !== undefined) Object.assign(out, { x, y });
+    if (x !== undefined && y !== undefined) {
+      Object.assign(out, { x, y });
+      const w = clamp(p.w, 1, 100, "w");
+      const h = clamp(p.h, 1, 100, "h");
+      if (w !== undefined && h !== undefined) Object.assign(out, { w, h });
+    }
     return out;
   }
   if (kind === "text") {
@@ -247,16 +263,33 @@ export function formatTime(sec: number): string {
 
 const KIND_LABEL: Record<VideoNoteKind, string> = { comment: "замечание", text: "текст", image: "фото", audio: "аудио" };
 
-/** One line of the revise task's instructions: «0:03–0:05 · текст «−20%» (позиция 50%/20%)». */
-export function noteLine(n: Pick<VideoNoteDTO, "kind" | "startSec" | "endSec" | "text" | "props" | "asset" | "id">): string {
-  const time = n.endSec != null ? `${formatTime(n.startSec)}–${formatTime(n.endSec)}` : formatTime(n.startSec);
+function placeOf(p: VideoNoteProps): string {
+  if (p.fullFrame) return " (весь кадр / фон)";
+  if (p.x == null || p.y == null) return "";
+  if (p.w != null && p.h != null) return ` (область: центр ${p.x}%/${p.y}%, ${p.w}% × ${p.h}%)`;
+  return ` (место: ${p.x}%/${p.y}%)`;
+}
+
+/**
+ * One line of the revise task's instructions: «0:03–0:05 · текст «−20%» (позиция 50%/20%)», or for a
+ * picture «картинка #12 · замечание: нарисовать кота (область …)».
+ */
+export function noteLine(n: Pick<VideoNoteDTO, "kind" | "startSec" | "endSec" | "text" | "props" | "asset" | "id" | "mediaKind" | "mediaId">): string {
+  const image = n.mediaKind === "image";
+  const time = image ? `картинка #${n.mediaId ?? "?"}` : n.endSec != null ? `${formatTime(n.startSec)}–${formatTime(n.endSec)}` : formatTime(n.startSec);
   const p = n.props;
   let what = "";
-  if (n.kind === "comment") what = `${n.text ?? ""}${p.x != null && p.y != null ? ` (место на кадре: ${p.x}%/${p.y}%)` : ""}`;
+  if (n.kind === "comment") what = `${n.text ?? ""}${placeOf(p)}`;
   else if (n.kind === "text") what = `вставить текст «${n.text ?? ""}» (центр ${p.x}%/${p.y}%, ширина ${p.w}%, кегль ${p.fontSize}% высоты, ${p.color}${p.background ? ` на ${p.background}` : ""}${p.bold ? ", жирный" : ""})`;
   else if (n.kind === "image") what = `вставить фото «${n.asset?.name ?? "файл"}» (${p.fullFrame ? "на весь кадр" : `центр ${p.x}%/${p.y}%, ширина ${p.w}%`})${n.text ? `: ${n.text}` : ""}`;
   else what = `аудио «${n.asset?.name ?? "файл"}» (${p.audioMode === "replace" ? "вместо звука" : p.audioMode === "duck" ? `поверх, исходный звук −${p.duckDb} дБ` : "поверх"}, громкость ${Math.round((p.volume ?? 1) * 100)}%)${n.text ? `: ${n.text}` : ""}`;
   return `#${n.id} ${time} · ${KIND_LABEL[n.kind]}: ${what}`;
+}
+
+function heading(dtos: VideoNoteDTO[]): string {
+  const video = dtos.some((n) => n.mediaKind !== "image");
+  const image = dtos.some((n) => n.mediaKind === "image");
+  return video && image ? "Правки на видео и картинках" : image ? "Правки на картинках (обложках)" : "Правки на видео";
 }
 
 /**
@@ -277,11 +310,11 @@ export async function openNotesBrief(variantId: number, t?: Transaction): Promis
   const shared =
     peers.size > 0
       ? `\nОбщие правки (без пометки «только для этой площадки») относятся и к вариантам: ${[...peers].map(([id, name]) => `${name} (#${id})`).join(", ")}. ` +
-        "Сделайте исправленное видео один раз и поставьте его во все эти варианты; ответьте по каждой правке один раз."
+        "Сделайте исправленный файл (видео / картинку) один раз и поставьте его во все эти варианты; ответьте по каждой правке один раз."
       : "";
   return {
     ids: dtos.map((n) => n.id),
-    text: `Правки на видео (${dtos.length}), ответьте по каждой через openpost.video.notes.resolve:\n${lines.join("\n")}${shared}`,
+    text: `${heading(dtos)} (${dtos.length}), ответьте по каждой через openpost.video.notes.resolve:\n${lines.join("\n")}${shared}`,
     peerVariantIds: [...peers.keys()],
   };
 }
@@ -386,20 +419,34 @@ function baseDTO(r: VideoNoteModel) {
     authorWorkerId: numOrNull(r.authorWorkerId),
     frameUrl: frameUrlOf(mediaId, startSec),
     endFrameUrl: frameUrlOf(mediaId, endSec),
+    mediaKind: null as NoteMediaKind | null,
     createdAt: iso(r.createdAt)!,
     updatedAt: iso(r.updatedAt)!,
   };
 }
 
+async function mediaKindsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, NoteMediaKind>> {
+  const ids = [...new Set(rows.map((r) => numOrNull(r.mediaId)).filter((x): x is number => x != null))];
+  if (!ids.length) return new Map();
+  const media = await MediaFileModel.findAll({ attributes: ["id", "kind"], where: { id: { [Op.in]: ids } }, transaction: t });
+  return new Map(media.map((m) => [num(m.id), m.kind === "image" ? "image" : "video"]));
+}
+
 export async function toDTOs(rows: VideoNoteModel[], t?: Transaction): Promise<VideoNoteDTO[]> {
-  const [assets, audiences] = await Promise.all([assetsOf(rows, t), audiencesOf(rows, t)]);
+  const [assets, audiences, kinds] = await Promise.all([assetsOf(rows, t), audiencesOf(rows, t), mediaKindsOf(rows, t)]);
   const revIds = [...new Set(rows.map((r) => numOrNull(r.revisionId)).filter((x): x is number => x != null))];
   const revs = revIds.length ? await VariantRevisionModel.findAll({ attributes: ["id", "number"], where: { id: { [Op.in]: revIds } }, transaction: t }) : [];
   const numbers = new Map(revs.map((r) => [num(r.id), num(r.number)]));
   return rows.map((r) => {
     const base = baseDTO(r);
+    const mediaKind = base.mediaId != null ? (kinds.get(base.mediaId) ?? null) : null;
+    const image = mediaKind === "image";
     return {
       ...base,
+      mediaKind,
+      // A picture is its own «frame».
+      frameUrl: image ? mediaUrl(base.mediaId!) : base.frameUrl,
+      endFrameUrl: image ? null : base.endFrameUrl,
       audience: audiences.get(base.id) ?? [],
       revisionNumber: base.revisionId != null ? (numbers.get(base.revisionId) ?? null) : null,
       asset: base.assetMediaId != null ? (assets.get(base.assetMediaId) ?? null) : null,
@@ -457,18 +504,31 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
 
   const one = async (row: VideoNoteModel, t?: Transaction) => (await toDTOs([row], t))[0];
 
-  /** The video the note is about: given (must be a video of the current revision) or its first video. */
-  async function videoOf(variant: PostVariantModel, given: number | null | undefined, t: Transaction): Promise<number | null> {
+  /**
+   * The video or picture the note is about: given (must be a video / image of the current revision),
+   * else the first video, else the first image.
+   */
+  async function targetOf(variant: PostVariantModel, given: number | null | undefined, t: Transaction): Promise<{ mediaId: number; kind: NoteMediaKind }> {
     const revision = variant.currentRevisionId != null ? await VariantRevisionModel.findByPk(variant.currentRevisionId, { transaction: t }) : null;
     const ids = jsonArray(revision?.mediaIds ?? variant.mediaIds);
-    const videos = ids.length ? await MediaFileModel.findAll({ attributes: ["id", "kind"], where: { id: { [Op.in]: ids }, kind: "video" }, transaction: t }) : [];
-    const videoIds = ids.filter((id) => videos.some((v) => num(v.id) === id));
+    const media = ids.length
+      ? await MediaFileModel.findAll({ attributes: ["id", "kind"], where: { id: { [Op.in]: ids }, kind: { [Op.in]: ["video", "image"] } }, transaction: t })
+      : [];
+    const kindOf = new Map(media.map((m) => [num(m.id), m.kind as NoteMediaKind]));
     if (given != null) {
-      if (!videoIds.includes(given)) throw invalid("mediaId must be a video of the variant's current revision", { field: "mediaId" });
-      return given;
+      const kind = kindOf.get(given);
+      if (!kind) throw invalid("mediaId must be a video or an image of the variant's current revision", { field: "mediaId" });
+      return { mediaId: given, kind };
     }
-    if (!videoIds.length) throw invalid("The variant's current revision has no video", { field: "mediaId" });
-    return videoIds[0];
+    const first = ids.find((id) => kindOf.get(id) === "video") ?? ids.find((id) => kindOf.get(id) === "image");
+    if (first == null) throw invalid("The variant's current revision has no video or image", { field: "mediaId" });
+    return { mediaId: first, kind: kindOf.get(first)! };
+  }
+
+  async function kindOfMedia(mediaId: number | null, t: Transaction): Promise<NoteMediaKind> {
+    if (mediaId == null) return "video";
+    const m = await MediaFileModel.findByPk(mediaId, { attributes: ["id", "kind"], transaction: t });
+    return m?.kind === "image" ? "image" : "video";
   }
 
   async function checkAsset(kind: VideoNoteKind, assetMediaId: number | null, projectId: number, t: Transaction) {
@@ -484,9 +544,13 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
     if (!ok) throw invalid(kind === "image" ? "assetMediaId must be an image" : "assetMediaId must be an audio (or video) file", { field: "assetMediaId" });
   }
 
-  function validateShape(kind: VideoNoteKind, startSec: number, endSec: number | null, text: string | null) {
-    if (endSec != null && endSec <= startSec) throw invalid("endSec must be after startSec", { field: "endSec" });
+  function validateShape(kind: VideoNoteKind, startSec: number, endSec: number | null, text: string | null, target: NoteMediaKind) {
     if ((kind === "comment" || kind === "text") && !text) throw invalid(kind === "comment" ? "Write what to change" : "Text of the insert is required", { field: "text" });
+    if (target === "image") {
+      if (kind === "audio") throw invalid("A picture can't get an audio insert", { field: "kind" });
+      return;
+    }
+    if (endSec != null && endSec <= startSec) throw invalid("endSec must be after startSec", { field: "endSec" });
     if ((kind === "text" || kind === "image") && endSec == null) throw invalid("An insert needs a time range (endSec)", { field: "endSec" });
   }
 
@@ -537,14 +601,16 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
       assertHuman(actor);
       const kind = input.kind;
       if (!kind || !VIDEO_NOTE_KINDS.includes(kind)) throw invalid(`kind must be one of: ${VIDEO_NOTE_KINDS.join(", ")}`, { field: "kind" });
-      const startSec = secondsOf(input.startSec, "startSec");
-      const endSec = input.endSec == null ? null : secondsOf(input.endSec, "endSec");
       const text = cleanText(input.text);
-      validateShape(kind, startSec, endSec, text);
       const row = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
         if (["published", "cancelled", "rejected"].includes(variant.status)) throw new WorkflowError("CONFLICT", "The variant is closed: notes can't be added");
-        const mediaId = await videoOf(variant, input.mediaId ?? null, t);
+        const target = await targetOf(variant, input.mediaId ?? null, t);
+        const mediaId = target.mediaId;
+        // A picture has no timeline.
+        const startSec = target.kind === "image" ? 0 : secondsOf(input.startSec, "startSec");
+        const endSec = target.kind === "image" || input.endSec == null ? null : secondsOf(input.endSec, "endSec");
+        validateShape(kind, startSec, endSec, text, target.kind);
         const assetMediaId = input.assetMediaId ?? null;
         await checkAsset(kind, assetMediaId, num(publication.projectId), t);
         const f = actorFields(actor);
@@ -581,10 +647,12 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         if (note.status !== "open") throw new WorkflowError("CONFLICT", "The agent has already answered this note: reopen it to change it");
         const kind = input.kind ?? note.kind;
         if (!VIDEO_NOTE_KINDS.includes(kind)) throw invalid(`kind must be one of: ${VIDEO_NOTE_KINDS.join(", ")}`, { field: "kind" });
-        const startSec = input.startSec === undefined ? Number(note.startSec) : secondsOf(input.startSec, "startSec");
-        const endSec = input.endSec === undefined ? (note.endSec == null ? null : Number(note.endSec)) : input.endSec === null ? null : secondsOf(input.endSec, "endSec");
+        const target = await kindOfMedia(numOrNull(note.mediaId), t);
+        const image = target === "image";
+        const startSec = image ? 0 : input.startSec === undefined ? Number(note.startSec) : secondsOf(input.startSec, "startSec");
+        const endSec = image ? null : input.endSec === undefined ? (note.endSec == null ? null : Number(note.endSec)) : input.endSec === null ? null : secondsOf(input.endSec, "endSec");
         const text = input.text === undefined ? (note.text ?? null) : cleanText(input.text);
-        validateShape(kind, startSec, endSec, text);
+        validateShape(kind, startSec, endSec, text, target);
         const assetMediaId = input.assetMediaId === undefined ? (kind === note.kind ? numOrNull(note.assetMediaId) : null) : input.assetMediaId;
         await checkAsset(kind, assetMediaId, num(publication.projectId), t);
         const props = input.props === undefined ? (kind === note.kind ? note.props : {}) : input.props;

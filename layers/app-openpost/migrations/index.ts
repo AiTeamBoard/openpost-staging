@@ -9,6 +9,7 @@ import { down as downV8, up as upV8 } from "./umzug/1765100000000_v8_video_notes
 import { down as downV9, up as upV9 } from "./umzug/1765200000000_v9_post_types.js";
 import { down as downV10, up as upV10 } from "./umzug/1765300000000_v10_variant_format.js";
 import { down as downV11, up as upV11 } from "./umzug/1765400000000_v11_more_networks.js";
+import { down as downV12, up as upV12 } from "./umzug/1765500000000_v12_task_progress.js";
 
 /**
  * The layer's schema. A model change needs a new migration here: ORM_ALTER=false, so nothing
@@ -25,4 +26,5 @@ export const migrations: Migration[] = [
   { name: "v9_post_types", timestamp: 1765200000000, up: upV9, down: downV9 },
   { name: "v10_variant_format", timestamp: 1765300000000, up: upV10, down: downV10 },
   { name: "v11_more_networks", timestamp: 1765400000000, up: upV11, down: downV11 },
+  { name: "v12_task_progress", timestamp: 1765500000000, up: upV12, down: downV12 },
 ];

@@ -72,6 +72,8 @@ export interface GVariantFull extends GVariant {
   videoNotes: GVideoNote[];
   /** Other platforms of the publication with the same video (shared edits reach them). */
   videoPeers: GNoteAudience[];
+  /** Other platforms of the publication with the same picture. */
+  imagePeers?: GNoteAudience[];
 }
 
 export interface GNoteAudience {
@@ -91,6 +93,8 @@ export interface VideoNoteProps {
   x?: number;
   y?: number;
   w?: number;
+  /** Area height on a picture, % of its height. */
+  h?: number;
   fullFrame?: boolean;
   fontSize?: number;
   color?: string;
@@ -113,6 +117,8 @@ export interface GVideoNoteMessage {
 
 export interface GVideoNote {
   id: number;
+  /** video: timecoded; image: a mark on a picture (no time). */
+  mediaKind: "video" | "image" | null;
   variantId: number;
   publicationId: number | null;
   /** For every platform with this video (true) or only for `variantId`. */
@@ -227,7 +233,7 @@ const MEDIA = `id projectId variantId name kind source mimeType size status url 
     proxy { url width height size } proxyBuilding }`;
 const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId note video createdAt media { ${MEDIA} }`;
 const AUDIENCE = `variantId accountId accountName socialNetwork`;
-export const VIDEO_NOTE = `id variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
+export const VIDEO_NOTE = `id mediaKind variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
   props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
   authorType authorUserId authorWorkerId frameUrl endFrameUrl createdAt updatedAt`;
 const ACCOUNT = `id name socialNetwork category url isActive formats publishMode`;
@@ -236,7 +242,7 @@ const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status conten
   approvedRevisionId approvedAt approvedByUserId externalUrl screenshotUrl publishedAt platformScheduledAt publishMode format
   errorReason needsHuman openTaskId waitingSince`;
 const EVENT = `id variantId revisionId action fromStatus toStatus comment actorType userId workerId taskId data createdAt`;
-const VARIANT_FULL = `${VARIANT} revisions { ${REVISION} } events { ${EVENT} } videoNotes { ${VIDEO_NOTE} } videoPeers { ${AUDIENCE} }`;
+const VARIANT_FULL = `${VARIANT} revisions { ${REVISION} } events { ${EVENT} } videoNotes { ${VIDEO_NOTE} } videoPeers { ${AUDIENCE} } imagePeers { ${AUDIENCE} }`;
 
 // ---- errors ------------------------------------------------------------------------------
 

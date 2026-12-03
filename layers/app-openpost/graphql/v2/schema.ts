@@ -307,6 +307,48 @@ type Task {
   finishedAt: String
   "plan (from a content plan) | auto (revise/publish/verify/unschedule created by a decision, check_feedback by the account's schedule) | human"
   source: String!
+  "The agent's stage plan and where it is now; null until it reports (reset on every claim)."
+  progress: TaskProgress
+  "Last sign of life from the holder (claim, heartbeat or progress)."
+  lastActivityAt: String
+}
+
+type TaskStage {
+  key: String!
+  title: String!
+  "pending | active | done | skipped | failed"
+  status: String!
+  startedAt: String
+  finishedAt: String
+  note: String
+}
+
+type TaskProgress {
+  stages: [TaskStage!]!
+  current: String
+  percent: Int
+  message: String
+  updatedAt: String!
+}
+
+"A line of the task's work log: lifecycle (kind status) or the agent's plan / progress."
+type TaskLogEntry {
+  id: Int!
+  taskId: Int!
+  attempt: Int!
+  "status | plan | progress"
+  kind: String!
+  "info | warn | error"
+  level: String!
+  stage: String
+  message: String!
+  percent: Int
+  data: JSON
+  "user | agent | system"
+  actorType: String!
+  userId: Int
+  workerId: Int
+  createdAt: String!
 }
 
 type TaskPage {
@@ -354,6 +396,8 @@ type TaskContext {
   publication: Publication
   "Journal entries written while working on this task."
   events: [ReviewEvent!]!
+  "The task's work log (lifecycle + the agent's progress), oldest first."
+  log(limit: Int = 500): [TaskLogEntry!]!
 }
 
 "«Новое задание». type defaults to generate; title defaults to the start of instructions."
@@ -469,6 +513,8 @@ type Variant {
   videoNotes: [VideoNote!]!
   "Other live variants of the publication with a video of this one's current revision (shared edits reach them)."
   videoPeers: [NoteAudience!]!
+  "Other platforms of the publication with the same picture (shared picture edits reach them)."
+  imagePeers: [NoteAudience!]!
 }
 
 type VariantPage {
@@ -637,9 +683,11 @@ type NoteAudience {
   socialNetwork: String
 }
 
-"A timecoded note on a video variant: what to change, or a text / image / audio insert."
+"A review note on a variant's media: timecoded on a video, or a spot / area on a picture (cover): what to change, or a text / image / audio insert."
 type VideoNote {
   id: Int!
+  "video | image — what the note is placed on (image notes have no time)."
+  mediaKind: String
   "The variant the edit was placed on."
   variantId: Int!
   publicationId: Int
@@ -650,7 +698,7 @@ type VideoNote {
   "The revision the note was placed on."
   revisionId: Int
   revisionNumber: Int
-  "The video of that revision."
+  "The video or picture of that revision."
   mediaId: Int
   "comment | text | image | audio"
   kind: String!
@@ -660,7 +708,7 @@ type VideoNote {
   text: String
   assetMediaId: Int
   asset: Media
-  "{x, y, w, fullFrame, fontSize, color, background, bold, volume, audioMode, duckDb}"
+  "{x, y, w, h (area height, pictures), fullFrame, fontSize, color, background, bold, volume, audioMode, duckDb}"
   props: JSON!
   "open | done | declined"
   status: String!
@@ -687,7 +735,7 @@ input VideoNoteInput {
   endSec: Float
   text: String
   assetMediaId: Int
-  "Video of the current revision (default: its first video)."
+  "Video or picture of the current revision (default: its first video, else its first picture). Picture notes ignore startSec/endSec."
   mediaId: Int
   props: JSON
   "For all platforms with this video (default for new edits) or only for this one."
@@ -740,15 +788,21 @@ type IssuedWorkerKey {
 # ---- notifications (колокольчик) --------------------------------------------------------------
 
 type Notification {
-  "ReviewEvent id."
+  "ReviewEvent id (review kinds) or task log id (task kinds); unique only with the source — use key."
   id: Int!
-  "submitted | publish_failed | published | manual_published"
+  "Unique: review:<id> | task:<id>."
+  key: String!
+  "submitted | publish_failed | published | manual_published | task_failed (an agent task failed) | task_error (the agent reported it could not do something)"
   kind: String!
   createdAt: String!
   projectId: Int!
-  publicationId: Int!
-  publicationName: String!
-  variantId: Int!
+  "Null for a task not tied to a post."
+  publicationId: Int
+  publicationName: String
+  variantId: Int
+  "Task kinds: the task."
+  taskId: Int
+  taskTitle: String
   accountId: Int
   accountName: String
   socialNetwork: String

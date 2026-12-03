@@ -31,6 +31,8 @@ import type {
 import type { Readable } from "node:stream";
 import type { RevisionVideo } from "../../models/VariantRevision.js";
 import type { VideoNoteDTO } from "../video/notes.js";
+import type { TaskLogKind, TaskLogLevel } from "../../models/AgentTaskLog.js";
+import type { ProgressInput, ReportingInstructions, TaskProgress } from "./progress.js";
 
 // ---- actors ------------------------------------------------------------------------------
 
@@ -244,6 +246,28 @@ export interface TaskDTO {
   lastError: string | null;
   createdAt: string;
   finishedAt: string | null;
+  /** The agent's stage plan and where it is now; null until it reports (reset on every claim). */
+  progress: TaskProgress | null;
+  /** Last sign of life from the holder (claim, heartbeat or progress). */
+  lastActivityAt: string | null;
+}
+
+/** One line of the task's work log (agent_task_logs). */
+export interface TaskLogEntryDTO {
+  id: number;
+  taskId: number;
+  attempt: number;
+  /** status (OpenPost: created, claimed, done…) | plan | progress (the agent). */
+  kind: TaskLogKind;
+  level: TaskLogLevel;
+  stage: string | null;
+  message: string;
+  percent: number | null;
+  data: Record<string, unknown> | null;
+  actorType: ActorType;
+  userId: number | null;
+  workerId: number | null;
+  createdAt: string;
 }
 
 /** What `claimTask` hands the agent: the task plus everything needed to do it. */
@@ -277,6 +301,8 @@ export interface TaskContext {
   lastFeedback: string | null;
   /** Video review: the variant's open timecoded notes (answer each with openpost.video.notes.resolve). */
   videoNotes: VideoNoteDTO[];
+  /** You must report progress: how, with which tools, and a suggested stage plan. */
+  reporting: ReportingInstructions;
 }
 
 export interface CreateTaskInput {
@@ -386,6 +412,10 @@ export interface WorkflowService {
   /** Agent takes the next due pending task it may see (optionally of given types/project). Lease = TASK_LEASE_SECONDS. */
   claimTask(actor: AgentActor, opts?: { types?: TaskType[]; projectId?: number }): Promise<TaskContext | null>;
   heartbeat(actor: AgentActor, taskId: number): Promise<{ lockedUntil: string }>;
+  /** The holder plans stages / reports a step. Appends to the log and extends the lease like heartbeat. */
+  reportProgress(actor: AgentActor, taskId: number, input: ProgressInput): Promise<{ lockedUntil: string; progress: TaskProgress }>;
+  /** The task's work log, oldest first; `afterId` for polling new lines. */
+  listTaskLog(actor: Actor, taskId: number, opts?: { afterId?: number; limit?: number }): Promise<TaskLogEntryDTO[]>;
   completeTask(actor: Actor, taskId: number, result?: Record<string, unknown>): Promise<TaskDTO>;
   /** retry=true → back to pending (attempt++ until maxAttempts, then failed). */
   failTask(actor: Actor, taskId: number, error: string, opts?: { retry?: boolean }): Promise<TaskDTO>;

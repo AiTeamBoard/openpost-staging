@@ -18,18 +18,22 @@ export interface V2ServerProps {
 interface ShellData {
   projects: Array<{ id: number; name: string; counters: { tasksOpen: number; pendingReview: number; needsHelp: number } }>;
   notifications: Array<{
-    id: number; kind: string; createdAt: string; projectId: number; publicationId: number; publicationName: string;
-    variantId: number; accountName: string | null; comment: string | null;
+    id: number; key: string; kind: string; createdAt: string; projectId: number; publicationId: number | null; publicationName: string | null;
+    variantId: number | null; taskId: number | null; taskTitle: string | null; accountName: string | null; comment: string | null;
   }>;
 }
 
 const SHELL_QUERY = `query V2Shell { projects { id name counters { tasksOpen pendingReview needsHelp } }
-  notifications(limit: 20) { id kind createdAt projectId publicationId publicationName variantId accountName comment } }`;
+  notifications(limit: 20) { id key kind createdAt projectId publicationId publicationName variantId taskId taskTitle accountName comment } }`;
 
 const KIND: Record<string, ShellNotification["kind"]> = {
   submitted: "review_pending",
   publish_failed: "publish_failed",
+  task_failed: "task_failed",
+  task_error: "task_failed",
 };
+
+const TASK_PREFIX: Record<string, string> = { task_failed: "Не выполнено", task_error: "Агент не смог" };
 
 /** Shell data (project rail, counters, bell). Re-fetch with `reload()` after mutations that change counters. */
 export function useShellData() {
@@ -83,11 +87,19 @@ export function V2Page({ server, section, title, headerActions, padded, onCreate
       }
     : undefined;
   const notifications: ShellNotification[] = (data?.notifications ?? []).map((n) => ({
-    id: n.id,
+    id: n.key,
     kind: KIND[n.kind] ?? "review_pending",
-    title: `${n.publicationName}${n.accountName ? ` · ${n.accountName}` : ""}`,
+    title:
+      n.taskId != null
+        ? `${TASK_PREFIX[n.kind] ?? "Задание"}: ${n.taskTitle ?? `#${n.taskId}`}${n.accountName ? ` · ${n.accountName}` : ""}`
+        : `${n.publicationName ?? "Публикация"}${n.accountName ? ` · ${n.accountName}` : ""}`,
     description: n.comment ?? undefined,
-    href: routes.publication(n.projectId, n.publicationId, n.variantId),
+    href:
+      n.taskId != null
+        ? routes.task(n.projectId, n.taskId)
+        : n.publicationId != null
+          ? routes.publication(n.projectId, n.publicationId, n.variantId ?? undefined)
+          : routes.tasks(n.projectId),
     createdAt: n.createdAt,
   }));
   return (

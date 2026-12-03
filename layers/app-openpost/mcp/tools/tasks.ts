@@ -27,9 +27,10 @@ import { dateParam } from "./content.js";
 
 const GROUP = "openpost.tasks";
 const GROUP_DESCRIPTION =
-  "Your work queue. Loop: `openpost.tasks.claim` → read the returned context → do the work with openpost.content / " +
-  "openpost.review / openpost.publish → `openpost.tasks.complete` (or `fail` / `release`). A claim is a lease: " +
-  "call `heartbeat` while you work or the task returns to the queue. See `openpost.help.workflow`.";
+  "Your work queue. Loop: `openpost.tasks.claim` → `openpost.tasks.plan` (your stages) → do the work with " +
+  "openpost.content / openpost.review / openpost.publish, reporting every stage with `openpost.tasks.progress` → " +
+  "`openpost.tasks.complete` (or `fail` / `release`). A claim is a lease: progress (or `heartbeat`) keeps it alive, " +
+  "otherwise the task returns to the queue. Humans watch the progress live. See `openpost.help.workflow`.";
 
 const taskIdSchema = { ...idSchema("Task"), description: "Task id (`task.id` from claim/get/list)." };
 
@@ -74,7 +75,10 @@ export const tasksTools: IMcpTool[] = [
       "skip them (writing a post for one is VALIDATION). `manual` tasks are a human's and are never handed out.\n" +
       "Each account in the context has `language` (write in it), `timezone` and `postTime` (set the variant's scheduledAt " +
       "to postTime in that timezone).\n" +
-      "The lease lasts TASK_LEASE_SECONDS (15 min by default): call `openpost.tasks.heartbeat` before `task.lockedUntil`.",
+      "The lease lasts TASK_LEASE_SECONDS (15 min by default): report progress (or call `openpost.tasks.heartbeat`) " +
+      "before `task.lockedUntil`.\n" +
+      "REQUIRED: progress reporting. The context has `reporting` (howTo + suggestedStages): call `openpost.tasks.plan` " +
+      "right after claiming, then `openpost.tasks.progress` at every stage — the human sees it live on the task card.",
     inputSchema: {
       type: "object",
       properties: {
@@ -110,6 +114,114 @@ export const tasksTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       return service("workflow").heartbeat(actor as AgentActor, int(p, "taskId", { required: true }));
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.plan",
+    group: GROUP,
+    description:
+      "REQUIRED right after claim: declare your plan for the task you hold — the stages you will go through, in " +
+      "order, e.g. for a video: brief → script → voice → footage → edit → render → upload → submit (start from " +
+      "`reporting.suggestedStages` of the claim context and adapt it to the real work; titles in the user's " +
+      "language). The human sees the stages as a checklist with progress. Call again to change the plan: stages " +
+      "already done keep their status. Extends the lease like heartbeat. Returns { lockedUntil, progress }.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: taskIdSchema,
+        stages: {
+          type: "array",
+          minItems: 1,
+          maxItems: 30,
+          items: {
+            type: "object",
+            properties: {
+              key: { type: "string", maxLength: 64, description: "Stable id: script, voice, edit…" },
+              title: { type: "string", maxLength: 200, description: "What the human sees: «Озвучка»." },
+            },
+            required: ["key", "title"],
+            additionalProperties: false,
+          },
+        },
+        message: { type: "string", description: "One line: your approach («Сделаю 30-сек ролик из 4 сцен с озвучкой»)." },
+        stage: { type: "string", description: "Optionally start this stage at once." },
+      },
+      required: ["taskId", "stages", "message"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").reportProgress(actor as AgentActor, int(p, "taskId", { required: true })!, {
+        stages: p.stages as Array<{ key: string; title: string }>,
+        message: str(p, "message", { required: true }),
+        stage: str(p, "stage", { nullable: true }),
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.progress",
+    group: GROUP,
+    description:
+      "REQUIRED while you work: tell the human what is happening now on the task you hold. Call it at the start of " +
+      "every stage ({ stage, message } — the previous active stage is marked done automatically) and every few " +
+      "minutes during long stages (rendering, generation, uploads) with what is going on and `percent`. Finish a " +
+      "stage explicitly with stageStatus done, drop one with skipped, report a problem with level warn/error " +
+      "(stageStatus failed if the stage itself failed). A stage key not in the plan is appended. It extends the " +
+      "lease like heartbeat, so you need no separate heartbeat. Returns { lockedUntil, progress }. LEASE_LOST → stop.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: taskIdSchema,
+        message: { type: "string", description: "What is happening, for a human: «Озвучиваю сцену 2 из 4»." },
+        stage: { type: "string", description: "Stage key from your plan." },
+        stageStatus: {
+          type: "string",
+          enum: ["active", "done", "skipped", "failed", "pending"],
+          description: "Default active (stage started / still in work).",
+        },
+        percent: { type: "number", minimum: 0, maximum: 100, description: "Overall progress of the task; omit to count it from stages." },
+        level: { type: "string", enum: ["info", "warn", "error"], description: "Default info." },
+        data: { type: "object", description: "Small structured details: file names, counts, links (≤ 8 KB)." },
+      },
+      required: ["taskId", "message"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").reportProgress(actor as AgentActor, int(p, "taskId", { required: true })!, {
+        message: str(p, "message", { required: true }),
+        stage: str(p, "stage", { nullable: true }),
+        stageStatus: oneOf(p, "stageStatus", ["active", "done", "skipped", "failed", "pending"] as const) ?? undefined,
+        percent: p.percent == null ? null : Number(p.percent),
+        level: oneOf(p, "level", ["info", "warn", "error"] as const) ?? undefined,
+        data: objectParam(p, "data") ?? null,
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.log",
+    group: GROUP,
+    description:
+      "The task's work log, oldest first: lifecycle (created, claimed, done, back to the queue…) and every plan / " +
+      "progress report, across attempts. Use it to pick up where a previous attempt stopped. `afterId` returns only " +
+      "newer lines.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: taskIdSchema,
+        afterId: { type: "integer", minimum: 0, description: "Only entries with a larger id." },
+        limit: { type: "integer", minimum: 1, maximum: 1000, default: 200 },
+      },
+      required: ["taskId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const items = await service("workflow").listTaskLog(actor, int(p, "taskId", { required: true })!, {
+        afterId: int(p, "afterId") ?? undefined,
+        limit: int(p, "limit") ?? undefined,
+      });
+      return { items };
     },
   }),
 

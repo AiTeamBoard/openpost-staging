@@ -15,11 +15,14 @@ import { defineTool, enumList, idSchema, int, invalid, oneOf, service, str, type
 
 const GROUP = "openpost.video";
 const GROUP_DESCRIPTION =
-  "Video review. A human watches a video variant and leaves timecoded notes: `comment` (what to change at " +
+  "Video and picture (cover) review. On a video a human leaves timecoded notes: `comment` (what to change at " +
   "startSec–endSec) or inserts — `text`, `image`, `audio` with position/style in `props` (x, y = centre of the box in % " +
-  "of the frame, w = width in %, fontSize in % of the frame height). «Changes requested» hands you the open notes in the " +
-  "revise task (`videoNotes` in the task context). Edit the video yourself, upload it, write the new revision, then " +
-  "answer EVERY note with `openpost.video.notes.resolve` (done, or declined with the reason), then submit.";
+  "of the frame, w = width in %, fontSize in % of the frame height). On a picture (`mediaKind: image`, no time) the " +
+  "notes are marks: `comment` at a spot (x, y) or on an area (x, y = centre, w × h in %) — «draw a cup here»; " +
+  "`comment` with fullFrame — about the whole picture / background; `text` — write this text here in this style; " +
+  "`image` — put this file here. «Changes requested» hands you the open notes in the revise task (`videoNotes` in the " +
+  "task context). Make the new video / picture yourself, upload it, write the new revision, then answer EVERY note " +
+  "with `openpost.video.notes.resolve` (done, or declined with the reason), then submit.";
 
 function seconds(p: Params, key: string): number | null | undefined {
   const value = p[key];
@@ -34,10 +37,11 @@ export const videoTools: IMcpTool[] = [
     group: GROUP,
     groupDescription: GROUP_DESCRIPTION,
     description:
-      "Notes on a video variant, by time. Each: id, kind (comment | text | image | audio), startSec, endSec (null = a " +
-      "point), text, props, `asset` (the insert's file: url, mimeType, av.durationSec), status (open | done | declined), " +
-      "thread (the conversation), `frameUrl` / `endFrameUrl` (JPEG of the video at the note — GET with your key to see " +
-      "what the human means), revisionNumber (which version it was placed on), `shared` + `audience`: the platforms " +
+      "Review notes on a variant's video or pictures, by time. Each: id, mediaKind (video | image), mediaId, kind " +
+      "(comment | text | image | audio), startSec, endSec (null = a point; pictures: always 0 / null), text, props " +
+      "(pictures: x/y spot, + w/h area, or fullFrame = the whole picture / background), `asset` (the insert's file: url, mimeType, av.durationSec), status (open | done | declined), " +
+      "thread (the conversation), `frameUrl` / `endFrameUrl` (JPEG of the video at the note, or the picture itself — " +
+      "GET with your key to see what the human means), revisionNumber (which version it was placed on), `shared` + `audience`: the platforms " +
       "(variants) the edit applies to — a shared edit is for every variant with this video: fix the video once, put it " +
       "into all of them, answer the edit once. Default: open notes only.",
     inputSchema: {

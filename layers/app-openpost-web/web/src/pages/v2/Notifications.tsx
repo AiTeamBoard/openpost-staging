@@ -1,6 +1,6 @@
 /* 18. Уведомления — полная лента (UI-v2 §18). Route /p/:projectId/notifications (?all=1 — все проекты) */
 import * as React from "react";
-import { AlertTriangle, CheckCircle2, Hand, Hourglass, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Hand, Hourglass, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { NetworkIcon, TONE_BADGE_CLASSES } from "@/components/v2";
@@ -21,6 +21,8 @@ const KIND_META: Record<string, { icon: LucideIcon; tone: Tone }> = {
   publish_failed: { icon: AlertTriangle, tone: "danger" },
   published: { icon: CheckCircle2, tone: "published" },
   manual_published: { icon: Hand, tone: "published" },
+  task_failed: { icon: AlertTriangle, tone: "danger" },
+  task_error: { icon: Bot, tone: "danger" },
 };
 const KINDS = Object.keys(NOTIFICATION_KIND_LABELS);
 const STEP = 50;
@@ -100,7 +102,7 @@ export default function NotificationsPage(props: V2ServerProps) {
           !state.error && <LoadingBlock rows={6} />
         ) : list.length === 0 ? (
           <EmptyBlock title="Уведомлений нет">
-            <p>Здесь появятся посты на согласовании, ошибки публикации и опубликованные посты.</p>
+            <p>Здесь появятся посты на согласовании, ошибки публикации, опубликованные посты и задания, которые агент не смог выполнить.</p>
           </EmptyBlock>
         ) : (
           <>
@@ -108,9 +110,12 @@ export default function NotificationsPage(props: V2ServerProps) {
               {list.map((n) => {
                 const meta = KIND_META[n.kind] ?? KIND_META.submitted;
                 const Icon = meta.icon;
-                const href = routes.publication(n.projectId, n.publicationId, n.variantId);
+                const href =
+                  n.taskId != null
+                    ? routes.task(n.projectId, n.taskId)
+                    : routes.publication(n.projectId, n.publicationId ?? 0, n.variantId ?? undefined);
                 return (
-                  <li key={n.id}>
+                  <li key={n.key}>
                     <a href={href} className="flex gap-3 px-4 py-3 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none">
                       <span className={cn("mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border", TONE_BADGE_CLASSES[meta.tone])}>
                         <Icon className="h-4 w-4" aria-hidden />
@@ -126,7 +131,8 @@ export default function NotificationsPage(props: V2ServerProps) {
                         <span className="mt-0.5 flex items-center gap-1.5 text-sm">
                           {n.socialNetwork && <NetworkIcon network={n.socialNetwork} size="xs" decorative />}
                           <span className="truncate">
-                            {n.publicationName}
+                            {n.taskId != null ? `Задание #${n.taskId}: ${n.taskTitle ?? ""}` : n.publicationName}
+                            {n.taskId != null && n.publicationName ? ` · ${n.publicationName}` : ""}
                             {n.accountName ? ` · ${n.accountName}` : ""}
                           </span>
                         </span>

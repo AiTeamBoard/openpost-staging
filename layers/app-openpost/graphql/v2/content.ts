@@ -1,6 +1,8 @@
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
+import { AgentTaskModel } from "../../models/AgentTask.js";
+import { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { PublicationModel } from "../../models/Publication.js";
@@ -104,7 +106,12 @@ function page(args: { limit?: unknown; offset?: unknown }, def = 50, max = 500) 
   return { limit, offset };
 }
 
-const NOTIFICATION_KINDS = ["submitted", "publish_failed", "published", "manual_published"] as const satisfies readonly ReviewAction[];
+const REVIEW_NOTIFICATION_KINDS = ["submitted", "publish_failed", "published", "manual_published"] as const satisfies readonly ReviewAction[];
+/** From the task work log: task_failed — a task ended as failed; task_error — the agent reported it could not do something. */
+const TASK_NOTIFICATION_KINDS = ["task_failed", "task_error"] as const;
+const NOTIFICATION_KINDS = [...REVIEW_NOTIFICATION_KINDS, ...TASK_NOTIFICATION_KINDS] as const;
+/** Publish/verify failures already come as publish_failed (on the post). */
+const PUBLISH_TASKS = ["publish", "verify"];
 
 // ---- queries -------------------------------------------------------------------------------
 
@@ -230,7 +237,10 @@ export const contentQueries: Record<string, Resolver> = {
       scope = [projectId];
     }
     if (scope && !scope.length) return [];
-    const where: Record<string, unknown> = { action: { [Op.in]: kinds } };
+    const reviewKinds = kinds.filter((k) => (REVIEW_NOTIFICATION_KINDS as readonly string[]).includes(k));
+    const taskKinds = kinds.filter((k) => (TASK_NOTIFICATION_KINDS as readonly string[]).includes(k));
+    const taskItems = taskKinds.length ? await taskNotifications(taskKinds, scope, since, limit) : [];
+    const where: Record<string, unknown> = { action: { [Op.in]: reviewKinds.length ? reviewKinds : ["-"] } };
     if (since) where.createdAt = { [Op.gt]: since };
     const rows = await ReviewEventModel.findAll({
       where,
@@ -255,11 +265,14 @@ export const contentQueries: Record<string, Resolver> = {
       order: [["id", "DESC"]],
       limit,
     });
-    return rows.map((e) => {
+    const reviewItems = rows.map((e) => {
       const variant = e.variant!;
       const publication = variant.publication!;
       return {
         id: num(e.id),
+        key: `review:${num(e.id)}`,
+        taskId: null,
+        taskTitle: null,
         kind: e.action,
         createdAt: iso(e.createdAt)!,
         projectId: num(publication.projectId),
@@ -273,8 +286,64 @@ export const contentQueries: Record<string, Resolver> = {
         actorType: e.actorType,
       };
     });
+    return [...reviewItems, ...taskItems].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)).slice(0, limit);
   }),
 };
+
+/** Bell items from the task work log: failed tasks and the agent's error reports. */
+async function taskNotifications(kinds: string[], scope: number[] | null, since: Date | null | undefined, limit: number) {
+  const or: Record<string, unknown>[] = [];
+  if (kinds.includes("task_failed")) or.push({ kind: "status", stage: "failed" });
+  if (kinds.includes("task_error")) or.push({ kind: { [Op.in]: ["progress", "plan"] } });
+  const where: Record<string | symbol, unknown> = { level: "error", [Op.or]: or };
+  if (scope) where.projectId = { [Op.in]: scope };
+  if (since) where.createdAt = { [Op.gt]: since };
+  const logs = await AgentTaskLogModel.findAll({ where, order: [["id", "DESC"]], limit: limit * 2 });
+  const tasks = logs.length ? await AgentTaskModel.findAll({ where: { id: { [Op.in]: [...new Set(logs.map((l) => num(l.taskId)))] } } }) : [];
+  const taskOf = new Map(tasks.map((t) => [num(t.id), t]));
+  const variantIds = [...new Set(tasks.map((t) => numOrNull(t.variantId)).filter((x): x is number => x != null))];
+  const variants = variantIds.length
+    ? await PostVariantModel.findAll({
+        where: { id: { [Op.in]: variantIds } },
+        attributes: ["id", "accountId", "publicationId"],
+        include: [
+          { model: PublicationModel, as: "publication", attributes: ["id", "name"], required: false },
+          { model: AccountModel, as: "account", attributes: ["id", "name", "socialNetwork"], required: false },
+        ],
+      })
+    : [];
+  const variantOf = new Map(variants.map((v) => [num(v.id), v]));
+  const pubIds = [...new Set(tasks.map((t) => numOrNull(t.publicationId)).filter((x): x is number => x != null))];
+  const pubs = pubIds.length ? await PublicationModel.findAll({ where: { id: { [Op.in]: pubIds } }, attributes: ["id", "name"] }) : [];
+  const pubOf = new Map(pubs.map((p) => [num(p.id), p]));
+  const items = [];
+  for (const log of logs) {
+    const task = taskOf.get(num(log.taskId));
+    if (!task) continue;
+    const failed = log.kind === "status";
+    if (failed && PUBLISH_TASKS.includes(task.type)) continue;
+    const variant = task.variantId != null ? variantOf.get(num(task.variantId)) : undefined;
+    const publication = variant?.publication ?? (task.publicationId != null ? pubOf.get(num(task.publicationId)) : undefined);
+    items.push({
+      id: num(log.id),
+      key: `task:${num(log.id)}`,
+      taskId: num(task.id),
+      taskTitle: task.title,
+      kind: failed ? "task_failed" : "task_error",
+      createdAt: iso(log.createdAt)!,
+      projectId: num(task.projectId),
+      publicationId: publication ? num(publication.id) : null,
+      publicationName: publication?.name ?? null,
+      variantId: variant ? num(variant.id) : null,
+      accountId: variant ? numOrNull(variant.accountId) : null,
+      accountName: variant?.account?.name ?? null,
+      socialNetwork: variant?.account?.socialNetwork ?? null,
+      comment: log.message,
+      actorType: log.actorType,
+    });
+  }
+  return items;
+}
 
 // ---- mutations -----------------------------------------------------------------------------
 
@@ -470,6 +539,7 @@ export const contentTypes: Record<string, Record<string, Resolver>> = {
       const publicationId = c.task.publicationId ?? c.variant?.publicationId ?? numOrNull(c.task.result?.publicationId);
       return publicationId == null ? null : wf().getPublication(actor, publicationId);
     }),
+    log: authed((actor, args, c: TaskContext) => wf().listTaskLog(actor, c.task.id, { limit: typeof args.limit === "number" ? args.limit : 500 })),
     events: authed(async (_actor, _args, c: TaskContext) => {
       const rows = await ReviewEventModel.findAll({ where: { taskId: c.task.id }, order: [["id", "ASC"]] });
       return rows.map(toEventDTO);

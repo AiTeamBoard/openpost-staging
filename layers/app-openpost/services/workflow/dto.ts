@@ -1,4 +1,6 @@
 import type { AgentTaskModel } from "../../models/AgentTask.js";
+import type { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
+import { parseProgress } from "./progress.js";
 import type { PostVariantModel } from "../../models/PostVariant.js";
 import type { PublicationModel } from "../../models/Publication.js";
 import type { ReviewEventModel } from "../../models/ReviewEvent.js";
@@ -12,6 +14,7 @@ import type {
   ReviewEventDTO,
   RevisionDTO,
   TaskDTO,
+  TaskLogEntryDTO,
   VariantDTO,
 } from "./contracts.js";
 
@@ -70,6 +73,26 @@ export function toTaskDTO(t: AgentTaskModel): TaskDTO {
     lastError: t.lastError ?? null,
     createdAt: iso(t.createdAt)!,
     finishedAt: iso(t.finishedAt),
+    progress: parseProgress(t.progress),
+    lastActivityAt: iso(t.heartbeatAt ?? t.claimedAt),
+  };
+}
+
+export function toTaskLogDTO(e: AgentTaskLogModel): TaskLogEntryDTO {
+  return {
+    id: num(e.id),
+    taskId: num(e.taskId),
+    attempt: num(e.attempt),
+    kind: e.kind,
+    level: e.level,
+    stage: e.stage ?? null,
+    message: e.message,
+    percent: numOrNull(e.percent),
+    data: e.data == null ? null : jsonObject(e.data),
+    actorType: e.actorType,
+    userId: numOrNull(e.userId),
+    workerId: numOrNull(e.workerId),
+    createdAt: iso(e.createdAt)!,
   };
 }
 

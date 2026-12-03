@@ -27,6 +27,7 @@ import {
   useAccountsMap,
   WorkerLabel,
 } from "@/v2/g3/tasks";
+import { TaskProgressLine, taskAlert, useNow } from "@/v2/g3/TaskProgress";
 
 const PAGE = 50;
 const BOARD_LIMIT = 50;
@@ -122,7 +123,7 @@ export default function TasksPage(props: V2ServerProps) {
             label="Статус"
             value={filter.status}
             onChange={set("status")}
-            options={[{ value: "open", label: "В работе (очередь + агент)" }, ...TASK_STATUSES.map((s) => ({ value: s, label: TASK_STATUS_META[s].label }))]}
+            options={[{ value: "open", label: "В работе (очередь + агент)" }, { value: "stuck", label: "Зависшие: агент молчит / ждут агента" }, ...TASK_STATUSES.map((s) => ({ value: s, label: TASK_STATUS_META[s].label }))]}
           />
         )}
         <FilterSelect
@@ -291,13 +292,14 @@ function TaskList({
   now: string;
 }) {
   const filter = React.useMemo(
-    () => ({ ...baseFilter, ...(status === "open" ? { status: ["pending", "claimed"] } : status ? { status: [status] } : {}) }),
+    () => ({ ...baseFilter, ...(status === "open" || status === "stuck" ? { status: ["pending", "claimed"] } : status ? { status: [status] } : {}) }),
     [baseFilter, status],
   );
   const { data, error, reload } = useTaskPage(filter, PAGE, offset, true);
+  const liveNow = useNow();
   if (error && !data) return <ErrorBlock message={error} onRetry={reload} />;
   if (!data) return <LoadingBlock rows={6} />;
-  const items = source ? data.items.filter((t) => t.source === source) : data.items;
+  const items = (source ? data.items.filter((t) => t.source === source) : data.items).filter((t) => status !== "stuck" || taskAlert(t, liveNow));
   if (!data.total) {
     return (
       <EmptyBlock title="Заданий нет">
@@ -312,8 +314,12 @@ function TaskList({
   }
   return (
     <>
-      {source && (
-        <p className="mb-2 text-xs text-muted-foreground">Фильтр по источнику применяется к загруженной странице.</p>
+      {(source || status === "stuck") && (
+        <p className="mb-2 text-xs text-muted-foreground">
+          {status === "stuck"
+            ? "Зависшие: агент взял задание и молчит дольше 10 минут (или не прислал план), либо задание ждёт агента дольше 15 минут. Отбор по загруженной странице."
+            : "Фильтр по источнику применяется к загруженной странице."}
+        </p>
       )}
       <div className="overflow-x-auto rounded-lg border bg-card">
         <Table>
@@ -331,7 +337,7 @@ function TaskList({
             {items.length === 0 && (
               <TableRow>
                 <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                  На этой странице нет заданий с таким источником
+                  {status === "stuck" ? "Зависших заданий нет" : "На этой странице нет заданий с таким источником"}
                 </TableCell>
               </TableRow>
             )}
@@ -353,6 +359,7 @@ function TaskList({
                       </span>
                     )}
                   </div>
+                  <TaskProgressLine task={t} now={liveNow} className="mt-1.5 max-w-sm" />
                 </TableCell>
                 <TableCell>
                   <div className="flex flex-col items-start gap-1">
@@ -439,6 +446,7 @@ function BoardColumn({
   // Queue columns read in queue order; finished ones newest first.
   const { data, error, reload } = useTaskPage(f, BOARD_LIMIT, 0, status !== "pending" && status !== "claimed");
   const items = data ? (source ? data.items.filter((t) => t.source === source) : data.items) : [];
+  const liveNow = useNow();
   return (
     <section className="flex w-72 shrink-0 flex-col rounded-xl border bg-muted/40" aria-label={TASK_STATUS_META[status].label}>
       <header className="flex items-center gap-2 px-3 py-2">
@@ -463,6 +471,7 @@ function BoardColumn({
               <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{t.instructions}</p>
             )}
             {t.lastError && <p className="mt-1 line-clamp-2 text-xs text-red-700 dark:text-red-300">{t.lastError}</p>}
+            <TaskProgressLine task={t} now={liveNow} className="mt-2" />
             <div className="mt-2 flex items-center gap-2">
               <AccountIcons ids={t.accountIds} accounts={accounts} max={4} />
               <span className="ml-auto text-xs text-muted-foreground">{taskAge(t, now)}</span>

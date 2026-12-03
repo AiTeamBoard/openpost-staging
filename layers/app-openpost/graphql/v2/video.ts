@@ -62,29 +62,33 @@ export const videoMutations: Record<string, Resolver> = {
   }),
 };
 
+/** Other live variants of the publication that use the same video / picture (shared edits reach them). */
+async function peersBy(v: VariantDTO, kind: "video" | "image") {
+  // The variant itself was access-checked by the field's parent query.
+  const ids = new Set(
+    (await MediaFileModel.findAll({ attributes: ["id"], where: { id: { [Op.in]: v.mediaIds.length ? v.mediaIds : [0] }, kind } })).map((m) => Number(m.id)),
+  );
+  if (!ids.size) return [];
+  const others = await PostVariantModel.findAll({
+    where: { publicationId: v.publicationId, id: { [Op.ne]: v.id }, status: { [Op.notIn]: ["cancelled", "rejected"] } },
+    order: [["id", "ASC"]],
+  });
+  const peers = others.filter((o) => jsonArray(o.mediaIds).some((m) => ids.has(m)));
+  const accounts = await AccountModel.findAll({
+    attributes: ["id", "name", "socialNetwork"],
+    where: { id: { [Op.in]: peers.map((p) => p.accountId).filter((x) => x != null) as number[] } },
+  });
+  return peers.map((p) => {
+    const a = accounts.find((x) => Number(x.id) === Number(p.accountId));
+    return { variantId: Number(p.id), accountId: p.accountId == null ? null : Number(p.accountId), accountName: a?.name ?? `Вариант #${p.id}`, socialNetwork: a?.socialNetwork ?? null };
+  });
+}
+
 export const videoTypes: Record<string, Record<string, Resolver>> = {
   Variant: {
     videoNotes: authed((actor, _args, v: VariantDTO) => notes().list(actor, v.id)),
-    videoPeers: authed(async (_actor, _args, v: VariantDTO) => {
-      // The variant itself was access-checked by the field's parent query.
-      const videoIds = new Set(
-        (await MediaFileModel.findAll({ attributes: ["id"], where: { id: { [Op.in]: v.mediaIds.length ? v.mediaIds : [0] }, kind: "video" } })).map((m) => Number(m.id)),
-      );
-      if (!videoIds.size) return [];
-      const others = await PostVariantModel.findAll({
-        where: { publicationId: v.publicationId, id: { [Op.ne]: v.id }, status: { [Op.notIn]: ["cancelled", "rejected"] } },
-        order: [["id", "ASC"]],
-      });
-      const peers = others.filter((o) => jsonArray(o.mediaIds).some((m) => videoIds.has(m)));
-      const accounts = await AccountModel.findAll({
-        attributes: ["id", "name", "socialNetwork"],
-        where: { id: { [Op.in]: peers.map((p) => p.accountId).filter((x) => x != null) as number[] } },
-      });
-      return peers.map((p) => {
-        const a = accounts.find((x) => Number(x.id) === Number(p.accountId));
-        return { variantId: Number(p.id), accountId: p.accountId == null ? null : Number(p.accountId), accountName: a?.name ?? `Вариант #${p.id}`, socialNetwork: a?.socialNetwork ?? null };
-      });
-    }),
+    videoPeers: authed((_actor, _args, v: VariantDTO) => peersBy(v, "video")),
+    imagePeers: authed((_actor, _args, v: VariantDTO) => peersBy(v, "image")),
   },
   Media: {
     av: (m: MediaDTO) =>

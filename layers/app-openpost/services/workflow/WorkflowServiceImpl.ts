@@ -1,6 +1,7 @@
 import { Op, literal, type Transaction, type WhereOptions } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
+import { AgentTaskLogModel, type TaskLogKind, type TaskLogLevel } from "../../models/AgentTaskLog.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
@@ -27,6 +28,7 @@ import { createProjectAccess } from "./access.js";
 import { normalizeRevisionVideo } from "../video/revisionVideo.js";
 import { notesOfVariant, openNotesBrief, visibleWhere } from "../video/notes.js";
 import { normalizeFeedbackReport } from "./feedback.js";
+import { applyProgress, isVideoTask, normalizeProgressInput, notesMedia, parseProgress, reportingInstructions } from "./progress.js";
 import {
   ENV_DEFAULTS,
   WorkflowError,
@@ -58,6 +60,7 @@ import {
   toPublicationDTO,
   toRevisionDTO,
   toTaskDTO,
+  toTaskLogDTO,
   toVariantDTO,
 } from "./dto.js";
 
@@ -161,6 +164,7 @@ export async function tryClaimTask(
       claimedAt: now,
       heartbeatAt: now,
       lockedUntil,
+      progress: null,
       attempt: literal("attempt + 1"),
     },
     {
@@ -500,6 +504,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         { status: "cancelled", finishedAt: now, lastError: reason, lockedUntil: null },
         { transaction: t },
       );
+      await logStatus(t, task, { type: "system" }, "cancelled", reason);
     }
     return tasks.map((x) => num(x.id));
   }
@@ -522,7 +527,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     },
   ): Promise<AgentTaskModel> {
     const f = actorFields(actor);
-    return AgentTaskModel.create(
+    const task = await AgentTaskModel.create(
       {
         projectId: fields.projectId,
         type: fields.type,
@@ -542,6 +547,51 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       },
       { transaction: t },
     );
+    await logStatus(t, task, actor, "created");
+    return task;
+  }
+
+  // ---- task work log ----
+
+  async function appendLog(
+    t: Transaction | undefined,
+    task: AgentTaskModel,
+    actor: Actor,
+    entry: { kind: TaskLogKind; message: string; level?: TaskLogLevel; stage?: string | null; percent?: number | null; data?: Record<string, unknown> | null },
+  ) {
+    const f = actorFields(actor);
+    await AgentTaskLogModel.create(
+      {
+        taskId: task.id,
+        projectId: task.projectId,
+        attempt: num(task.attempt ?? 0),
+        kind: entry.kind,
+        level: entry.level ?? "info",
+        stage: entry.stage ?? null,
+        message: entry.message,
+        percent: entry.percent ?? null,
+        data: entry.data ?? null,
+        actorType: f.actorType,
+        userId: f.userId,
+        workerId: f.workerId,
+      },
+      { transaction: t },
+    );
+  }
+
+  /** Lifecycle line: created / claimed / done / failed / back to the queue / cancelled. */
+  async function logStatus(t: Transaction | undefined, task: AgentTaskModel, actor: Actor, event: TaskStatus | "created", reason?: string | null) {
+    const why = reason ? `: ${reason}` : "";
+    const messages: Record<string, [string, TaskLogLevel]> = {
+      created: ["Задание создано", "info"],
+      claimed: [`Агент взял задание (попытка ${num(task.attempt)} из ${num(task.maxAttempts)})`, "info"],
+      pending: [`Возвращено в очередь${why}`, reason ? "warn" : "info"],
+      done: ["Задание выполнено", "info"],
+      failed: [`Не выполнено${why}`, "error"],
+      cancelled: [`Отменено${why}`, "warn"],
+    };
+    const [message, level] = messages[event] ?? [`Статус: ${event}${why}`, "info"];
+    await appendLog(t, task, actor, { kind: "status", stage: event, message, level });
   }
 
   async function accountName(accountId: number | null, t?: Transaction) {
@@ -634,6 +684,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     const variant = await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
     const cancel = async (reason: string) => {
       await task.update({ status: "cancelled", finishedAt: clock(), lastError: reason, lockedUntil: null }, { transaction: t });
+      await logStatus(t, task, { type: "system" }, "cancelled", reason);
       return false;
     };
     if (!variant) return cancel("variant is gone");
@@ -717,6 +768,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     const [affected] = await AgentTaskModel.update(values, { where, transaction: t });
     if (affected !== 1) throw new WorkflowError("LEASE_LOST", "Task changed concurrently", { taskId: num(task.id) });
     await task.reload({ transaction: t });
+    if (typeof values.status === "string") {
+      const reason = typeof values.lastError === "string" ? values.lastError : values.status === "pending" && actor.type === "agent" ? "агент отпустил задание" : null;
+      await logStatus(t, task, actor, values.status as TaskStatus, reason);
+    }
   }
 
   /**
@@ -886,6 +941,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     let lastFeedback: string | null = null;
     if (variant) lastFeedback = await lastFeedbackOf(num(variant.id));
     if (!lastFeedback && task.type === "revise") lastFeedback = task.instructions ?? null;
+    const videoNotes = variant ? await notesOfVariant(num(variant.id), ["open"], jsonArray(payload.videoNoteIds)) : [];
 
     return {
       task: toTaskDTO(task),
@@ -923,7 +979,12 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       currentRevision: currentRevision ? toRevisionDTO(currentRevision) : null,
       lastFeedback,
       // Open edits + the ones this task was given (another platform's task may have answered a shared one).
-      videoNotes: variant ? await notesOfVariant(num(variant.id), ["open"], jsonArray(payload.videoNoteIds)) : [],
+      videoNotes,
+      // With review notes, what they are on decides (a cover on a YouTube variant is still a picture).
+      reporting: reportingInstructions(
+        task.type,
+        videoNotes.length ? notesMedia(videoNotes) : { video: isVideoTask(payload, variant?.format ?? null, false), image: false },
+      ),
     };
   }
 
@@ -1097,7 +1158,9 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             }
             if (!(await tryClaimTask(num(candidate.id), actor.workerId, now, lockedUntil, t))) return null;
             const task = (await AgentTaskModel.findByPk(candidate.id, { transaction: t }))!;
-            return (await onClaimed(t, task, actor)) ? task : null;
+            if (!(await onClaimed(t, task, actor))) return null;
+            await logStatus(t, task, actor, "claimed");
+            return task;
           });
           if (claimed) return buildContext(await claimed.reload());
         }
@@ -1117,6 +1180,41 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       );
       if (affected !== 1) throw new WorkflowError("LEASE_LOST", "This worker no longer holds the task", { taskId: num(task.id) });
       return { lockedUntil: lockedUntil.toISOString() };
+    },
+
+    async reportProgress(actor, taskId, raw) {
+      assertAgent(actor);
+      const input = normalizeProgressInput(raw);
+      return runTx(async (t) => {
+        const task = await loadTask(actor, taskId, t);
+        assertHolder(actor, task);
+        const now = clock();
+        const progress = applyProgress(parseProgress(task.progress), input, now);
+        const lockedUntil = leaseUntil(now);
+        const [affected] = await AgentTaskModel.update(
+          { progress, lockedUntil, heartbeatAt: now },
+          { where: { id: task.id, status: "claimed", workerId: actor.workerId }, transaction: t },
+        );
+        if (affected !== 1) throw new WorkflowError("LEASE_LOST", "This worker no longer holds the task", { taskId: num(task.id) });
+        await appendLog(t, task, actor, {
+          kind: input.stages ? "plan" : "progress",
+          level: input.level,
+          stage: input.stage ?? null,
+          message: input.message,
+          percent: progress.percent,
+          data: input.stages ? { ...(input.data ?? {}), stages: input.stages } : (input.data ?? null),
+        });
+        return { lockedUntil: lockedUntil.toISOString(), progress };
+      });
+    },
+
+    async listTaskLog(actor, taskId, opts = {}) {
+      const task = await loadTask(actor, taskId);
+      const where: Record<string | symbol, unknown> = { taskId: task.id };
+      if (opts.afterId != null) where.id = { [Op.gt]: opts.afterId };
+      const limit = Math.min(Math.max(Number(opts.limit) || 200, 1), 1000);
+      const rows = await AgentTaskLogModel.findAll({ where, order: [["id", "ASC"]], limit });
+      return rows.map(toTaskLogDTO);
     },
 
     async completeTask(actor, taskId, result) {
@@ -1243,6 +1341,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           );
           if (affected !== 1) return false;
           const task = (await AgentTaskModel.findByPk(candidate.id, { transaction: t }))!;
+          await logStatus(t, task, system, exhausted ? "failed" : "pending", exhausted ? "аренда истекла, попытки кончились" : "агент не выходил на связь, аренда истекла");
           if (exhausted) await failPublishingVariant(t, task, system, "Lease expired, no attempts left");
           else await returnPublishingVariant(t, task, system, "lease expired");
           await returnGeneratingVariant(t, task, exhausted ? "lease expired, no attempts left" : "lease expired", exhausted);
@@ -1742,6 +1841,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           const open = await openTasksOf(t, num(variant.id), ["publish", "verify"]);
           for (const task of open) {
             await task.update({ status: "done", finishedAt: now, lockedUntil: null, result: { ...resultData, byUserId: actorFields(actor).userId } }, { transaction: t });
+            await logStatus(t, task, actor, "done", "отмечено человеком");
             taskId = num(task.id);
           }
         }
@@ -1834,6 +1934,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         } else {
           for (const task of await openTasksOf(t, num(variant.id), ["publish", "verify"])) {
             await task.update({ status: "failed", finishedAt: now, lockedUntil: null, lastError: text }, { transaction: t });
+            await logStatus(t, task, actor, "failed", text);
             taskId = num(task.id);
           }
         }

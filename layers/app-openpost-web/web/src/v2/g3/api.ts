@@ -45,6 +45,26 @@ export interface GTask {
   createdAt: string;
   finishedAt: string | null;
   source: "plan" | "auto" | "human" | string;
+  /** The agent's stage plan and where it is now; null until it reports. */
+  progress: GTaskProgress | null;
+  lastActivityAt: string | null;
+}
+
+export interface GTaskStage {
+  key: string;
+  title: string;
+  status: "pending" | "active" | "done" | "skipped" | "failed" | string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  note: string | null;
+}
+
+export interface GTaskProgress {
+  stages: GTaskStage[];
+  current: string | null;
+  percent: number | null;
+  message: string | null;
+  updatedAt: string;
 }
 
 export interface GMedia {
@@ -117,12 +137,17 @@ export interface GTopic {
 
 export interface GNotification {
   id: number;
+  /** Unique: review:<id> | task:<id>. */
+  key: string;
   kind: string;
   createdAt: string;
   projectId: number;
-  publicationId: number;
-  publicationName: string;
-  variantId: number;
+  publicationId: number | null;
+  publicationName: string | null;
+  variantId: number | null;
+  /** task_failed / task_error: the task. */
+  taskId: number | null;
+  taskTitle: string | null;
   accountId: number | null;
   accountName: string | null;
   socialNetwork: string | null;
@@ -159,7 +184,8 @@ export interface GMediaUploadInfo {
 export const ACCOUNT_FIELDS = `id name socialNetwork category url isActive lastPublishedAt failedCount`;
 
 export const TASK_FIELDS = `id projectId type status title instructions planId publicationId variantId accountIds payload
-  runAt workerId assignedWorkerId workerName claimedAt lockedUntil attempt maxAttempts result lastError createdAt finishedAt source`;
+  runAt workerId assignedWorkerId workerName claimedAt lockedUntil attempt maxAttempts result lastError createdAt finishedAt source
+  lastActivityAt progress { current percent message updatedAt stages { key title status startedAt finishedAt note } }`;
 
 export const VARIANT_FIELDS = `id publicationId publication { id name scheduledAt topicId } accountId
   account { id name socialNetwork category } status content mediaIds scheduledAt effectiveScheduledAt currentRevisionNumber
@@ -169,7 +195,7 @@ export const MEDIA_FIELDS = `id projectId variantId name kind source mimeType si
 
 export const WORKER_FIELDS = `id name status connection lastSeenAt openTaskCount allowedProjectIds`;
 
-export const NOTIFICATION_FIELDS = `id kind createdAt projectId publicationId publicationName variantId accountId accountName socialNetwork comment actorType`;
+export const NOTIFICATION_FIELDS = `id key taskId taskTitle kind createdAt projectId publicationId publicationName variantId accountId accountName socialNetwork comment actorType`;
 
 export const EVENT_FIELDS = `id variantId revisionId action fromStatus toStatus comment actorType userId workerId taskId data createdAt`;
 

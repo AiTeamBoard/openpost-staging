@@ -1,5 +1,6 @@
 /* 3. Главная проекта (UI-v2 §3). Route /p/:projectId */
 import * as React from "react";
+import { TaskProgressLine } from "@/v2/g3/TaskProgress";
 import { AlertTriangle, ArrowRight, CalendarClock, Clock, Loader2, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -212,6 +213,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                         {formatAgo(t.claimedAt, now)}
                       </span>
                     </a>
+                    <TaskProgressLine task={t} now={new Date()} className="mt-1 pl-6" />
                   </li>
                 ))}
               </ul>
@@ -309,14 +311,17 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
             ) : (
               <ul className="space-y-2 text-sm">
                 {d.notifications.map((n) => (
-                  <li key={n.id}>
-                    <a href={routes.publication(n.projectId, n.publicationId, n.variantId)} className="block hover:underline">
-                      <span className={cn("text-xs font-medium", n.kind === "publish_failed" ? "text-red-700 dark:text-red-300" : n.kind === "submitted" ? "text-amber-700 dark:text-amber-300" : "text-green-700 dark:text-green-300")}>
+                  <li key={n.key}>
+                    <a
+                      href={n.taskId != null ? routes.task(n.projectId, n.taskId) : routes.publication(n.projectId, n.publicationId ?? 0, n.variantId ?? undefined)}
+                      className="block hover:underline"
+                    >
+                      <span className={cn("text-xs font-medium", n.kind === "publish_failed" || n.kind.startsWith("task_") ? "text-red-700 dark:text-red-300" : n.kind === "submitted" ? "text-amber-700 dark:text-amber-300" : "text-green-700 dark:text-green-300")}>
                         {NOTIFICATION_KIND_LABELS[n.kind] ?? n.kind}
                       </span>
                       <span className="ml-1.5 text-xs text-muted-foreground">{formatAgo(n.createdAt, now)}</span>
                       <span className="block truncate">
-                        {n.publicationName}
+                        {n.taskId != null ? `${n.taskTitle ?? `Задание #${n.taskId}`}${n.comment ? ` — ${n.comment}` : ""}` : n.publicationName}
                         {n.accountName ? ` · ${n.accountName}` : ""}
                       </span>
                     </a>

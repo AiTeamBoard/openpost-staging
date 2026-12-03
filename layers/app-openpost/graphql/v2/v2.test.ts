@@ -551,6 +551,24 @@ describe("registry and notifications", () => {
     const none = await ok(stranger, `{ notifications { id } }`);
     expect(none.notifications).toEqual([]);
   });
+
+  it("the bell shows tasks the agent could not do", async () => {
+    const w = await world();
+    const wf = createWorkflowService();
+    const user = { type: "user" as const, userId: w.userId, isAdmin: false };
+    const task = await wf.createTask(user, { projectId: w.projectId, type: "generate", title: "Обложка к акции", accountIds: [w.vkId] });
+    await wf.claimTask(w.agent, { projectId: w.projectId });
+    await wf.reportProgress(w.agent, task.id, { message: "Генерация картинки упала", level: "error", stage: "draw" });
+    await wf.failTask(w.agent, task.id, "Нет доступа к генератору");
+    const bell = await ok(w.userId, `query($p: Int!) { notifications(projectId: $p) { key kind taskId taskTitle comment publicationId } }`, { p: w.projectId });
+    expect(bell.notifications.slice(0, 2)).toEqual([
+      expect.objectContaining({ kind: "task_failed", taskId: task.id, taskTitle: "Обложка к акции", comment: "Не выполнено: Нет доступа к генератору", publicationId: null }),
+      expect.objectContaining({ kind: "task_error", taskId: task.id, comment: "Генерация картинки упала" }),
+    ]);
+    expect(bell.notifications[0].key).toMatch(/^task:/);
+    const onlyReview = await ok(w.userId, `query($p: Int!) { notifications(projectId: $p, kinds: ["submitted"]) { kind } }`, { p: w.projectId });
+    expect(onlyReview.notifications).toEqual([]);
+  });
 });
 
 describe("workers", () => {
