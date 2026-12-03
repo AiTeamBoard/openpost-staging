@@ -6,6 +6,7 @@ import { ProjectModel } from "../../models/Project.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { ENV_DEFAULTS } from "../workflow/contracts.js";
+import { proxiedFetch } from "../publisher/telegram.js";
 
 /**
  * Telegram notifications (PLAN-v2 stage 7). Reads the review journal; never writes to the DB and
@@ -86,8 +87,10 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 export function telegramSender(token: string, timeoutMs = 10_000) {
+  const doFetch = proxiedFetch(); // TELEGRAM_PROXY, like OpenPost's sender
+  const base = (process.env.TELEGRAM_API_BASE ?? "https://api.telegram.org").replace(/\/+$/, "");
   return async (chatId: string, text: string): Promise<void> => {
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const res = await doFetch(`${base}/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", disable_web_page_preview: true }),

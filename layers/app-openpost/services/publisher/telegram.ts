@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { FormData as UndiciFormData, ProxyAgent, fetch as undiciFetch } from "undici";
 import path from "node:path";
 import type { VariantFormat } from "../../models/enums.js";
 import type { PlatformPostInput, PlatformPostResult, PlatformSender, SenderReadiness, TelegramCredentials } from "../workflow/contracts.js";
@@ -46,6 +47,11 @@ export interface TelegramSenderOptions {
   fetch?: typeof fetch;
   /** Bot API base; default env TELEGRAM_API_BASE, then https://api.telegram.org. */
   apiBase?: string;
+  /**
+   * HTTP(S) proxy for Bot API calls only (CONNECT), e.g. http://proxy.internal:3128; default env
+   * TELEGRAM_PROXY. For hosts where api.telegram.org is blocked. Ignored when `fetch` is given.
+   */
+  proxy?: string;
   sleep?: (ms: number) => Promise<void>;
   readFile?: (path: string) => Promise<Uint8Array>;
   /** Makes the video note / story copy; default: ffmpeg (services/video/ffmpeg.ts). */
@@ -212,6 +218,26 @@ function mediaType(kind: string, mimeType: string): "photo" | "video" | "documen
 
 const SEND_METHOD = { photo: "sendPhoto", video: "sendVideo", document: "sendDocument" } as const;
 
+/** global fetch, through an HTTP proxy when given (undici ProxyAgent: only these requests use it). */
+export function proxiedFetch(proxy: string | undefined = process.env.TELEGRAM_PROXY): typeof fetch {
+  const url = proxy?.trim();
+  if (!url) return (...args: Parameters<typeof fetch>) => fetch(...args);
+  const dispatcher = new ProxyAgent(url);
+  return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    // npm undici doesn't take Node's built-in FormData (it would send "[object FormData]"): copy it.
+    let body = init?.body as unknown;
+    if (body instanceof FormData) {
+      const form = new UndiciFormData();
+      for (const [key, value] of body.entries()) {
+        if (typeof value === "string") form.append(key, value);
+        else form.append(key, value as Blob, (value as File).name);
+      }
+      body = form;
+    }
+    return undiciFetch(input as never, { ...(init as object), body, dispatcher } as never) as unknown as Promise<Response>;
+  }) as typeof fetch;
+}
+
 export interface TelegramSender extends PlatformSender {
   /**
    * The bot's latest business connection from getUpdates (`business_connection` updates; they arrive
@@ -221,7 +247,7 @@ export interface TelegramSender extends PlatformSender {
 }
 
 export function createTelegramSender(opts: TelegramSenderOptions = {}): TelegramSender {
-  const doFetch = opts.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const doFetch = opts.fetch ?? proxiedFetch(opts.proxy ?? process.env.TELEGRAM_PROXY);
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const read = opts.readFile ?? ((p: string) => readFile(p));
   const prepare = opts.prepare ?? prepareWithFfmpeg;

@@ -61,7 +61,8 @@
     "sonner": "^1.7.4",
     "sqlite3": "^5.1.7",
     "tailwind-merge": "^2.6.0",
-    "tailwindcss-animate": "^1.0.7"
+    "tailwindcss-animate": "^1.0.7",
+    "undici": "^7.30.3"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.9",
