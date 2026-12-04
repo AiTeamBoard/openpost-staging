@@ -1,6 +1,7 @@
 import { Op, type Transaction, type WhereOptions } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
+import { ChunkModel } from "../../models/Chunk.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { PublicationModel } from "../../models/Publication.js";
@@ -52,6 +53,15 @@ export interface VideoNoteProps {
   audioMode?: AudioMode;
   /** audioMode duck: lower the video's own sound by N dB. */
   duckDb?: number;
+  /** chunk: the chunk of the project to use here. */
+  chunkId?: number;
+}
+
+/** The chunk a «chunk» edit points at (null: deleted since). */
+export interface NoteChunkRef {
+  id: number;
+  name: string;
+  kind: string;
 }
 
 /** A platform an edit applies to. */
@@ -86,6 +96,8 @@ export interface VideoNoteDTO {
   text: string | null;
   assetMediaId: number | null;
   asset: MediaDTO | null;
+  /** kind chunk: the chunk to use (props.chunkId). */
+  chunk: NoteChunkRef | null;
   props: VideoNoteProps;
   status: VideoNoteStatus;
   /** Latest agent message (its answer). */
@@ -188,6 +200,16 @@ export function normalizeProps(kind: VideoNoteKind, raw: unknown): VideoNoteProp
     }
     return out;
   }
+  if (kind === "chunk") {
+    const chunkId = Number(p.chunkId);
+    if (!Number.isSafeInteger(chunkId) || chunkId <= 0) throw invalid("props.chunkId is required for a chunk edit", { field: "props.chunkId" });
+    const out: VideoNoteProps = { chunkId };
+    // Optionally where in the frame / on the picture («логотип сюда»).
+    const x = clamp(p.x, 0, 100, "x");
+    const y = clamp(p.y, 0, 100, "y");
+    if (x !== undefined && y !== undefined) Object.assign(out, { x, y });
+    return out;
+  }
   if (kind === "text") {
     return {
       x: clamp(p.x, 0, 100, "x") ?? 50,
@@ -261,7 +283,7 @@ export function formatTime(sec: number): string {
   return `${m}:${String(whole).padStart(2, "0")}${frac ? `.${frac}` : ""}`;
 }
 
-const KIND_LABEL: Record<VideoNoteKind, string> = { comment: "замечание", text: "текст", image: "фото", audio: "аудио" };
+const KIND_LABEL: Record<VideoNoteKind, string> = { comment: "замечание", text: "текст", image: "фото", audio: "аудио", chunk: "чанк" };
 
 function placeOf(p: VideoNoteProps): string {
   if (p.fullFrame) return " (весь кадр / фон)";
@@ -274,7 +296,7 @@ function placeOf(p: VideoNoteProps): string {
  * One line of the revise task's instructions: «0:03–0:05 · текст «−20%» (позиция 50%/20%)», or for a
  * picture «картинка #12 · замечание: нарисовать кота (область …)».
  */
-export function noteLine(n: Pick<VideoNoteDTO, "kind" | "startSec" | "endSec" | "text" | "props" | "asset" | "id" | "mediaKind" | "mediaId">): string {
+export function noteLine(n: Pick<VideoNoteDTO, "kind" | "startSec" | "endSec" | "text" | "props" | "asset" | "id" | "mediaKind" | "mediaId" | "chunk">): string {
   const image = n.mediaKind === "image";
   const time = image ? `картинка #${n.mediaId ?? "?"}` : n.endSec != null ? `${formatTime(n.startSec)}–${formatTime(n.endSec)}` : formatTime(n.startSec);
   const p = n.props;
@@ -282,6 +304,8 @@ export function noteLine(n: Pick<VideoNoteDTO, "kind" | "startSec" | "endSec" | 
   if (n.kind === "comment") what = `${n.text ?? ""}${placeOf(p)}`;
   else if (n.kind === "text") what = `вставить текст «${n.text ?? ""}» (центр ${p.x}%/${p.y}%, ширина ${p.w}%, кегль ${p.fontSize}% высоты, ${p.color}${p.background ? ` на ${p.background}` : ""}${p.bold ? ", жирный" : ""})`;
   else if (n.kind === "image") what = `вставить фото «${n.asset?.name ?? "файл"}» (${p.fullFrame ? "на весь кадр" : `центр ${p.x}%/${p.y}%, ширина ${p.w}%`})${n.text ? `: ${n.text}` : ""}`;
+  else if (n.kind === "chunk")
+    what = `используй чанк «${n.chunk?.name ?? "удалён"}» (#${p.chunkId ?? "?"}, он в \`chunks\` задания)${placeOf(p)}${n.text ? `: ${n.text}` : ""}`;
   else what = `аудио «${n.asset?.name ?? "файл"}» (${p.audioMode === "replace" ? "вместо звука" : p.audioMode === "duck" ? `поверх, исходный звук −${p.duckDb} дБ` : "поверх"}, громкость ${Math.round((p.volume ?? 1) * 100)}%)${n.text ? `: ${n.text}` : ""}`;
   return `#${n.id} ${time} · ${KIND_LABEL[n.kind]}: ${what}`;
 }
@@ -296,13 +320,16 @@ function heading(dtos: VideoNoteDTO[]): string {
  * Open edits a variant sees → {ids, text} for its revise task, and `peerVariantIds`: other variants
  * the shared ones apply to (they get the same edits; WorkflowService.requestChanges).
  */
-export async function openNotesBrief(variantId: number, t?: Transaction): Promise<{ ids: number[]; text: string; peerVariantIds: number[] }> {
+export async function openNotesBrief(
+  variantId: number,
+  t?: Transaction,
+): Promise<{ ids: number[]; text: string; peerVariantIds: number[]; chunks: Array<{ chunkId: number; name: string; note: string }> }> {
   const rows = await VideoNoteModel.findAll({
     where: { [Op.and]: [await visibleWhere(variantId, t), { status: "open" }] },
     order: [["startSec", "ASC"], ["id", "ASC"]],
     transaction: t,
   });
-  if (!rows.length) return { ids: [], text: "", peerVariantIds: [] };
+  if (!rows.length) return { ids: [], text: "", peerVariantIds: [], chunks: [] };
   const dtos = await toDTOs(rows, t);
   const peers = new Map<number, string>();
   for (const n of dtos) if (n.shared) for (const a of n.audience) if (a.variantId !== variantId) peers.set(a.variantId, a.accountName);
@@ -316,6 +343,14 @@ export async function openNotesBrief(variantId: number, t?: Transaction): Promis
     ids: dtos.map((n) => n.id),
     text: `${heading(dtos)} (${dtos.length}), ответьте по каждой через openpost.video.notes.resolve:\n${lines.join("\n")}${shared}`,
     peerVariantIds: [...peers.keys()],
+    // «chunk» edits: the task gets these chunks, each with where and what to do (from the edit).
+    chunks: dtos
+      .filter((n) => n.kind === "chunk" && n.chunk)
+      .map((n) => ({
+        chunkId: n.chunk!.id,
+        name: n.chunk!.name,
+        note: `${n.mediaKind === "image" ? "" : `${n.endSec != null ? `${formatTime(n.startSec)}–${formatTime(n.endSec)}` : formatTime(n.startSec)}: `}${n.text ?? "используй здесь"} (правка #${n.id})`,
+      })),
   };
 }
 
@@ -425,6 +460,13 @@ function baseDTO(r: VideoNoteModel) {
   };
 }
 
+async function chunksOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, NoteChunkRef>> {
+  const ids = [...new Set(rows.filter((r) => r.kind === "chunk").map((r) => Number(propsOf(r.props).chunkId)).filter((x) => Number.isSafeInteger(x) && x > 0))];
+  if (!ids.length) return new Map();
+  const chunks = await ChunkModel.findAll({ attributes: ["id", "name", "kind"], where: { id: { [Op.in]: ids } }, transaction: t });
+  return new Map(chunks.map((c) => [num(c.id), { id: num(c.id), name: c.name, kind: c.kind }]));
+}
+
 async function mediaKindsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, NoteMediaKind>> {
   const ids = [...new Set(rows.map((r) => numOrNull(r.mediaId)).filter((x): x is number => x != null))];
   if (!ids.length) return new Map();
@@ -433,7 +475,7 @@ async function mediaKindsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Ma
 }
 
 export async function toDTOs(rows: VideoNoteModel[], t?: Transaction): Promise<VideoNoteDTO[]> {
-  const [assets, audiences, kinds] = await Promise.all([assetsOf(rows, t), audiencesOf(rows, t), mediaKindsOf(rows, t)]);
+  const [assets, audiences, kinds, chunks] = await Promise.all([assetsOf(rows, t), audiencesOf(rows, t), mediaKindsOf(rows, t), chunksOf(rows, t)]);
   const revIds = [...new Set(rows.map((r) => numOrNull(r.revisionId)).filter((x): x is number => x != null))];
   const revs = revIds.length ? await VariantRevisionModel.findAll({ attributes: ["id", "number"], where: { id: { [Op.in]: revIds } }, transaction: t }) : [];
   const numbers = new Map(revs.map((r) => [num(r.id), num(r.number)]));
@@ -450,6 +492,7 @@ export async function toDTOs(rows: VideoNoteModel[], t?: Transaction): Promise<V
       audience: audiences.get(base.id) ?? [],
       revisionNumber: base.revisionId != null ? (numbers.get(base.revisionId) ?? null) : null,
       asset: base.assetMediaId != null ? (assets.get(base.assetMediaId) ?? null) : null,
+      chunk: base.kind === "chunk" && base.props.chunkId != null ? (chunks.get(base.props.chunkId) ?? null) : null,
     };
   });
 }
@@ -544,6 +587,13 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
     if (!ok) throw invalid(kind === "image" ? "assetMediaId must be an image" : "assetMediaId must be an audio (or video) file", { field: "assetMediaId" });
   }
 
+  /** A chunk edit points at a chunk of the project. */
+  async function checkChunk(kind: VideoNoteKind, props: VideoNoteProps, projectId: number, t: Transaction) {
+    if (kind !== "chunk") return;
+    const found = await ChunkModel.count({ where: { id: props.chunkId!, projectId }, transaction: t });
+    if (!found) throw invalid("props.chunkId: no such chunk in this project", { field: "props.chunkId" });
+  }
+
   function validateShape(kind: VideoNoteKind, startSec: number, endSec: number | null, text: string | null, target: NoteMediaKind) {
     if ((kind === "comment" || kind === "text") && !text) throw invalid(kind === "comment" ? "Write what to change" : "Text of the insert is required", { field: "text" });
     if (target === "image") {
@@ -613,6 +663,8 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         validateShape(kind, startSec, endSec, text, target.kind);
         const assetMediaId = input.assetMediaId ?? null;
         await checkAsset(kind, assetMediaId, num(publication.projectId), t);
+        const props = normalizeProps(kind, input.props);
+        await checkChunk(kind, props, num(publication.projectId), t);
         const f = actorFields(actor);
         return VideoNoteModel.create(
           {
@@ -627,7 +679,7 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
             endSec,
             text,
             assetMediaId,
-            props: normalizeProps(kind, input.props),
+            props,
             status: "open",
             thread: [],
             authorType: f.actorType,
@@ -655,8 +707,9 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         validateShape(kind, startSec, endSec, text, target);
         const assetMediaId = input.assetMediaId === undefined ? (kind === note.kind ? numOrNull(note.assetMediaId) : null) : input.assetMediaId;
         await checkAsset(kind, assetMediaId, num(publication.projectId), t);
-        const props = input.props === undefined ? (kind === note.kind ? note.props : {}) : input.props;
-        note.set({ kind, startSec, endSec, text, assetMediaId, props: normalizeProps(kind, props), ...(input.shared === undefined ? {} : { shared: input.shared }) });
+        const props = normalizeProps(kind, input.props === undefined ? (kind === note.kind ? note.props : {}) : input.props);
+        await checkChunk(kind, props, num(publication.projectId), t);
+        note.set({ kind, startSec, endSec, text, assetMediaId, props, ...(input.shared === undefined ? {} : { shared: input.shared }) });
         await note.save({ transaction: t });
         return note;
       });

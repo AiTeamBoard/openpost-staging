@@ -335,7 +335,7 @@ export function VideoReview({
   const overlays: Overlay[] = [];
   if (showInserts) {
     for (const n of notes) {
-      if (n.id === draft?.id || (n.kind !== "text" && n.kind !== "image" && n.kind !== "comment")) continue;
+      if (n.id === draft?.id || (n.kind !== "text" && n.kind !== "image" && n.kind !== "comment" && n.kind !== "chunk")) continue;
       const tt = timeOf(n);
       if (!activeAt(tt.start, tt.end, time)) continue;
       // Answered inserts are in the new video already: only the selected one is drawn (to compare).
@@ -714,6 +714,7 @@ export function VideoReview({
                 onCommit={onOverlayCommit}
                 onPictureClick={(x, y) => {
                   if (draft?.kind === "comment") setDraft({ ...draft, props: { x: Math.round(x), y: Math.round(y) } });
+                  else if (draft?.kind === "chunk") setDraft({ ...draft, props: { chunkId: draft.props.chunkId, x: Math.round(x), y: Math.round(y) } });
                   else togglePlay();
                 }}
                 maxHeightRatio={compact ? (compareVideo ? 0.3 : 0.36) : compareVideo ? 0.4 : 0.45}

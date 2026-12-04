@@ -278,7 +278,7 @@ export interface ChunkRequestDraft {
   note: string;
 }
 
-const NOTE_PLACEHOLDER: Record<string, string> = {
+export const NOTE_PLACEHOLDER: Record<string, string> = {
   logo: "Поставь логотип в правый верхний угол на обложке",
   sticker: "Добавь стикер рядом с ценой",
   video: "Вставь перебивку в конец ролика",

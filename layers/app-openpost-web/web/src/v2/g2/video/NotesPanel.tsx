@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Music,
   Pencil,
+  Puzzle,
   RotateCcw,
   Send,
   Trash2,
@@ -23,6 +24,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatAgo } from "@/v2/format";
+import { useGql } from "@/v2/g1/api";
+import { NOTE_PLACEHOLDER, chunkKind } from "@/v2/chunks";
+import { routes } from "@/v2/routes";
 import type { AudioMode, GMedia, GNoteAudience, GVideoNote, VideoNoteKind, VideoNoteProps } from "../api";
 import { MediaPicker } from "../MediaPicker";
 import { NativeSelect, Segmented } from "../ui";
@@ -47,6 +51,7 @@ export const KIND_META: Record<VideoNoteKind, { label: string; icon: typeof Mess
   text: { label: "Текст", icon: Type, tone: "text-sky-700 dark:text-sky-300" },
   image: { label: "Фото", icon: ImageIcon, tone: "text-emerald-700 dark:text-emerald-300" },
   audio: { label: "Аудио", icon: Music, tone: "text-orange-700 dark:text-orange-300" },
+  chunk: { label: "Чанк", icon: Puzzle, tone: "text-pink-700 dark:text-pink-300" },
 };
 
 export const DEFAULT_PROPS: Record<VideoNoteKind, VideoNoteProps> = {
@@ -54,6 +59,7 @@ export const DEFAULT_PROPS: Record<VideoNoteKind, VideoNoteProps> = {
   text: { x: 50, y: 20, w: 80, fontSize: 5, color: "#ffffff", background: null, bold: true },
   image: { x: 50, y: 50, w: 30, fullFrame: false },
   audio: { volume: 1, audioMode: "overlay" },
+  chunk: {},
 };
 
 const AUDIO_MODES: Array<{ value: AudioMode; label: string }> = [
@@ -65,8 +71,8 @@ const AUDIO_MODES: Array<{ value: AudioMode; label: string }> = [
 type Filter = "all" | "open" | "closed";
 
 /** Kinds offered per screen: a picture has no audio. */
-const KINDS_OF: Record<"video" | "image", VideoNoteKind[]> = { video: ["comment", "text", "image", "audio"], image: ["comment", "text", "image"] };
-const IMAGE_LABELS: Partial<Record<VideoNoteKind, string>> = { comment: "Метка", text: "Текст", image: "Вставка" };
+const KINDS_OF: Record<"video" | "image", VideoNoteKind[]> = { video: ["comment", "text", "image", "audio", "chunk"], image: ["comment", "text", "image", "chunk"] };
+const IMAGE_LABELS: Partial<Record<VideoNoteKind, string>> = { comment: "Метка", text: "Текст", image: "Вставка", chunk: "Чанк" };
 const kindLabel = (k: VideoNoteKind, mode: "video" | "image") => (mode === "image" ? (IMAGE_LABELS[k] ?? KIND_META[k].label) : KIND_META[k].label);
 
 export interface NotesPanelProps {
@@ -446,9 +452,10 @@ function StatusPill({ status }: { status: GVideoNote["status"] }) {
   return <span className="rounded-full bg-red-100 px-1.5 text-[10px] text-red-900 dark:bg-red-950 dark:text-red-200">✗ не сделано</span>;
 }
 
-export function noteSummary(n: Pick<GVideoNote, "kind" | "text" | "asset" | "props">): string {
+export function noteSummary(n: Pick<GVideoNote, "kind" | "text" | "asset" | "props"> & { chunk?: GVideoNote["chunk"] }): string {
   const p = n.props;
   if (n.kind === "comment") return n.text ?? "";
+  if (n.kind === "chunk") return `Чанк «${n.chunk?.name ?? "удалён"}»${n.text ? ` — ${n.text}` : ""}`;
   if (n.kind === "text") return `«${n.text ?? ""}»`;
   if (n.kind === "image") return `${n.asset?.name ?? "фото"}${p.fullFrame ? " · на весь кадр" : ""}${n.text ? ` — ${n.text}` : ""}`;
   const mode = p.audioMode === "replace" ? "вместо звука" : p.audioMode === "duck" ? `звук видео −${p.duckDb ?? 12} дБ` : "поверх";
@@ -467,6 +474,7 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
   const p = draft.props;
   const needsRange = !image && (draft.kind === "text" || draft.kind === "image");
   const needsAsset = draft.kind === "image" || draft.kind === "audio";
+  const chunk = draft.kind === "chunk";
 
   const problem =
     !image && draft.endSec != null && draft.endSec <= draft.startSec
@@ -477,6 +485,8 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
           ? draft.kind === "comment"
             ? image ? "Напишите, что здесь нарисовать или поменять" : "Напишите, что поменять"
             : "Введите текст вставки"
+          : chunk && !p.chunkId
+            ? "Выберите чанк"
           : needsAsset && !draft.assetMediaId
             ? draft.kind === "image"
               ? "Выберите картинку"
@@ -609,6 +619,8 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
         </div>
       )}
 
+      {chunk && <ChunkNoteFields projectId={projectId} draft={draft} setDraft={setDraft} image={image} />}
+
       {draft.kind === "text" && (
         <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 text-xs">
           <RangeField label="Размер" value={p.fontSize ?? 5} min={2} max={15} step={0.5} suffix="% высоты" onChange={(v) => setProps({ fontSize: v })} />
@@ -697,6 +709,74 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
         />
       )}
     </form>
+  );
+}
+
+/** «+ Чанк»: which chunk of the project, what to do with it here, optionally where in the frame. */
+function ChunkNoteFields({ projectId, draft, setDraft, image }: { projectId: number; draft: NoteDraft; setDraft: (d: NoteDraft | null) => void; image: boolean }) {
+  const list = useGql<{ chunks: Array<{ id: number; name: string; kind: string; isActive: boolean }> }>(
+    `query NoteChunkList($projectId: Int!) { chunks(projectId: $projectId) { id name kind isActive } }`,
+    { projectId },
+    [projectId],
+  );
+  const chunks = list.data?.chunks ?? [];
+  const p = draft.props;
+  const current = chunks.find((c) => c.id === p.chunkId);
+  if (list.data && !chunks.length) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        В проекте пока нет чанков.{" "}
+        <a className="underline" href={routes.chunks(projectId)} target="_blank" rel="noreferrer">
+          Создать чанк
+        </a>{" "}
+        (логотип, перебивку, ссылки…), потом вернитесь сюда.
+      </p>
+    );
+  }
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor="note-chunk" className="text-xs">
+        Чанк
+      </Label>
+      <NativeSelect
+        id="note-chunk"
+        className="h-8 text-xs"
+        value={p.chunkId ? String(p.chunkId) : ""}
+        onChange={(e) => setDraft({ ...draft, props: { ...p, chunkId: e.target.value ? Number(e.target.value) : undefined } })}
+      >
+        <option value="">{list.loading && !list.data ? "Загрузка…" : "Выберите чанк"}</option>
+        {chunks.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name} · {chunkKind(c.kind).label}
+            {c.isActive ? "" : " (в архиве)"}
+          </option>
+        ))}
+      </NativeSelect>
+      <Label htmlFor="note-text" className="text-xs">
+        Что с ним сделать
+      </Label>
+      <Textarea
+        id="note-text"
+        rows={2}
+        value={draft.text}
+        placeholder={NOTE_PLACEHOLDER[current?.kind ?? ""] ?? "Что с ним сделать здесь"}
+        onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+      />
+      <p className="text-[11px] text-muted-foreground">
+        {p.x != null ? (
+          <>
+            Место: {Math.round(p.x)}% / {Math.round(p.y ?? 0)}%.{" "}
+            <button type="button" className="underline" onClick={() => setDraft({ ...draft, props: { chunkId: p.chunkId } })}>
+              Убрать
+            </button>
+          </>
+        ) : image ? (
+          "Можно кликнуть по картинке, чтобы показать место."
+        ) : (
+          "Агент получит чанк с этим моментом. Можно кликнуть по кадру, чтобы показать место."
+        )}
+      </p>
+    </div>
   );
 }
 

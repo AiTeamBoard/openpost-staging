@@ -89,7 +89,7 @@ export interface GNoteAudience {
 
 // ---- video review ------------------------------------------------------------------------
 
-export type VideoNoteKind = "comment" | "text" | "image" | "audio";
+export type VideoNoteKind = "comment" | "text" | "image" | "audio" | "chunk";
 export type VideoNoteStatus = "open" | "done" | "declined";
 export type AudioMode = "overlay" | "replace" | "duck";
 
@@ -107,6 +107,8 @@ export interface VideoNoteProps {
   volume?: number;
   audioMode?: AudioMode;
   duckDb?: number;
+  /** chunk: the chunk of the project to use there. */
+  chunkId?: number;
 }
 
 export interface GVideoNoteMessage {
@@ -138,6 +140,8 @@ export interface GVideoNote {
   text: string | null;
   assetMediaId: number | null;
   asset: GMedia | null;
+  /** kind chunk: the chunk (null if deleted since). */
+  chunk: { id: number; name: string; kind: string } | null;
   props: VideoNoteProps;
   status: VideoNoteStatus;
   reply: string | null;
@@ -239,7 +243,7 @@ const MEDIA = `id projectId variantId name kind source mimeType size status url 
 const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId note video createdAt media { ${MEDIA} }`;
 const AUDIENCE = `variantId accountId accountName socialNetwork`;
 export const VIDEO_NOTE = `id mediaKind variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
-  props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
+  chunk { id name kind } props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
   authorType authorUserId authorWorkerId frameUrl endFrameUrl createdAt updatedAt`;
 const ACCOUNT = `id name socialNetwork category url isActive formats publishMode language audience { id name language }`;
 const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status content mediaIds media { ${MEDIA} }

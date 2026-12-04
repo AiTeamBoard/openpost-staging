@@ -17,6 +17,7 @@ import { createMediaService } from "../media/MediaServiceImpl.js";
 import { createProjectAccess } from "../workflow/access.js";
 import { WorkflowError, type AgentActor, type UserActor } from "../workflow/contracts.js";
 import { createWorkflowService } from "../workflow/WorkflowServiceImpl.js";
+import { createChunk } from "../chunks.js";
 import { createVideoNotesService, noteLine, normalizeProps } from "./notes.js";
 import { createVideoProcessor, avMetaOf } from "./processor.js";
 import { normalizeRevisionVideo } from "./revisionVideo.js";
@@ -258,6 +259,41 @@ describe("video notes: review → revise → answers", () => {
     // VK still sees them after it switches to the fixed clip (they were on the clip it used)
     await workflow.addRevision(w.agent, vkV, { content: "v", mediaIds: [fixed] }, { taskId: c2!.task.id });
     expect((await notes.list(w.user, vkV)).map((n) => n.id)).toEqual([all.id, fromVk.id]);
+  });
+
+  it("«+ Чанк» edit: the revise task gets that chunk with the moment and what to do", async () => {
+    const w = await world();
+    const access = createProjectAccess();
+    const workflow = createWorkflowService({ access });
+    const notes = createVideoNotesService({ access });
+    const clip = await w.media("video", "clip.mp4");
+    const logoFile = await w.media("image", "logo.png");
+    const logo = await createChunk(w.projectId, { name: "Логотип", kind: "logo", auto: false, mediaIds: [logoFile] }, w.user);
+    const other = await world();
+    const foreign = await createChunk(other.projectId, { name: "Чужой", text: "…" }, other.user);
+    const pub = await workflow.createPublication(w.agent, {
+      projectId: w.projectId,
+      name: "Ролик",
+      variants: [{ accountId: w.shortsId, revision: { content: "s", mediaIds: [clip] } }],
+      submit: true,
+    });
+    const variantId = pub.variants[0].id;
+
+    await expectCode(notes.add(w.user, variantId, { kind: "chunk", startSec: 1 }), "VALIDATION");
+    await expectCode(notes.add(w.user, variantId, { kind: "chunk", startSec: 1, props: { chunkId: Number(foreign.id) } }), "VALIDATION");
+    const n = await notes.add(w.user, variantId, { kind: "chunk", startSec: 12, text: "Поставь логотип в правый верхний угол", props: { chunkId: Number(logo.id), x: 90, y: 8 } });
+    expect(n).toMatchObject({ kind: "chunk", chunk: { id: Number(logo.id), name: "Логотип", kind: "logo" }, props: { chunkId: Number(logo.id), x: 90, y: 8 } });
+    expect(noteLine(n)).toContain("используй чанк «Логотип»");
+
+    // Only the chunk edit: no comment needed.
+    await workflow.requestChanges(w.user, variantId, "");
+    const ctx = (await workflow.claimTask(w.agent, { projectId: w.projectId }))!;
+    expect(ctx.task.type).toBe("revise");
+    expect(ctx.videoNotes.map((x) => x.id)).toEqual([n.id]);
+    expect(ctx.chunks).toMatchObject([{ name: "Логотип", source: "explicit", media: [{ id: logoFile }] }]);
+    expect(ctx.chunks[0].note).toContain("0:12: Поставь логотип в правый верхний угол");
+    expect(ctx.task.instructions).toContain("«Логотип»: 0:12: Поставь логотип");
+    await notes.resolve(w.agent, n.id, { status: "done", reply: "Логотип стоит с 0:12" });
   });
 
   it("notes of another owner's project are not found", async () => {

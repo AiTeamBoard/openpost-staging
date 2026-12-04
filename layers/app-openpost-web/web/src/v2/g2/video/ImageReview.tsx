@@ -144,6 +144,7 @@ export function ImageReview({ variant, projectId, userNames, workerNames, reload
       return;
     }
     if (draft.kind === "comment") setDraft({ ...draft, props: { ...centre, ...size } });
+    else if (draft.kind === "chunk") setDraft({ ...draft, props: { chunkId: draft.props.chunkId, ...centre } });
     else if (draft.kind === "text" || draft.kind === "image") setDraft({ ...draft, props: { ...draft.props, ...centre, ...(area && size.w ? { w: size.w } : {}), fullFrame: false } });
   };
 
@@ -335,7 +336,7 @@ function MarkCanvas({
               </button>
             );
           }
-          if (m.kind === "comment") {
+          if (m.kind === "comment" || m.kind === "chunk") {
             return (
               <button
                 key={m.key}

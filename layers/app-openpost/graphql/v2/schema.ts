@@ -895,7 +895,7 @@ type VideoNote {
   revisionNumber: Int
   "The video or picture of that revision."
   mediaId: Int
-  "comment | text | image | audio"
+  "comment | text | image | audio | chunk"
   kind: String!
   startSec: Float!
   "null = a point in time"
@@ -903,7 +903,9 @@ type VideoNote {
   text: String
   assetMediaId: Int
   asset: Media
-  "{x, y, w, h (area height, pictures), fullFrame, fontSize, color, background, bold, volume, audioMode, duckDb}"
+  "kind chunk: the chunk to use (props.chunkId); null if it was deleted."
+  chunk: NoteChunk
+  "{x, y, w, h (area height, pictures), fullFrame, fontSize, color, background, bold, volume, audioMode, duckDb, chunkId}"
   props: JSON!
   "open | done | declined"
   status: String!
@@ -923,8 +925,14 @@ type VideoNote {
   updatedAt: String!
 }
 
+type NoteChunk {
+  id: Int!
+  name: String!
+  kind: String!
+}
+
 input VideoNoteInput {
-  "comment | text | image | audio"
+  "comment | text | image | audio | chunk (props.chunkId; text = what to do with it)"
   kind: String
   startSec: Float
   endSec: Float

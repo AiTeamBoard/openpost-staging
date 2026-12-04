@@ -38,7 +38,7 @@ export const videoTools: IMcpTool[] = [
     groupDescription: GROUP_DESCRIPTION,
     description:
       "Review notes on a variant's video or pictures, by time. Each: id, mediaKind (video | image), mediaId, kind " +
-      "(comment | text | image | audio), startSec, endSec (null = a point; pictures: always 0 / null), text, props " +
+      "(comment | text | image | audio | chunk — `chunk` {id, name, kind}: use that chunk of the task's `chunks` here, `text` = what to do with it), startSec, endSec (null = a point; pictures: always 0 / null), text, props " +
       "(pictures: x/y spot, + w/h area, or fullFrame = the whole picture / background), `asset` (the insert's file: url, mimeType, av.durationSec), status (open | done | declined), " +
       "thread (the conversation), `frameUrl` / `endFrameUrl` (JPEG of the video at the note, or the picture itself — " +
       "GET with your key to see what the human means), revisionNumber (which version it was placed on), `shared` + `audience`: the platforms " +

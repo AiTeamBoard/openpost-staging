@@ -210,25 +210,26 @@ function OverlayBox({
     onCommit(o.key, next);
   };
 
-  if (o.kind === "comment") {
-    // A pin at the spot the comment is about.
+  if (o.kind === "comment" || o.kind === "chunk") {
+    // A pin at the spot the comment (or the chunk) is about.
     if (p.x == null || p.y == null) return null;
     return (
       <div
         role="button"
         tabIndex={0}
-        aria-label="Место замечания"
+        aria-label={o.kind === "chunk" ? "Место чанка" : "Место замечания"}
         onPointerDown={(e) => startDrag(e, "move")}
         onKeyDown={nudge}
         className={cn(
-          "absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-violet-600 text-xs font-bold text-white shadow",
+          "absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-xs font-bold text-white shadow",
+          o.kind === "chunk" ? "bg-pink-600" : "bg-violet-600",
           o.selected && "ring-2 ring-violet-300",
           o.ghost && "opacity-40",
           o.editable && "cursor-move",
         )}
         style={{ left: `${x}%`, top: `${y}%` }}
       >
-        !
+        {o.kind === "chunk" ? "Ч" : "!"}
       </div>
     );
   }

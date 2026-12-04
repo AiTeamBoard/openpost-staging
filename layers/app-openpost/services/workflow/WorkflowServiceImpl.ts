@@ -2090,10 +2090,23 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const chunkNames = chunkIds.length
         ? new Map((await ChunkModel.findAll({ where: { id: { [Op.in]: chunkIds } }, attributes: ["id", "name"] })).map((c) => [num(c.id), c.name]))
         : new Map<number, string>();
-      const chunkText = chunkIds.length
-        ? "Используй чанки (они в `chunks` задания, у каждого `note` — что сделать):\n" +
-          chunkIds.map((id) => `- «${chunkNames.get(id) ?? `#${id}`}»${requested!.chunkNotes[String(id)] ? `: ${requested!.chunkNotes[String(id)]}` : ""}`).join("\n")
-        : null;
+      /** «Используй чанки…» for the dialog's chunks plus the «chunk» edits a variant sees. */
+      const chunkBlock = (edits: Array<{ chunkId: number; name: string; note: string }>) => {
+        const ids = [...chunkIds];
+        const notes: Record<string, string> = { ...(requested?.chunkNotes ?? {}) };
+        const names = new Map(chunkNames);
+        for (const e of edits) {
+          if (!ids.includes(e.chunkId)) ids.push(e.chunkId);
+          names.set(e.chunkId, e.name);
+          const key = String(e.chunkId);
+          notes[key] = notes[key] ? `${notes[key]}\n${e.note}` : e.note;
+        }
+        const text = ids.length
+          ? "Используй чанки (они в `chunks` задания, у каждого `note` — что сделать):\n" +
+            ids.map((id) => `- «${names.get(id) ?? `#${id}`}»${notes[String(id)] ? `: ${notes[String(id)]}` : ""}`).join("\n")
+          : null;
+        return { ids, notes, names, text };
+      };
       // Without a comment or chunks there must be open video edits to send (checked again inside the transaction).
       if (!given && !chunkIds.length && !(await VideoNoteModel.count({ where: { [Op.and]: [await visibleWhere(variantId), { status: "open" }] } }))) {
         nonEmpty(comment, "comment");
@@ -2105,6 +2118,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         /** One variant → revise task with its open video edits (they are optional when there is a comment). */
         const sendTo = async (target: PostVariantModel, extra: { sharedFrom?: string } = {}) => {
           const notes = await openNotesBrief(num(target.id), t);
+          const chunks = chunkBlock(notes.chunks);
+          const chunkText = chunks.text;
           const text = given || (notes.ids.length || chunkText ? null : nonEmpty(comment, "comment"));
           await cancelOpenTasks(t, num(target.id), "superseded by change request");
           const intro = extra.sharedFrom ? `Общие правки видео, отправлены вместе с вариантом «${extra.sharedFrom}».` : null;
@@ -2120,11 +2135,11 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
               revisionId: numOrNull(target.currentRevisionId),
               topicId: numOrNull(publication.rubricId),
               ...(notes.ids.length ? { videoNoteIds: notes.ids } : {}),
-              ...(chunkIds.length ? { chunkIds, chunkNotes: requested!.chunkNotes } : {}),
+              ...(chunks.ids.length ? { chunkIds: chunks.ids, chunkNotes: chunks.notes } : {}),
             },
           });
-          const chunksData = chunkIds.length
-            ? { chunks: chunkIds.map((id) => ({ chunkId: id, name: chunkNames.get(id) ?? null, note: requested!.chunkNotes[String(id)] ?? null })) }
+          const chunksData = chunks.ids.length
+            ? { chunks: chunks.ids.map((id) => ({ chunkId: id, name: chunks.names.get(id) ?? null, note: chunks.notes[String(id)] ?? null })) }
             : {};
           const data = { ...(notes.ids.length ? { videoNoteIds: notes.ids, ...(extra.sharedFrom ? { sharedWith: num(variant.id) } : {}) } : {}), ...chunksData };
           await move(t, target, "changes_requested", actor, "changes_requested", {

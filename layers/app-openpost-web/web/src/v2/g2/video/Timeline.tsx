@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Image as ImageIcon, MessageSquare, Minus, Music, Plus, Type } from "lucide-react";
+import { Image as ImageIcon, MessageSquare, Minus, Music, Plus, Puzzle, Type } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import type { RevisionVideo } from "@/v2/types";
@@ -58,8 +58,9 @@ const KIND_COLORS: Record<VideoNoteKind, string> = {
   text: "bg-sky-500 border-sky-700",
   image: "bg-emerald-500 border-emerald-700",
   audio: "bg-orange-500 border-orange-700",
+  chunk: "bg-pink-500 border-pink-700",
 };
-const KIND_ICONS: Record<VideoNoteKind, typeof MessageSquare> = { comment: MessageSquare, text: Type, image: ImageIcon, audio: Music };
+const KIND_ICONS: Record<VideoNoteKind, typeof MessageSquare> = { comment: MessageSquare, text: Type, image: ImageIcon, audio: Music, chunk: Puzzle };
 const STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
 
 /** Greedy lanes so overlapping notes don't cover each other. */

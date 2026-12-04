@@ -42,6 +42,8 @@ project templates (zip). Each is pinned to a `version`; follow `chunkRules`.
   never edit the original.
 - A chunk with a `note` was attached by the reviewer (a `revise` task after «На доработку»): the note is part of the edit
   («вставь перебивку в конец», «логотип на обложку») — do it with that chunk's files and say what you did.
+- A video / picture edit of kind `chunk` (`chunk` {id, name}, `text`, time or spot) = use that chunk exactly there; it is in the
+  task's `chunks` too. Answer it like any edit (`openpost.video.notes.resolve`).
 - In the revision `note`, list the chunks you used and where; a required one you could not use — say why.
 - Change a chunk only when a human asks: `openpost.chunks.addVersion { id, text?, usage?, mediaIds?, note }` (new tasks get it).
   An idea for a better template → `openpost.tasks.ask`. `openpost.chunks.forTask { taskId }` returns the task's chunks again.

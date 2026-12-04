@@ -204,8 +204,11 @@ export type FeedbackCheck = (typeof FEEDBACK_CHECKS)[number];
 
 // ---- video review: timecoded notes on a video variant (services/video) ---------------------
 
-/** comment = «what to change»; text / image / audio = an insert the human wants at that time. */
-export const VIDEO_NOTE_KINDS = ["comment", "text", "image", "audio"] as const;
+/**
+ * comment = «what to change»; text / image / audio = an insert the human wants at that time;
+ * chunk = use a chunk of the project here (props.chunkId, text = what to do with it).
+ */
+export const VIDEO_NOTE_KINDS = ["comment", "text", "image", "audio", "chunk"] as const;
 export type VideoNoteKind = (typeof VIDEO_NOTE_KINDS)[number];
 
 /** open → done (the agent did it) / declined (could not, explained why); a human may reopen. */
