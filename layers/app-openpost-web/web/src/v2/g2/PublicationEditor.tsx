@@ -2,6 +2,7 @@
  * Screen 8 «Редактор публикации» (UI-v2 §8): variant tabs, editor on the left, mandatory preview on
  * the right (with «Обсуждение» and «История» tabs), ApprovalBar for the active variant at the bottom.
  */
+import { audienceGroups } from "@/v2/postTypes";
 import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
 import { ArrowLeft, CalendarClock, Clapperboard, History as HistoryIcon, Loader2, MessageSquare, Plus, Eye, Image as ImageIcon } from "lucide-react";
@@ -943,7 +944,7 @@ function AddVariantDialog({
 
   React.useEffect(() => {
     if (open) {
-      setAccountId(accounts[0]?.id ?? null);
+      setAccountId((audienceGroups(accounts)?.[0].accounts[0] ?? accounts[0])?.id ?? null);
       setCopy(true);
       setSubmit(false);
       setFrame("");
@@ -993,12 +994,21 @@ function AddVariantDialog({
             <div className="grid gap-1.5">
               <Label htmlFor="add-variant-account">Площадка</Label>
               <NativeSelect id="add-variant-account" value={accountId ?? ""} onChange={(e) => setAccountId(Number(e.target.value))}>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} · {networkMeta(a.socialNetwork).label}
-                    {a.isActive ? "" : " (неактивна)"}
-                  </option>
-                ))}
+                {(audienceGroups(accounts) ?? [{ key: "all", label: "", accounts }]).map((g) => {
+                  const options = (g.accounts as GAccount[]).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} · {networkMeta(a.socialNetwork).label}
+                      {a.isActive ? "" : " (неактивна)"}
+                    </option>
+                  ));
+                  return g.label ? (
+                    <optgroup key={g.key} label={g.label}>
+                      {options}
+                    </optgroup>
+                  ) : (
+                    options
+                  );
+                })}
               </NativeSelect>
             </div>
           )}

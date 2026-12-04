@@ -32,7 +32,7 @@ import {
 } from "@/v2/g3/api";
 import { FailureActions } from "@/v2/g3/FailureActions";
 import type { AccountGroupData } from "@/v2/g3/pickers";
-import { PlatformChooser, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
+import { PlatformChooser, PrototypeSelect, prototypeInput, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
 import { CREATE_TASK } from "@/v2/g3/tasks";
 import { EmptyBlock, ErrorBlock, LoadingBlock, NOTIFICATION_KIND_LABELS, Section, Spinner } from "@/v2/g3/ui";
 
@@ -391,6 +391,7 @@ function QuickTask({
     const def = defaultPostType(postTypes);
     return def ? typeAccountIds(def, accounts, { activeOnly: true }) : [];
   });
+  const [prototypeId, setPrototypeId] = React.useState<number | null>(null);
   const [topicId, setTopicId] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -409,6 +410,7 @@ function QuickTask({
           instructions: text.trim(),
           accountIds,
           postTypeId,
+          prototypeAccountId: prototypeInput(prototypeId, accountIds),
           topicId: topic ? topic.id : null,
           formats: topic?.formats.length ? topic.formats : null,
         },
@@ -455,6 +457,9 @@ function QuickTask({
             }}
             compact
           />
+          <div className="mt-2">
+            <PrototypeSelect accounts={accounts} selected={accountIds} value={prototypeId} onChange={setPrototypeId} />
+          </div>
         </div>
         <div className="flex items-center gap-2 text-sm">
           <label htmlFor="g3-quick-topic" className="text-muted-foreground">

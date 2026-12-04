@@ -52,6 +52,10 @@ export class ContentPlanModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false, field: "excluded_account_ids" })
   declare excludedAccountIds: number[];
 
+  /** The account made first on each run; the rest wait for its approval. null = all at once. */
+  @Column({ type: DataType.BIGINT, allowNull: true, field: "prototype_account_id" })
+  declare prototypeAccountId: number | null;
+
   /** ContentFormat[] */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false })

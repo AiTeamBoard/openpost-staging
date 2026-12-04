@@ -94,6 +94,7 @@ export function planDTO(row: ContentPlanModel) {
     topicId: numOrNull(row.topicId),
     postTypeId: numOrNull(row.postTypeId),
     excludedAccountIds: jsonArray(row.excludedAccountIds),
+    prototypeAccountId: row.prototypeAccountId == null ? null : Number(row.prototypeAccountId),
     accountIds: jsonArray(row.accountIds),
     formats: stringList(row.formats),
     lastRunAt: iso(row.lastRunAt),

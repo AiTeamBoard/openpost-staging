@@ -250,16 +250,18 @@ function planFields(input: Record<string, unknown> = {}) {
     postTypeId: optId(input.postTypeId, "postTypeId"),
     excludedAccountIds: ids(input.excludedAccountIds, "excludedAccountIds"),
     accountIds: ids(input.accountIds, "accountIds"),
+    prototypeAccountId: optId(input.prototypeAccountId, "prototypeAccountId"),
     formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
   });
 }
 
 async function assertPlanReferences(
   projectId: number,
-  fields: { accountIds?: number[]; topicId?: number | null; postTypeId?: number | null },
+  fields: { accountIds?: number[]; topicId?: number | null; postTypeId?: number | null; prototypeAccountId?: number | null },
 ) {
-  const { accountIds, topicId, postTypeId } = fields;
+  const { accountIds, topicId, postTypeId, prototypeAccountId } = fields;
   await assertAccountsInProject(projectId, accountIds);
+  if (prototypeAccountId != null) await assertAccountsInProject(projectId, [prototypeAccountId], "prototypeAccountId");
   if (postTypeId != null) await findPostType(projectId, postTypeId);
   if (topicId != null) {
     const topic = await RubricModel.findOne({ where: { id: topicId, projectId }, attributes: ["id"] });

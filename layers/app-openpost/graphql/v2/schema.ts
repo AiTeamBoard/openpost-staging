@@ -258,6 +258,8 @@ type ContentPlan {
   postTypeId: Int
   postType: PostType
   excludedAccountIds: [Int!]!
+  "The platform made first on each run; the others wait for its approval. null = all at once."
+  prototypeAccountId: Int
   accountIds: [Int!]!
   "Effective platforms (from the post type when bound)."
   accounts: [Account!]!
@@ -283,6 +285,7 @@ input ContentPlanInput {
   "null unbinds the plan from its post type."
   postTypeId: Int
   excludedAccountIds: [Int!]
+  prototypeAccountId: Int
   accountIds: [Int!]
   formats: [String!]
 }
@@ -469,6 +472,8 @@ input CreateTaskInput {
   accountIds: [Int!]
   "The post type the platforms came from; stored in payload.postType for the agent."
   postTypeId: Int
+  "generate: one of accountIds to make first; the others get their own task once it is approved (payload.prototype)."
+  prototypeAccountId: Int
   topicId: Int
   formats: [String!]
   "When the task may be taken (default now)."

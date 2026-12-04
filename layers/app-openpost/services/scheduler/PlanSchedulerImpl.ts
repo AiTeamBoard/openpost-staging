@@ -292,6 +292,13 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       title: `${plan.name} — ${formatInTz(at, timezone)}`,
       instructions: plan.brief,
       accountIds,
+      // A prototype that is gone or switched off still holds the rest back: the first account takes its place.
+      prototypeAccountId:
+        plan.prototypeAccountId == null
+          ? null
+          : accountIds.includes(Number(plan.prototypeAccountId))
+            ? Number(plan.prototypeAccountId)
+            : accountIds[0],
       topicId: topic ? topic.id : null,
       formats,
       planId: plan.id,

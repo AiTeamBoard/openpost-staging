@@ -381,6 +381,11 @@ export const tasksTools: IMcpTool[] = [
           ...idSchema("Post type"),
           description: "Post type (openpost.postTypes) whose kind applies; its accounts are used when accountIds is omitted.",
         },
+        prototypeAccountId: {
+          ...idSchema("Account"),
+          description: "generate only: one of the accounts to make first (the prototype). The task covers only it; the others " +
+            "get their own task once a human approves it.",
+        },
         topicId: { ...idSchema("Topic"), description: "Topic whose prompt applies." },
         formats: { type: "array", items: { type: "string", enum: [...CONTENT_FORMATS] }, description: "Content formats wanted." },
         publicationId: { ...idSchema("Publication"), description: "Existing publication the task is about." },
@@ -410,6 +415,7 @@ export const tasksTools: IMcpTool[] = [
         instructions: str(p, "instructions", { nullable: true }),
         accountIds,
         topicId: int(p, "topicId", { nullable: true }),
+        prototypeAccountId: int(p, "prototypeAccountId", { nullable: true }),
         formats: enumList(p, "formats", CONTENT_FORMATS),
         publicationId: int(p, "publicationId", { nullable: true }),
         variantId: int(p, "variantId", { nullable: true }),

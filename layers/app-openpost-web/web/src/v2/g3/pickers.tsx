@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CategoryBadge, NetworkBadge } from "@/components/v2";
 import { CATEGORY_LABELS } from "@/v2/networks";
+import { AudienceFilter, inAudience } from "@/v2/postTypes";
 import { CONTENT_FORMATS, type AccountCategory, type ContentFormat } from "@/v2/types";
 import { checkUpload, formatBytes, uploadMedia, type GAccount, type GMedia, type GMediaUploadInfo } from "./api";
 import { FORMAT_LABELS, Spinner } from "./ui";
@@ -26,10 +27,18 @@ export function AccountPicker({
   compact?: boolean;
 }) {
   const toggle = (id: number) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
-  const nonEmpty = groups.filter((g) => g.accounts.length);
-  if (!nonEmpty.length) return <p className="text-sm text-muted-foreground">В проекте нет площадок.</p>;
+  const [audienceId, setAudienceId] = React.useState<number | null>(null);
+  const all = groups.flatMap((g) => g.accounts);
+  const pickAudience = (next: number | null) => {
+    setAudienceId(next);
+    const ids = new Set(inAudience(all, next).map((a) => a.id));
+    onChange(value.filter((x) => ids.has(x)));
+  };
+  const nonEmpty = groups.map((g) => ({ ...g, accounts: inAudience(g.accounts, audienceId) })).filter((g) => g.accounts.length);
+  if (!all.length) return <p className="text-sm text-muted-foreground">В проекте нет площадок.</p>;
   return (
     <div className={cn("flex flex-col", compact ? "gap-1.5" : "gap-3")}>
+      <AudienceFilter accounts={all} value={audienceId} onChange={pickAudience} />
       {nonEmpty.map((g) => (
         <div key={g.category} className={cn("flex flex-wrap items-center gap-1.5", !compact && "flex-col items-start")}>
           {compact ? (

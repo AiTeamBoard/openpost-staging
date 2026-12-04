@@ -31,7 +31,7 @@ import {
   type TaskRow,
   type TopicRow,
 } from "./api";
-import { PlatformChooser, defaultPostType, typeAccountIds, usePlatformChoices, type ChoiceAccount, type PostTypeRow } from "@/v2/postTypes";
+import { PlatformChooser, PrototypeSelect, prototypeInput, defaultPostType, typeAccountIds, usePlatformChoices, type ChoiceAccount, type PostTypeRow } from "@/v2/postTypes";
 import { AccountMultiSelect, ConfirmDialog, EmptyState, ErrorState, Field, FormatPicker, FormError, LoadingState } from "./ui";
 import { describeSchedule, formatRun, WEEKDAYS } from "./schedule";
 
@@ -50,6 +50,7 @@ interface PlanDraft {
   postTypeId: number | null;
   /** Selected platforms (with a post type: its platforms minus the skipped ones). */
   accountIds: number[];
+  prototypeAccountId: number | null;
   formats: string[];
 }
 
@@ -67,6 +68,7 @@ function draftFrom(plan: PlanRow | null): PlanDraft {
     topicId: plan?.topicId ?? null,
     postTypeId: plan?.postTypeId ?? null,
     accountIds: plan ? (plan.postTypeId != null ? plan.accounts.map((a) => a.id) : plan.accountIds) : [],
+    prototypeAccountId: plan?.prototypeAccountId ?? null,
     formats: plan?.formats ?? ["text", "image"],
   };
 }
@@ -289,6 +291,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       brief: draft.brief.trim(),
       topicId: draft.topicId,
       ...platformInput(draft, choices.postTypes, choices.accounts),
+      prototypeAccountId: prototypeInput(draft.prototypeAccountId, draft.accountIds),
       formats: draft.formats,
       ...(schedule ? { schedule } : { cron: draft.cron.trim() }),
     };
@@ -512,6 +515,14 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                       набор».
                     </p>
                   )}
+                  <div className="mt-2">
+                    <PrototypeSelect
+                      accounts={choices.accounts}
+                      selected={draft.accountIds}
+                      value={draft.prototypeAccountId}
+                      onChange={(v) => set("prototypeAccountId", v)}
+                    />
+                  </div>
                 </div>
               </Field>
               <Field label="Форматы">

@@ -28,7 +28,7 @@ import {
 } from "@/v2/g3/api";
 import { AccountPicker, FormatPicker, ReferenceUploader, type AccountGroupData } from "@/v2/g3/pickers";
 import { CREATE_TASK } from "@/v2/g3/tasks";
-import { PlatformChooser, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
+import { PlatformChooser, PrototypeSelect, prototypeInput, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
 import { CONNECTION_LABELS, ErrorBlock, LoadingBlock, Spinner } from "@/v2/g3/ui";
 
 const DATA = `query G3TaskNew($projectId: Int!) {
@@ -64,6 +64,7 @@ export default function TaskNewPage(props: V2ServerProps) {
   const [topicId, setTopicId] = React.useState<number | null>(qInt(q, "topicId"));
   const [accountIds, setAccountIds] = React.useState<number[]>(qList(q, "accountIds").map(Number).filter(Boolean));
   const [postTypeId, setPostTypeId] = React.useState<number | null>(qInt(q, "postTypeId"));
+  const [prototypeId, setPrototypeId] = React.useState<number | null>(null);
   const [formats, setFormats] = React.useState<string[]>(qList(q, "formats"));
   // Without a prefill the project's default post type picks the platforms.
   const typesApplied = React.useRef(qList(q, "accountIds").length > 0 || qInt(q, "postTypeId") != null);
@@ -141,6 +142,7 @@ export default function TaskNewPage(props: V2ServerProps) {
           topicId,
           accountIds,
           postTypeId: type === "generate" ? postTypeId : null,
+          prototypeAccountId: type === "generate" ? prototypeInput(prototypeId, accountIds) : null,
           formats: formats.length ? formats : null,
           publishAt: when === "at" && publishAt ? new Date(publishAt).toISOString() : null,
           references: references.length ? references : null,
@@ -257,6 +259,7 @@ export default function TaskNewPage(props: V2ServerProps) {
               ) : (
                 <AccountPicker groups={groups} value={accountIds} onChange={setAccountIds} />
               )}
+              {type === "generate" && <PrototypeSelect accounts={allAccounts} selected={accountIds} value={prototypeId} onChange={setPrototypeId} />}
               {type === "generate" && accountIds.length === 0 && (
                 <p className="text-xs text-muted-foreground">Не выбрано: агент решит сам по описанию площадок проекта.</p>
               )}

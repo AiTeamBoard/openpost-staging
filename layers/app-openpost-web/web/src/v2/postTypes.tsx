@@ -2,7 +2,7 @@
  * Post types («Типы постов»): named, pre-configured platform sets of a project (e.g. «Анонс»). A type
  * has no language: each platform writes in its audience's (v2/audiences.tsx).
  * - PlatformChooser: the one platform picker of the forms (new publication, task, plan, quick task).
- *   A post type fills the platforms; a single post can switch some off or add others. Platforms are
+ *   AudienceFilter narrows it to one audience. A post type fills the platforms; a single post can switch some off or add others. Platforms are
  *   grouped by audience when the project has audiences, else by category.
  * - PostTypesSection: the list + dialog on the «Площадки» page.
  * Schema: layers/app-openpost/graphql/v2/schema.ts (PostType).
@@ -45,12 +45,13 @@ export interface ChoiceAccount {
   category: string;
   isActive?: boolean | null;
   language?: string | null;
+  publishMode?: string | null;
   audience?: { id: number; name: string; language: string | null } | null;
 }
 
 const CHOICES_QUERY = `query PostTypeChoices($projectId: Int!) {
   postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
-  accounts(projectId: $projectId) { id name socialNetwork category isActive language audience { id name language } }
+  accounts(projectId: $projectId) { id name socialNetwork category isActive language publishMode audience { id name language } }
 }`;
 
 /** Post types + the project's accounts for PlatformChooser. */
@@ -151,6 +152,99 @@ function GroupedChips({ accounts, value, onToggle }: { accounts: ChoiceAccount[]
   );
 }
 
+// ---- audience & prototype ----------------------------------------------------------------
+
+export const inAudience = <T extends Pick<ChoiceAccount, "audience">>(accounts: T[], audienceId: number | null): T[] =>
+  audienceId == null ? accounts : accounts.filter((a) => a.audience?.id === audienceId);
+
+/** «Аудитория: Все · …» over a platform list; nothing when no platform has an audience. */
+export function AudienceFilter({
+  accounts,
+  value,
+  onChange,
+}: {
+  accounts: Array<Pick<ChoiceAccount, "audience">>;
+  value: number | null;
+  onChange: (audienceId: number | null) => void;
+}) {
+  const audiences = [...new Map(accounts.flatMap((a) => (a.audience ? [[a.audience.id, a.audience] as const] : []))).values()];
+  if (!audiences.length) return null;
+  const options = [{ id: null as number | null, label: "Все" }, ...audiences.map((a) => ({ id: a.id as number | null, label: audienceLabel(a) }))];
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Аудитория">
+      <span className="mr-1 text-xs font-medium text-muted-foreground">Аудитория</span>
+      {options.map((o) => {
+        const on = o.id === value;
+        return (
+          <button
+            key={o.id ?? "all"}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(o.id)}
+            className={cn(
+              "inline-flex h-7 items-center rounded-full border px-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              on ? "border-primary bg-primary/10 font-medium ring-1 ring-primary" : "bg-card hover:bg-accent",
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The prototype to send: only one of the selected platforms counts, and only when there are others. */
+export function prototypeInput(prototypeId: number | null, selected: number[]): number | null {
+  return prototypeId != null && selected.length > 1 && selected.includes(prototypeId) ? prototypeId : null;
+}
+
+/** «Прототип»: the platform made first; the others start once it is approved. */
+export function PrototypeSelect({
+  accounts,
+  selected,
+  value,
+  onChange,
+}: {
+  accounts: ChoiceAccount[];
+  selected: number[];
+  value: number | null;
+  onChange: (accountId: number | null) => void;
+}) {
+  const id = React.useId();
+  if (selected.length < 2) return null;
+  const options = accounts.filter((a) => selected.includes(a.id) && a.publishMode !== "human");
+  const current = prototypeInput(value, selected);
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label htmlFor={id} className="font-medium">
+          Прототип
+        </label>
+        <select
+          id={id}
+          value={current ?? ""}
+          onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
+          className="h-8 max-w-full rounded-md border border-input bg-background px-2 text-sm"
+        >
+          <option value="">Без прототипа — все сразу</option>
+          {options.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.audience ? `${a.name} · ${audienceLabel(a.audience)}` : a.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {current != null && (
+        <p className="text-xs text-muted-foreground">
+          Сначала агент сделает только эту площадку. Остальные ({selected.length - 1}) он начнёт после того, как вы её утвердите.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ---- chooser -----------------------------------------------------------------------------
 
 export interface PlatformChooserProps {
@@ -185,7 +279,9 @@ export function PlatformChooser({
   includeInactive,
   compact,
 }: PlatformChooserProps) {
-  const accounts = includeInactive ? allAccounts : allAccounts.filter((a) => a.isActive !== false || value.includes(a.id));
+  const [audienceId, setAudienceId] = React.useState<number | null>(null);
+  const everyAccount = includeInactive ? allAccounts : allAccounts.filter((a) => a.isActive !== false || value.includes(a.id));
+  const accounts = inAudience(everyAccount, audienceId);
   const type = postTypeId != null ? postTypes.find((t) => t.id === postTypeId) ?? null : null;
   const inType = type ? typeAccountIds(type, accounts) : [];
   const others = accounts.filter((a) => !inType.includes(a.id));
@@ -197,6 +293,15 @@ export function PlatformChooser({
   const pickType = (t: PostTypeRow | null) => {
     if (!t) return onChange({ postTypeId: null, accountIds: value });
     onChange({ postTypeId: t.id, accountIds: typeAccountIds(t, accounts, { activeOnly: !includeInactive }) });
+  };
+
+  // An audience leaves selected only its platforms (of the type, if one is chosen).
+  const pickAudience = (next: number | null) => {
+    setAudienceId(next);
+    const scope = inAudience(everyAccount, next);
+    if (type) return onChange({ postTypeId, accountIds: typeAccountIds(type, scope, { activeOnly: !includeInactive }) });
+    if (next == null) return;
+    onChange({ postTypeId, accountIds: scope.filter((a) => includeInactive || a.isActive !== false).map((a) => a.id) });
   };
 
   if (!allAccounts.length) {
@@ -253,6 +358,8 @@ export function PlatformChooser({
         </a>
       </div>
 
+      <AudienceFilter accounts={everyAccount} value={audienceId} onChange={pickAudience} />
+
       {type ? (
         <div className="space-y-2">
           {inType.length ? (
@@ -270,7 +377,7 @@ export function PlatformChooser({
             </>
           ) : (
             <p className="text-sm text-muted-foreground">
-              В типе «{type.name}» нет площадок.{" "}
+              В типе «{type.name}» нет площадок{audienceId != null ? " этой аудитории" : ""}.{" "}
               <a className="underline underline-offset-2" href={routes.accounts(projectId)}>
                 Настроить
               </a>

@@ -2,6 +2,7 @@ import { Op, literal, type Transaction, type WhereOptions } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AudienceModel } from "../../models/Audience.js";
 import { audienceSnapshot } from "../audiences.js";
+import { prototypeOf } from "../prototype.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentTaskLogModel, type TaskLogKind, type TaskLogLevel } from "../../models/AgentTaskLog.js";
 import { AgentTaskQuestionModel, type QuestionOption } from "../../models/AgentTaskQuestion.js";
@@ -554,6 +555,79 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     );
     await logStatus(t, task, actor, "created");
     return task;
+  }
+
+  // ---- prototype ----
+
+  /** The publication's prototype tasks (cancelled ones no longer hold anything back). */
+  async function prototypeTasks(publicationId: number, t: Transaction) {
+    const tasks = await AgentTaskModel.findAll({
+      where: { publicationId, type: "generate", status: { [Op.ne]: "cancelled" } },
+      order: [["id", "ASC"]],
+      transaction: t,
+    });
+    return tasks.flatMap((task) => {
+      const prototype = prototypeOf(task.payload);
+      return prototype ? [{ task, prototype }] : [];
+    });
+  }
+
+  /** An agent may not write the other platforms while the prototype is not approved. */
+  async function assertPrototypeAllows(actor: Actor, publicationId: number, accountId: number, t: Transaction) {
+    if (actor.type !== "agent") return;
+    const held = (await prototypeTasks(publicationId, t)).find(
+      (p) => p.prototype.releasedTaskId == null && p.prototype.restAccountIds.includes(accountId),
+    );
+    if (held) {
+      throw new WorkflowError("CONFLICT", "The prototype is not approved yet: the other platforms wait for it", {
+        prototypeAccountId: held.prototype.accountId,
+        accountId,
+      });
+    }
+  }
+
+  /** Approving the prototype creates the task for the rest. */
+  async function releasePrototype(t: Transaction, actor: Actor, variant: PostVariantModel, publication: PublicationModel) {
+    for (const { task, prototype } of await prototypeTasks(num(publication.id), t)) {
+      if (prototype.releasedTaskId != null || prototype.accountId !== numOrNull(variant.accountId)) continue;
+      const { prototype: _held, ...payload } = jsonObject(task.payload);
+      const name = await accountName(prototype.accountId, t);
+      const next = await insertTask(t, actor, {
+        projectId: num(task.projectId),
+        type: "generate",
+        title: `Остальные площадки: ${publication.name}`,
+        instructions: [
+          `Прототип утверждён: вариант «${name}» этой публикации. Сделай остальные площадки по нему: тот же замысел, ` +
+            "подача и медиа, с учётом формата, аудитории и языка каждой площадки.",
+          task.instructions,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+        planId: numOrNull(task.planId),
+        publicationId: num(publication.id),
+        accountIds: prototype.restAccountIds,
+        payload: { ...payload, prototypeVariantId: num(variant.id), prototypeRevisionId: numOrNull(variant.approvedRevisionId) },
+        assignedWorkerId: numOrNull(task.assignedWorkerId),
+      });
+      await task.update(
+        { payload: { ...jsonObject(task.payload), prototype: { ...prototype, releasedTaskId: num(next.id) } } },
+        { transaction: t },
+      );
+    }
+  }
+
+  /** Revoking the prototype's approval takes back the rest, unless an agent already took that task. */
+  async function holdPrototype(t: Transaction, actor: Actor, variant: PostVariantModel, publication: PublicationModel) {
+    for (const { task, prototype } of await prototypeTasks(num(publication.id), t)) {
+      if (prototype.releasedTaskId == null || prototype.accountId !== numOrNull(variant.accountId)) continue;
+      const next = await AgentTaskModel.findByPk(prototype.releasedTaskId, { transaction: t });
+      if (!next || next.status !== "pending") continue;
+      await finishTask(t, actor, next, { status: "cancelled", finishedAt: clock() }, { manage: true });
+      await task.update(
+        { payload: { ...jsonObject(task.payload), prototype: { ...prototype, releasedTaskId: null } } },
+        { transaction: t },
+      );
+    }
   }
 
   // ---- task work log ----
@@ -1158,6 +1232,20 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const payload: Record<string, unknown> = { ...(input.payload ?? {}) };
       if (input.topicId != null) payload.topicId = Number(input.topicId);
       if (input.formats) payload.formats = input.formats;
+      delete payload.prototype; // only prototypeAccountId sets it
+      let taskAccountIds = accountIds;
+      if (input.prototypeAccountId != null) {
+        const first = Number(input.prototypeAccountId);
+        const field = "prototypeAccountId";
+        if (input.type !== "generate" || input.variantId != null) throw validation("A prototype is for new posts only", { field });
+        if (!accountIds.includes(first)) throw validation("The prototype must be one of the task's accounts", { field });
+        if ((await publishModeOf(first)) === "human") throw validation("Only a person posts there: it can't be the prototype", { field });
+        const rest = [...new Set(accountIds.filter((id) => id !== first))];
+        if (rest.length) {
+          taskAccountIds = [first];
+          payload.prototype = { accountId: first, restAccountIds: rest, releasedTaskId: null };
+        }
+      }
 
       const task = await runTx((t) =>
         insertTask(t, actor, {
@@ -1168,7 +1256,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           planId: input.planId ?? null,
           publicationId,
           variantId: input.variantId ?? null,
-          accountIds,
+          accountIds: taskAccountIds,
           payload,
           runAt: input.runAt,
           assignedWorkerId: input.assignedWorkerId ?? null,
@@ -1393,6 +1481,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           await completeVerify(t, actor, task, result ?? {});
           return task;
         }
+        // Without the publication (taskId) the approval would never reach the other platforms.
+        if (actor.type === "agent" && task.type === "generate" && task.publicationId == null && prototypeOf(task.payload)) {
+          throw validation("Create the prototype publication with this taskId before completing the task", { taskId: num(task.id) });
+        }
         const stored = task.type === "check_feedback" ? { ...normalizeFeedbackReport(result ?? {}) } : result ?? {};
         await finishTask(t, actor, task, { status: "done", result: stored, finishedAt: clock(), lockedUntil: null });
         await returnGeneratingVariant(t, task, "task completed without submit", true);
@@ -1529,6 +1621,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.taskId != null) {
         const task = await loadTask(actor, input.taskId);
         if (num(task.projectId) !== projectId) throw validation("Task belongs to another project");
+        const prototype = prototypeOf(task.payload);
+        if (actor.type === "agent" && prototype && accountIds.some((id) => id !== prototype.accountId)) {
+          throw validation("This task is a prototype: write only its account", { prototypeAccountId: prototype.accountId });
+        }
       }
       const submit = input.submit !== false;
 
@@ -1580,6 +1676,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           transaction: t,
         });
         if (existing) throw new WorkflowError("CONFLICT", "This publication already has a variant for the account", { variantId: num(existing.id) });
+        await assertPrototypeAllows(actor, num(publication.id), Number(accountId), t);
         return createVariantWithRevision(t, actor, publication, Number(accountId), revision, {
           submit: opts.submit !== false,
           format: opts.format ?? null,
@@ -1836,6 +1933,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         variant.errorReason = null;
         variant.needsHuman = false;
         await cancelOpenTasks(t, num(variant.id), "superseded by approval");
+        await releasePrototype(t, actor, variant, publication);
         if ((await publishModeOf(numOrNull(variant.accountId), t)) === "openpost") {
           // OpenPost posts it itself: no agent publish task; approved → scheduled in the sender's queue.
           await move(t, variant, "approved", actor, "approved", { comment: comment ?? null });
@@ -1946,6 +2044,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         if (variant.status !== "approved" && variant.status !== "scheduled") throw invalidTransition(variant.status, "pending_review", "user");
         const left = await leaveScheduled(t, actor, variant, publication, "approval revoked");
         const cancelled = await cancelOpenTasks(t, num(variant.id), "approval revoked", ["publish"]);
+        await holdPrototype(t, actor, variant, publication);
         variant.approvedRevisionId = null;
         variant.approvedAt = null;
         variant.approvedByUserId = null;

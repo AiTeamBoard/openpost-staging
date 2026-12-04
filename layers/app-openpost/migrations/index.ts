@@ -12,6 +12,7 @@ import { down as downV11, up as upV11 } from "./umzug/1765400000000_v11_more_net
 import { down as downV12, up as upV12 } from "./umzug/1765500000000_v12_task_progress.js";
 import { down as downV13, up as upV13 } from "./umzug/1765600000000_v13_task_questions.js";
 import { down as downV14, up as upV14 } from "./umzug/1765700000000_v14_audiences.js";
+import { down as downV15, up as upV15 } from "./umzug/1765800000000_v15_plan_prototype.js";
 
 /**
  * The layer's schema. A model change needs a new migration here: ORM_ALTER=false, so nothing
@@ -31,4 +32,5 @@ export const migrations: Migration[] = [
   { name: "v12_task_progress", timestamp: 1765500000000, up: upV12, down: downV12 },
   { name: "v13_task_questions", timestamp: 1765600000000, up: upV13, down: downV13 },
   { name: "v14_audiences", timestamp: 1765700000000, up: upV14, down: downV14 },
+  { name: "v15_plan_prototype", timestamp: 1765800000000, up: upV15, down: downV15 },
 ];

@@ -117,6 +117,8 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
   const refMedia = Array.isArray(payload.referenceMediaIds) ? (payload.referenceMediaIds as number[]) : [];
   const formats = Array.isArray(payload.formats) ? (payload.formats as string[]) : [];
   const publishAt = typeof payload.publishAt === "string" ? payload.publishAt : null;
+  const prototype = payload.prototype as { restAccountIds?: number[]; releasedTaskId?: number | null } | undefined;
+  const waiting = prototype && prototype.releasedTaskId == null ? (prototype.restAccountIds?.length ?? 0) : 0;
   const stale = isLeaseStale(task, now);
   const workerNames = workerNameMap(workers);
   const currentWorker = workers.find((w) => w.id === (task.workerId ?? task.assignedWorkerId));
@@ -258,6 +260,9 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
               <span className="text-muted-foreground">Площадки:</span>
               {ctx.accounts.length ? ctx.accounts.map((a) => <NetworkBadge key={a.id} network={a.socialNetwork} label={a.name} size="sm" />) : <span>все</span>}
             </div>
+            {waiting > 0 && (
+              <p className="text-muted-foreground">Это прототип. Ещё площадок: {waiting} — задание на них появится, когда вы утвердите прототип.</p>
+            )}
             {ctx.topic && (
               <p>
                 <span className="text-muted-foreground">Тема:</span> {ctx.topic.name}

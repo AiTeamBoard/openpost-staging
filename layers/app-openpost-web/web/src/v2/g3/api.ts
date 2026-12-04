@@ -18,6 +18,9 @@ export interface GAccount {
   isActive?: boolean;
   lastPublishedAt?: string | null;
   failedCount?: number;
+  publishMode?: string | null;
+  language?: string | null;
+  audience?: { id: number; name: string; language: string | null } | null;
 }
 
 export interface GTask {
@@ -183,7 +186,7 @@ export interface GMediaUploadInfo {
 
 // ---- fragments ----------------------------------------------------------------------------
 
-export const ACCOUNT_FIELDS = `id name socialNetwork category url isActive lastPublishedAt failedCount`;
+export const ACCOUNT_FIELDS = `id name socialNetwork category url isActive lastPublishedAt failedCount publishMode language audience { id name language }`;
 
 export const TASK_FIELDS = `id projectId type status title instructions planId publicationId variantId accountIds payload
   runAt workerId assignedWorkerId workerName claimedAt lockedUntil attempt maxAttempts result lastError createdAt finishedAt source

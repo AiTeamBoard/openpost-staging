@@ -390,6 +390,7 @@ export const contentMutations: Record<string, Resolver> = {
       instructions,
       accountIds: ids(input.accountIds, "accountIds") ?? [],
       topicId: optId(input.topicId, "topicId") ?? null,
+      prototypeAccountId: optId(input.prototypeAccountId, "prototypeAccountId") ?? null,
       formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
       runAt: date(input.runAt, "runAt") ?? undefined,
       assignedWorkerId: optId(input.assignedWorkerId, "assignedWorkerId") ?? null,

@@ -354,6 +354,8 @@ export interface CreateTaskInput {
   assignedWorkerId?: number | null;
   planId?: number | null;
   payload?: Record<string, unknown>;
+  /** generate: make this one of `accountIds` first; the rest wait for its approval (services/prototype.ts). */
+  prototypeAccountId?: number | null;
 }
 
 export interface CreatePublicationInput {

@@ -48,6 +48,7 @@ export function planDTO(row: ContentPlanModel) {
     topicId: row.topicId === null || row.topicId === undefined ? null : Number(row.topicId),
     postTypeId: row.postTypeId === null || row.postTypeId === undefined ? null : Number(row.postTypeId),
     excludedAccountIds: toIdArray(row.excludedAccountIds),
+    prototypeAccountId: row.prototypeAccountId == null ? null : Number(row.prototypeAccountId),
     accountIds: toIdArray(row.accountIds),
     formats: stringArray(row.formats),
     lastRunAt: iso(row.lastRunAt),
@@ -80,7 +81,12 @@ async function assertReferences(
   accountIds: number[] | undefined,
   topicId: number | null | undefined,
   postTypeId?: number | null,
+  prototypeAccountId?: number | null,
 ) {
+  if (prototypeAccountId) {
+    const found = await AccountModel.findOne({ where: { id: prototypeAccountId, projectId }, attributes: ["id"] });
+    if (!found) throw invalid(`prototypeAccountId not in project ${projectId}: ${prototypeAccountId}`);
+  }
   if (postTypeId) await findPostType(projectId, postTypeId);
   if (accountIds?.length) {
     const rows = await AccountModel.findAll({
@@ -122,6 +128,11 @@ const fieldsSchema = {
     items: { type: "integer", minimum: 1 },
     description: "Accounts (platforms) of the same project to make posts for (when no postTypeId). Replaces the whole list on update.",
   },
+  prototypeAccountId: {
+    type: ["integer", "null"],
+    minimum: 1,
+    description: "The account made first on each run (the prototype); the others wait until a human approves it. null = all at once.",
+  },
   formats: {
     type: "array",
     items: { type: "string", enum: [...CONTENT_FORMATS] },
@@ -138,6 +149,7 @@ function fieldsOf(p: Params) {
     topicId: int(p, "topicId", { nullable: true }),
     postTypeId: int(p, "postTypeId", { nullable: true }),
     excludedAccountIds: intList(p, "excludedAccountIds"),
+    prototypeAccountId: int(p, "prototypeAccountId", { nullable: true }),
     accountIds: intList(p, "accountIds"),
     formats: enumList(p, "formats", CONTENT_FORMATS),
     isActive: bool(p, "isActive"),
@@ -190,7 +202,7 @@ export const plansTools: IMcpTool[] = [
       if (!fields.cron) throw invalid("cron is required");
       if (!fields.brief) throw invalid("brief is required");
       const nextRuns = previewCron(fields.cron, await timezoneOf(projectId));
-      await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId);
+      await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId, fields.prototypeAccountId);
 
       const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
       await service("scheduler").reschedule(Number(row.id));
@@ -215,7 +227,7 @@ export const plansTools: IMcpTool[] = [
       const fields = fieldsOf(p);
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       const nextRuns = previewCron(fields.cron ?? row.cron, await timezoneOf(projectId));
-      await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId);
+      await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId, fields.prototypeAccountId);
 
       await row.update(fields);
       await service("scheduler").reschedule(Number(row.id));
