@@ -2,9 +2,19 @@ import type { IMcpTool } from "@nodeknit/app-mcp";
 import { AccountModel } from "../../models/Account.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { ProjectModel } from "../../models/Project.js";
-import { ACCOUNT_CATEGORIES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, normalizePublishMode } from "../../models/enums.js";
+import { ACCOUNT_CATEGORIES, ACCOUNT_PUBLISH_MODES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, normalizePublishMode } from "../../models/enums.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { accountAudienceInput, rejectAccountLanguage } from "../../services/audiences.js";
+import {
+  assertNothingInFlight,
+  assertPublishMode,
+  checkAccountSender,
+  clearAccountSender,
+  senderConfigured,
+  setTelegramBot,
+  setTelegramStoriesConnection,
+  storiesConfigured,
+} from "../../services/senderSettings.js";
 import { toIdArray } from "../../services/workerKeys.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
@@ -19,7 +29,7 @@ import { bool, defineTool, defined, idSchema, int, invalid, iso, oneOf, paging, 
 const GROUP = "openpost.accounts";
 const GROUP_DESCRIPTION =
   "Accounts: the project's platforms (listing card, social network, blog, community) — link, what is posted, cadence. " +
-  "OpenPost stores no logins: you sign in to the platform yourself.";
+  "OpenPost stores no logins: you sign in to the platform yourself. The one exception is the Telegram bot OpenPost posts with (openpost.accounts.sender.*).";
 
 /** Explicit whitelist: `credentials` is never part of it. */
 export function accountDTO(row: AccountModel) {
@@ -35,7 +45,7 @@ export function accountDTO(row: AccountModel) {
     isActive: Boolean(row.isActive),
     /**
      * `openpost`: OpenPost posts here itself (Telegram bot); `human`: only a person writes and posts here.
-     * You never get publish tasks for either. Set by a human.
+     * You never get publish tasks for either.
      */
     publishMode: normalizePublishMode(row.publishMode),
     /** The audience (openpost.audiences) the account speaks to; null = none chosen. */
@@ -52,6 +62,26 @@ export function accountDTO(row: AccountModel) {
 }
 
 const SAFE_ATTRIBUTES = { exclude: ["credentials"] };
+
+/** With credentials, for the sender tools only: never pass this row to accountDTO's caller as is. */
+async function loadSenderAccount(actor: Actor, id: number): Promise<AccountModel> {
+  await loadAccount(actor, id);
+  return (await AccountModel.findByPk(id))!;
+}
+
+const senderState = (row: AccountModel) => ({
+  accountId: Number(row.id),
+  publishMode: normalizePublishMode(row.publishMode),
+  senderConfigured: senderConfigured(row),
+  storiesConfigured: storiesConfigured(row),
+});
+
+const accountOnlySchema = {
+  type: "object" as const,
+  properties: { id: idSchema("Account") },
+  required: ["id"],
+  additionalProperties: false,
+};
 
 async function loadAccount(actor: Actor, id: number): Promise<AccountModel> {
   const row = await AccountModel.findByPk(id, { attributes: SAFE_ATTRIBUTES });
@@ -75,6 +105,14 @@ const fieldsSchema = {
   postingDescription: { type: ["string", "null"], description: "What is posted on this platform and how (format, length, rules)." },
   cadence: { type: ["string", "null"], maxLength: 255, description: "Free text, e.g. `daily`, `once, update on changes`, `per content plan`." },
   isActive: { type: "boolean", description: "Inactive accounts get no new content." },
+  publishMode: {
+    type: "string",
+    enum: [...ACCOUNT_PUBLISH_MODES],
+    description:
+      "Who publishes: `agent` (default) — you; `openpost` — OpenPost's bot (Telegram only, connect it with openpost.accounts.sender.set); " +
+      "`human` — only a person writes and posts there (use it for platforms that ban generated text; do not switch it off unless asked). " +
+      "Cannot change while posts are scheduled or being published.",
+  },
   audienceId: {
     type: ["integer", "null"],
     minimum: 1,
@@ -99,6 +137,7 @@ function fieldsOf(p: Params) {
     postingDescription: str(p, "postingDescription", { nullable: true }),
     cadence: str(p, "cadence", { nullable: true, max: 255 }),
     isActive: bool(p, "isActive"),
+    publishMode: oneOf(p, "publishMode", ACCOUNT_PUBLISH_MODES),
     ...accountSettingsInput(p),
   });
 }
@@ -150,6 +189,7 @@ export const accountsTools: IMcpTool[] = [
       const fields = { ...fieldsOf(p), ...(await accountAudienceInput(projectId, p.audienceId)) };
       if (!fields.name) throw invalid("name is required");
       if (!fields.socialNetwork) throw invalid("socialNetwork is required");
+      assertPublishMode(fields.socialNetwork, fields.publishMode);
       const row = await AccountModel.create({ category: "social", ...fields, projectId, credentials: {} } as never);
       if (row.feedbackCheck !== "off") {
         await service("scheduler").rescheduleFeedback(Number(row.id));
@@ -173,6 +213,12 @@ export const accountsTools: IMcpTool[] = [
       const row = await loadAccount(actor, int(p, "id", { required: true }));
       const fields = { ...fieldsOf(p), ...(await accountAudienceInput(Number(row.projectId), p.audienceId)) };
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
+      if (fields.publishMode !== undefined || fields.socialNetwork !== undefined) {
+        assertPublishMode(fields.socialNetwork ?? row.socialNetwork, fields.publishMode ?? row.publishMode);
+      }
+      if (fields.publishMode !== undefined && fields.publishMode !== row.publishMode) {
+        await assertNothingInFlight(Number(row.id), "switching who publishes", "publishMode");
+      }
       const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
       await row.update(fields);
       if (feedbackChanged) {
@@ -207,6 +253,86 @@ export const accountsTools: IMcpTool[] = [
         if (ids.includes(id)) await plan.update({ accountIds: ids.filter((other) => other !== id) });
       }
       return { deleted: true, id };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.accounts.sender.check",
+    group: GROUP,
+    description:
+      "State of OpenPost's own sender for an account: `senderConfigured`, `storiesConfigured`, `publishMode`, and a live check " +
+      "of the bot (`ok`, `label` = bot and channel, or `error`). The token is never returned.",
+    inputSchema: accountOnlySchema,
+    async handler(p, actor) {
+      const row = await loadSenderAccount(actor, int(p, "id", { required: true }));
+      return { ...senderState(row), ...(await checkAccountSender(row)) };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.accounts.sender.set",
+    group: GROUP,
+    description:
+      "Connect a Telegram account to OpenPost's bot: `botToken` (from @BotFather; the bot must be an admin of the channel) and " +
+      "`chatId` (@channel or -100…). Saved only if the check passes (`ok`); the token is write-only. Then set the account's " +
+      "publishMode to `openpost` (openpost.accounts.update). Only human-approved posts are ever sent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: idSchema("Account"),
+        botToken: { type: "string", maxLength: 255 },
+        chatId: { type: "string", maxLength: 128, description: "@channelusername or numeric id (-100…)." },
+      },
+      required: ["id", "botToken", "chatId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const row = await loadSenderAccount(actor, int(p, "id", { required: true }));
+      await assertNothingInFlight(Number(row.id), "changing the bot or channel", "chatId");
+      const result = await setTelegramBot(row, str(p, "botToken", { required: true, max: 255 }), str(p, "chatId", { required: true, max: 128 }));
+      return { ...senderState(row), ...result };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.accounts.sender.stories",
+    group: GROUP,
+    description:
+      "Enable Telegram stories through the bot (Telegram Business connection). Omit `businessConnectionId` to use the bot's " +
+      "latest connection; `clear: true` disconnects stories.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: idSchema("Account"),
+        businessConnectionId: { type: ["string", "null"], maxLength: 128 },
+        clear: { type: "boolean" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const row = await loadSenderAccount(actor, int(p, "id", { required: true }));
+      await assertNothingInFlight(Number(row.id), "changing the stories connection", "businessConnectionId");
+      const result = await setTelegramStoriesConnection(row, {
+        businessConnectionId: str(p, "businessConnectionId", { nullable: true, max: 128 }),
+        clear: bool(p, "clear") === true,
+      });
+      return { ...senderState(row), ...result };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.accounts.sender.clear",
+    group: GROUP,
+    description:
+      "Disconnect OpenPost's bot from an account (removes the token, channel and stories connection). A publishMode of " +
+      "`openpost` stays: switch it too, or approved posts will fail to send.",
+    inputSchema: accountOnlySchema,
+    async handler(p, actor) {
+      const row = await loadSenderAccount(actor, int(p, "id", { required: true }));
+      await assertNothingInFlight(Number(row.id), "disconnecting the bot", "id");
+      await clearAccountSender(row);
+      return senderState(row);
     },
   }),
 ];

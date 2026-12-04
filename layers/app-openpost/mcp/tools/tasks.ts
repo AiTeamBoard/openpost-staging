@@ -484,4 +484,36 @@ export const tasksTools: IMcpTool[] = [
       return service("workflow").releaseTask(actor as AgentActor, int(p, "taskId", { required: true }));
     },
   }),
+
+  defineTool({
+    name: "openpost.tasks.cancel",
+    group: GROUP,
+    description:
+      "Cancel an open task of your project, held by you or not. `unschedule` and `manual` tasks are the human's. " +
+      "A cancelled publish task puts its post back to `approved`.",
+    inputSchema: { type: "object", properties: { taskId: taskIdSchema }, required: ["taskId"], additionalProperties: false },
+    async handler(p, actor) {
+      return service("workflow").cancelTask(actor, int(p, "taskId", { required: true })!);
+    },
+  }),
+
+  defineTool({
+    name: "openpost.tasks.reassign",
+    group: GROUP,
+    description:
+      "Give an open task to a worker of your owner (`workerId`), or back to any worker (null). A claimed task is taken " +
+      "back from its holder. `unschedule` and `manual` tasks are the human's.",
+    inputSchema: {
+      type: "object",
+      properties: { taskId: taskIdSchema, workerId: { type: ["integer", "null"], minimum: 1 } },
+      required: ["taskId", "workerId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const workerId = int(p, "workerId", { nullable: true });
+      if (workerId === undefined) throw invalid("workerId is required (null = any worker)");
+      return service("workflow").reassignTask(actor, int(p, "taskId", { required: true })!, workerId);
+    },
+  }),
 ];
+

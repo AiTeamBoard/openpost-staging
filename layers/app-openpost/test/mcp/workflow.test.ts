@@ -8,7 +8,9 @@ import { Readable } from "node:stream";
 import express from "express";
 import type { IMcpCaller, McpServer } from "@nodeknit/app-mcp";
 import { createTestDb } from "../db.js";
+import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AccountModel } from "../../models/Account.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { ADMIN_KEY_CALLER, callerOfAgent } from "../../mcp/access.js";
 import { OPENPOST_MCP_TOOLS } from "../../mcp/index.js";
@@ -42,10 +44,7 @@ const HUMAN_ONLY = [
   "reject",
   "revokeApproval",
   "markPublishedManually",
-  "retryPublish",
-  "cancelTask",
-  "reassignTask",
-  "cancelVariant",
+  "answerQuestion",
 ] as const;
 
 describe("OpenPost MCP workflow tools: the agent flow", () => {
@@ -479,5 +478,78 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
     expect(humanOnlyCalls).toEqual([]);
     const after = (await workflow.listVariants(user, { projectId, status: ["approved"] })).items.map((v) => v.id);
     expect(after).not.toContain(variantId);
+  });
+
+  it("an agent manages the project: adapt, cancel, retry — but not what carries a human's decision", async () => {
+    const source = await workflow.createPublication(user, {
+      projectId,
+      name: "Adapt me",
+      variants: [{ accountId: vkId, revision: { content: "Привет", mediaIds: [coverId] } }],
+    });
+    const adapted = (await call(server, agent, "openpost.content.variants.adapt", {
+      variantId: source.variants[0].id,
+      accountId: tgId,
+      translate: false,
+      frame: "9:16",
+      note: "короче",
+    })) as { variant: VariantDTO; task: TaskDTO };
+    expect(adapted.variant).toMatchObject({ status: "draft", content: "Привет", mediaIds: [coverId], accountId: tgId });
+    expect(adapted.task).toMatchObject({ type: "revise", status: "pending", variantId: adapted.variant.id });
+    expect(adapted.task.instructions).toContain("9:16");
+    expect(adapted.task.instructions).toContain("короче");
+
+    expect(await call(server, agent, "openpost.tasks.reassign", { taskId: adapted.task.id, workerId: agentActor.workerId })).toMatchObject({
+      assignedWorkerId: agentActor.workerId,
+    });
+    expect(await call(server, agent, "openpost.tasks.cancel", { taskId: adapted.task.id })).toMatchObject({ status: "cancelled" });
+    expect(await call(server, agent, "openpost.content.variants.cancel", { variantId: adapted.variant.id })).toMatchObject({
+      status: "cancelled",
+    });
+
+    // The whole way: adapt → claim → rework → submit → waits for a human.
+    const full = await workflow.createPublication(user, {
+      projectId,
+      name: "Adapt and submit",
+      variants: [{ accountId: vkId, revision: { content: "Привет" } }],
+    });
+    const second = (await call(server, agent, "openpost.content.variants.adapt", {
+      variantId: full.variants[0].id,
+      accountId: tgId,
+      translate: false,
+      note: "короче",
+    })) as { variant: VariantDTO; task: TaskDTO };
+    let claimed: TaskContext | null;
+    do {
+      claimed = (await call(server, agent, "openpost.tasks.claim", { projectId, types: ["revise"] })) as TaskContext | null;
+    } while (claimed && claimed.task.id !== second.task.id);
+    expect(claimed?.variant).toMatchObject({ id: second.variant.id, status: "generating" });
+    await call(server, agent, "openpost.content.variants.upsert", {
+      variantId: second.variant.id,
+      taskId: second.task.id,
+      content: "Ок",
+      submit: true,
+    });
+    expect((await PostVariantModel.findByPk(second.variant.id))?.status).toBe("pending_review");
+    expect((await AgentTaskModel.findByPk(second.task.id))?.status).toBe("done");
+
+    const unschedule = await workflow.createTask(user, { projectId, type: "unschedule", title: "human revoked" });
+    expect((await callError(server, agent, "openpost.tasks.cancel", { taskId: unschedule.id })).status).toBe(403);
+
+    const row = (await PostVariantModel.findByPk(source.variants[0].id))!;
+    await row.update({ status: "failed", needsHuman: true });
+    expect((await callError(server, agent, "openpost.publish.retry", { variantId: row.id })).status).toBe(403);
+    await row.update({ needsHuman: false });
+    expect(await call(server, agent, "openpost.publish.retry", { variantId: row.id })).toMatchObject({ status: "publishing" });
+  });
+
+  it("an agent connects a channel; the bot token is never returned", async () => {
+    expect((await callError(server, agent, "openpost.accounts.update", { id: vkId, publishMode: "openpost" })).status).toBe(400);
+    expect(await call(server, agent, "openpost.accounts.update", { id: tgId, publishMode: "openpost" })).toMatchObject({
+      publishMode: "openpost",
+    });
+    await (await AccountModel.findByPk(tgId))!.update({ credentials: { botToken: "123:SECRET", chatId: "@coffee" } });
+    const cleared = await call(server, agent, "openpost.accounts.sender.clear", { id: tgId });
+    expect(cleared).toMatchObject({ senderConfigured: false });
+    expect(JSON.stringify(cleared)).not.toContain("SECRET");
   });
 });

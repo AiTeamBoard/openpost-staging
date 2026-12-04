@@ -131,4 +131,22 @@ export const publishTools: IMcpTool[] = [
       });
     },
   }),
+
+  defineTool({
+    name: "openpost.publish.retry",
+    group: GROUP,
+    description:
+      "Retry a `failed` publication of an approved post (new publish task, or OpenPost's bot sends again). FORBIDDEN when " +
+      "the variant is `needsHuman`: a human has to check the platform first, or the post could go out twice.",
+    inputSchema: {
+      type: "object",
+      properties: { variantId: idSchema("Variant"), workerId: { ...idSchema("Worker"), description: "Only this worker publishes." } },
+      required: ["variantId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").retryPublish(actor, int(p, "variantId", { required: true })!, { workerId: int(p, "workerId") ?? null });
+    },
+  }),
 ];
+

@@ -219,10 +219,7 @@ describe("WorkflowService: human-only actions", () => {
     await expectCode(svc.requestChanges(a, vk.id, "x"), "FORBIDDEN");
     await expectCode(svc.revokeApproval(a, vk.id), "FORBIDDEN");
     await expectCode(svc.markPublishedManually(a, vk.id, { externalUrl: "https://x" }), "FORBIDDEN");
-    await expectCode(svc.retryPublish(a, vk.id), "FORBIDDEN");
-    await expectCode(svc.cancelVariant(a, vk.id), "FORBIDDEN");
-    await expectCode(svc.cancelTask(a, task.id), "FORBIDDEN");
-    await expectCode(svc.reassignTask(a, task.id, null), "FORBIDDEN");
+    await expectCode(svc.retryPublish(a, vk.id), "INVALID_TRANSITION"); // only a failed post
     const system = { type: "system" } as unknown as UserActor;
     await expectCode(svc.approve(system, vk.id, vk.currentRevisionId!), "FORBIDDEN");
 

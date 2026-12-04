@@ -1,3 +1,6 @@
+import { REFRAMES, adaptInstructions, type Reframe } from "../../services/adapt.js";
+import { AccountModel } from "../../models/Account.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { MEDIA_KINDS, VARIANT_FORMATS } from "../../models/enums.js";
 import { FORMAT_GUIDE } from "../../services/formats.js";
@@ -525,4 +528,128 @@ export const contentTools: IMcpTool[] = [
       });
     },
   }),
+
+  defineTool({
+    name: "openpost.content.variants.adapt",
+    group: GROUP,
+    description:
+      "Add another platform to a publication from an existing variant and queue the rework: copies text and media into a new " +
+      "draft variant for `accountId` and creates its `revise` task (translate into the account's language, reframe video and " +
+      "pictures, follow `note`). Also the way to launch a reformat. The task is then claimed like any other; its result goes " +
+      "to human review. For a reframe on a platform the publication already has, use openpost.tasks.create (type revise, variantId).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        variantId: { ...idSchema("Variant"), description: "Source variant to copy from." },
+        accountId: idSchema("Account"),
+        format: { type: "string", enum: [...VARIANT_FORMATS], description: "Format on the target platform (default: its first)." },
+        translate: { type: "boolean", description: "Adapt into the account's language. Default: true when it differs from the source's." },
+        frame: { type: "string", enum: Object.keys(REFRAMES), description: "Remake video and pictures into this aspect ratio." },
+        note: { type: "string", maxLength: 4000, description: "Extra wishes for the rework." },
+        assignedWorkerId: { ...idSchema("Worker"), description: "Only this worker may claim the task." },
+      },
+      required: ["variantId", "accountId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const variantId = int(p, "variantId", { required: true });
+      const accountId = int(p, "accountId", { required: true });
+      const workflow = service("workflow");
+      const source = await currentRevisionOf(actor, variantId);
+      const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId", "accountId"] });
+      const publication = await workflow.getPublication(actor, Number(row!.publicationId));
+      const attributes = ["id", "name", "language"];
+      const from = row!.accountId == null ? null : await AccountModel.findByPk(row!.accountId, { attributes });
+      const target = await AccountModel.findOne({ where: { id: accountId, projectId: publication.projectId }, attributes });
+      if (!target) throw invalid("Unknown account for this project");
+      const translate = bool(p, "translate") ?? (!!target.language && target.language !== from?.language);
+      if (translate && !target.language) throw invalid("The account has no language: give it an audience, or pass translate: false");
+      const frame = oneOf(p, "frame", Object.keys(REFRAMES) as Reframe[]) ?? null;
+      if (frame && !source.mediaIds.length) throw invalid("frame: the source variant has no media to remake");
+      const instructions = adaptInstructions(from?.name ?? "исходный", translate ? target.language : null, frame, str(p, "note") || null);
+      if (!instructions) throw invalid("Nothing to adapt: give translate, frame or note (a plain copy is openpost.content.variants.add)");
+
+      const variant = await workflow.addVariant(
+        actor,
+        publication.id,
+        accountId,
+        { content: source.content, title: source.title, mediaIds: source.mediaIds },
+        { submit: false, format: oneOf(p, "format", VARIANT_FORMATS) ?? null },
+      );
+      try {
+        const task = await workflow.createTask(actor, {
+          projectId: publication.projectId,
+          type: "revise",
+          title: `Адаптация: ${publication.name} — ${target.name}`,
+          instructions,
+          accountIds: [accountId],
+          publicationId: publication.id,
+          variantId: variant.id,
+          assignedWorkerId: int(p, "assignedWorkerId") ?? null,
+          payload: { adaptFromVariantId: variantId },
+        });
+        return { variant, task };
+      } catch (error) {
+        await workflow.cancelVariant(actor, variant.id, "adaptation task could not be created");
+        throw error;
+      }
+    },
+  }),
+
+  defineTool({
+    name: "openpost.content.variants.setSchedule",
+    group: GROUP,
+    description:
+      "Set when a variant goes out (null = the publication's time). Does not touch the approval. A post already queued on " +
+      "the platform cannot be moved (only a human can take it back).",
+    inputSchema: {
+      type: "object",
+      properties: { variantId: idSchema("Variant"), scheduledAt: { type: ["string", "null"], format: "date-time" } },
+      required: ["variantId", "scheduledAt"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const variantId = int(p, "variantId", { required: true });
+      const raw = str(p, "scheduledAt", { nullable: true });
+      if (raw === undefined) throw invalid("scheduledAt is required (null clears it)");
+      const scheduledAt = raw === null ? null : new Date(raw);
+      if (scheduledAt && Number.isNaN(scheduledAt.getTime())) throw invalid("scheduledAt must be an ISO 8601 date");
+      return service("workflow").setVariantSchedule(actor, variantId, scheduledAt);
+    },
+  }),
+
+  defineTool({
+    name: "openpost.content.variants.cancel",
+    group: GROUP,
+    description:
+      "Drop a variant (not a published one). Its open tasks are cancelled; a post already queued on the platform gets an " +
+      "`unschedule` task. Cannot be undone.",
+    inputSchema: {
+      type: "object",
+      properties: { variantId: idSchema("Variant"), comment: { type: "string", description: "Why (journal)." } },
+      required: ["variantId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").cancelVariant(actor, int(p, "variantId", { required: true }), str(p, "comment") || undefined);
+    },
+  }),
+
+  defineTool({
+    name: "openpost.content.media.delete",
+    group: GROUP,
+    description: "Delete a media file from the library. CONFLICT when a post revision or a screenshot uses it.",
+    inputSchema: {
+      type: "object",
+      properties: { mediaId: idSchema("Media") },
+      required: ["mediaId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const mediaId = int(p, "mediaId", { required: true });
+      await service("media").remove(actor, mediaId);
+      return { deleted: true, id: mediaId };
+    },
+  }),
 ];
+

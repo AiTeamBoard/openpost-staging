@@ -12,7 +12,9 @@
  *
  * Rules that every implementation keeps:
  *  - Approval is human-only: `approve`/`reject`/`revokeApproval`/`markPublishedManually`
- *    require `actor.type === "user"`; an agent actor gets ForbiddenError, whatever its key.
+ *    require `actor.type === "user"`; an agent actor gets ForbiddenError, whatever its key. So do the
+ *    other review verdicts and answers (`requestChanges`, `answerQuestion`). Management (cancel, retry,
+ *    reassign, schedule) is open to agents, except where it would undo a human's decision or check.
  *  - Each variant (= post for one platform) is approved separately. No bulk approve.
  *  - Any new revision of a variant resets its approval (approved → pending_review).
  *  - Every status change writes a ReviewEvent (journal) in the same DB transaction.
@@ -95,15 +97,15 @@ export const VARIANT_TRANSITIONS: Record<VariantStatus, Partial<Record<VariantSt
     changes_requested: ["user"],
     rejected: ["user"],
     pending_review: ["user", "agent"], // new revision while pending
-    cancelled: ["user"],
+    cancelled: ["user", "agent"],
   },
-  changes_requested: { generating: ["system", "user"], pending_review: ["agent", "user"], rejected: ["user"], cancelled: ["user"] },
+  changes_requested: { generating: ["system", "user"], pending_review: ["agent", "user"], rejected: ["user"], cancelled: ["user", "agent"] },
   approved: {
     publishing: ["system", "agent"],
     scheduled: ["system"], // OpenPost's own sender queued it (publishMode=openpost)
     pending_review: ["user", "agent"], // approval revoked / new revision
     published: ["user"], // marked published manually
-    cancelled: ["user"],
+    cancelled: ["user", "agent"],
   },
   rejected: { generating: ["user"] /* «Сделать заново» */ },
   publishing: {
@@ -121,10 +123,10 @@ export const VARIANT_TRANSITIONS: Record<VariantStatus, Partial<Record<VariantSt
     published: ["agent", "user", "system"],
     failed: ["agent", "system"],
     pending_review: ["user"], // approval revoked → unschedule
-    cancelled: ["user"], // → unschedule
+    cancelled: ["user", "agent"], // → unschedule
   },
   published: {},
-  failed: { publishing: ["user", "system"] /* retry */, published: ["user"] /* manual */, cancelled: ["user"] },
+  failed: { publishing: ["user", "agent", "system"] /* retry */, published: ["user"] /* manual */, cancelled: ["user", "agent"] },
   cancelled: {},
 };
 
@@ -463,8 +465,8 @@ export interface WorkflowService {
   /** retry=true → back to pending (attempt++ until maxAttempts, then failed). */
   failTask(actor: Actor, taskId: number, error: string, opts?: { retry?: boolean }): Promise<TaskDTO>;
   releaseTask(actor: AgentActor, taskId: number): Promise<TaskDTO>;
-  cancelTask(actor: UserActor, taskId: number): Promise<TaskDTO>;
-  reassignTask(actor: UserActor, taskId: number, workerId: number | null): Promise<TaskDTO>;
+  cancelTask(actor: Actor, taskId: number): Promise<TaskDTO>;
+  reassignTask(actor: Actor, taskId: number, workerId: number | null): Promise<TaskDTO>;
   /** Returns expired leases to pending; publishing variants go back to approved. Called by the scheduler tick. */
   expireLeases(now?: Date): Promise<number>;
 
@@ -520,10 +522,10 @@ export interface WorkflowService {
   /** publishing/scheduled → failed; needsHuman flags "Требует помощи". */
   markFailed(actor: Actor, variantId: number, reason: string, opts?: { needsHuman?: boolean; taskId?: number }): Promise<VariantDTO>;
   /** Human: failed → publishing with a new publish task. */
-  retryPublish(actor: UserActor, variantId: number, opts?: { workerId?: number | null }): Promise<VariantDTO>;
+  retryPublish(actor: Actor, variantId: number, opts?: { workerId?: number | null }): Promise<VariantDTO>;
   /** Human: approved/failed → published with link (+ optional screenshot). */
   markPublishedManually(actor: UserActor, variantId: number, result: PublishResultInput): Promise<VariantDTO>;
-  cancelVariant(actor: UserActor, variantId: number, comment?: string): Promise<VariantDTO>;
+  cancelVariant(actor: Actor, variantId: number, comment?: string): Promise<VariantDTO>;
 }
 
 // ---- access helper (agent A provides; D/E/F reuse) ---------------------------------------

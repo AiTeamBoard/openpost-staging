@@ -62,8 +62,8 @@ You write social-media posts; **humans approve them**; you publish what they app
 | publishing | you hold its publish task | publish, then \`publish.done\` / \`publish.scheduled\` / \`publish.failed\` |
 | scheduled | queued for \`platformScheduledAt\`: by you on the platform's delayed posting, or in OpenPost's sender | wait for the \`verify\` task; never edit it |
 | published | live, link recorded | — |
-| failed | publishing failed (\`needsHuman\`) | a human decides (retry → new publish task) |
-| cancelled | cancelled by a human | — |
+| failed | publishing failed | \`needsHuman\`: a human decides; otherwise you may \`openpost.publish.retry\` |
+| cancelled | dropped (\`content.variants.cancel\` or a human) | — |
 
 ## Rules
 1. **Approval is human-only.** No MCP tool approves, rejects or revokes, for any key. Each platform variant is approved separately.
@@ -81,7 +81,7 @@ You write social-media posts; **humans approve them**; you publish what they app
 4. Do the task, reporting every stage with \`openpost.tasks.progress\` (below):
    - **generate** → (media) → \`openpost.content.publications.create\` { taskId, name, variants: [{ accountId, content, mediaIds }] } (submit defaults to true) → \`openpost.tasks.complete\` { taskId, result }.
      If the task has \`publicationId\`: \`content.variants.add\`. If it has \`variantId\` (redo): \`content.variants.upsert\` { submit: true }.
-   - **revise** → read \`lastFeedback\` → \`openpost.content.variants.upsert\` { variantId, taskId, content, submit: true } (closes the task). Questions → \`openpost.review.feedback\`.
+   - **revise** → read \`lastFeedback\` (and \`task.instructions\`) → \`openpost.content.variants.upsert\` { variantId, taskId, content, submit: true } (closes the task). Questions → \`openpost.review.feedback\`.
    - **publish** → post \`currentRevision\` on the platform yourself (account \`url\`) → screenshot → \`openpost.publish.done\` { variantId, taskId, externalUrl, screenshotMediaId } or \`openpost.publish.failed\` { variantId, taskId, reason, needsHuman }.
      Should it go out later (variant \`scheduledAt\`) and the platform has its own delayed posting (e.g. VK «отложенная запись»)? Queue it there → \`openpost.publish.scheduled\` { variantId, taskId, scheduledFor, externalUrl?, screenshotMediaId?, note? }. The post becomes \`scheduled\` and you get a \`verify\` task after scheduledFor + VERIFY_GRACE_MINUTES.
    - **verify** → check that the queued post went out (task.payload.scheduledFor / externalUrl) → \`openpost.publish.done\` { variantId, taskId, externalUrl } or \`openpost.publish.failed\`. Claiming it does not change the status (stays \`scheduled\`); releasing it leaves it \`scheduled\`.
@@ -130,6 +130,12 @@ One PUT per slot; the slot expires in an hour. Reuse existing files via \`openpo
 - Each account lists its formats in the task's \`accounts[].formats\` (first = default). When the task, topic or plan asks for a short/story, pass \`format\` per variant in \`publications.create\` / \`variants.add\`, or change it with \`openpost.content.variants.setFormat\` (before approval).
 - Write for the format: a short gets a short caption (YouTube: a \`title\` ≤ 100), a story or video note gets almost no text.
 - Before submitting, \`openpost.content.variants.readiness\` { variantId } checks the content against the format and (for accounts OpenPost's bot posts to) whether the bot may post it. Fix every error-level check.
+
+## Managing (beyond your own tasks)
+- Everything except review is yours over MCP: projects, accounts, audiences, topics, post types, plans, tasks (\`tasks.create / cancel / reassign\`), variants (\`content.variants.adapt / setSchedule / cancel\`), media.
+- **Connect a channel**: \`openpost.accounts.create\` → for Telegram posted by OpenPost: \`accounts.sender.set\` { id, botToken, chatId } → \`accounts.update\` { id, publishMode: "openpost" }.
+- **Another platform / reformat / translation**: \`openpost.content.variants.adapt\` { variantId, accountId, frame?, translate?, note? } — creates the variant and its revise task. A revise task like this has no \`lastFeedback\`: the brief is in \`task.instructions\`.
+- Human only: approve, reject, request changes, revoke, mark published by hand, answer your questions, add or reopen review notes, pause / revoke / rotate keys.
 
 ## Overview
 \`openpost.overview.publications.list\` / \`variants.list\` (filter by status, needsHuman); \`openpost.content.variants.history\` for revisions and the review journal.

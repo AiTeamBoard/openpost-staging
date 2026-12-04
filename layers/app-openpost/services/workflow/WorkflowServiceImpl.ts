@@ -796,6 +796,19 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
   }
 
   /** Agent must hold the (claimed) task; user/system may act on any open task. */
+  /**
+   * Cancel / reassign: any actor of the project, holding the task or not. Except for agents on
+   * `unschedule` (carries out a human's revoke / cancel) and `manual` (a human's to-do).
+   */
+  function assertManageable(actor: Actor, task: AgentTaskModel) {
+    if (!OPEN_TASK.includes(task.status)) {
+      throw new WorkflowError("INVALID_TRANSITION", `Task is ${task.status}`, { status: task.status });
+    }
+    if (actor.type === "agent" && (task.type === "unschedule" || task.type === "manual")) {
+      throw forbidden(`Only a human can cancel or reassign a ${task.type} task`);
+    }
+  }
+
   function assertHolder(actor: Actor, task: AgentTaskModel) {
     if (!OPEN_TASK.includes(task.status)) {
       throw new WorkflowError("INVALID_TRANSITION", `Task is ${task.status}`, { status: task.status });
@@ -811,9 +824,11 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     actor: Actor,
     task: AgentTaskModel,
     values: Record<string, unknown>,
+    /** Cancel / reassign (assertManageable): an agent need not hold the task. */
+    opts: { manage?: boolean } = {},
   ): Promise<void> {
     const where: WhereOptions =
-      actor.type === "agent"
+      actor.type === "agent" && !opts.manage
         ? { id: task.id, status: "claimed", workerId: actor.workerId }
         : { id: task.id, status: { [Op.in]: OPEN_TASK } };
     const [affected] = await AgentTaskModel.update(values, { where, transaction: t });
@@ -1423,11 +1438,11 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     },
 
     async cancelTask(actor, taskId) {
-      assertHuman(actor);
+      assertActor(actor);
       const task = await runTx(async (t) => {
         const task = await loadTask(actor, taskId, t);
-        assertHolder(actor, task);
-        await finishTask(t, actor, task, { status: "cancelled", finishedAt: clock(), lockedUntil: null });
+        assertManageable(actor, task);
+        await finishTask(t, actor, task, { status: "cancelled", finishedAt: clock(), lockedUntil: null }, { manage: true });
         await returnPublishingVariant(t, task, actor, "task cancelled");
         await returnGeneratingVariant(t, task, "task cancelled", true);
         return task;
@@ -1436,15 +1451,15 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     },
 
     async reassignTask(actor, taskId, workerId) {
-      assertHuman(actor);
+      assertActor(actor);
       const task = await runTx(async (t) => {
         const task = await loadTask(actor, taskId, t);
-        assertHolder(actor, task);
-        if (workerId != null) await assertWorkerFor(actor, workerId, t);
+        assertManageable(actor, task);
+        if (workerId != null) await assertAssignable(actor, workerId, t);
         const values: Record<string, unknown> = { assignedWorkerId: workerId ?? null };
         const takeBack = task.status === "claimed" && numOrNull(task.workerId) !== (workerId ?? null);
         if (takeBack) Object.assign(values, { status: "pending", workerId: null, claimedAt: null, lockedUntil: null });
-        await finishTask(t, actor, task, values);
+        await finishTask(t, actor, task, values, { manage: true });
         if (takeBack) {
           await returnPublishingVariant(t, task, actor, "reassigned");
           await returnGeneratingVariant(t, task, "reassigned", false);
@@ -2093,16 +2108,21 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     },
 
     async retryPublish(actor, variantId, opts = {}) {
-      assertHuman(actor);
+      assertActor(actor);
       const variant = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
-        assertCan(variant, "publishing", "user");
+        assertCan(variant, "publishing", actorFields(actor).actorType);
+        // needsHuman = the post may already be out, or only a person can fix it: a human checks first.
+        if (actor.type === "agent" && variant.status !== "failed") throw invalidTransition(variant.status, "publishing", "agent");
+        if (actor.type === "agent" && variant.needsHuman) {
+          throw forbidden("This failure is marked needsHuman: a human has to check the platform before it is retried");
+        }
         if ((await publishModeOf(numOrNull(variant.accountId), t)) === "human") {
           throw validation("Only a person posts to this account: publish it yourself and mark it published with the link", {
             field: "publishMode",
           });
         }
-        if (opts.workerId != null) await assertWorkerFor(actor, opts.workerId, t);
+        if (opts.workerId != null) await assertAssignable(actor, opts.workerId, t);
         await cancelOpenTasks(t, num(variant.id), "superseded by retry", ["publish"]);
         if ((await publishModeOf(numOrNull(variant.accountId), t)) === "openpost") {
           // OpenPost's sender retries now. failed → scheduled is not an edge of VARIANT_TRANSITIONS, so
@@ -2162,10 +2182,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     },
 
     async cancelVariant(actor, variantId, comment) {
-      assertHuman(actor);
+      assertActor(actor);
       const variant = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
-        assertCan(variant, "cancelled", "user");
+        assertCan(variant, "cancelled", actorFields(actor).actorType);
         const left = await leaveScheduled(t, actor, variant, publication, "variant cancelled");
         const cancelled = await cancelOpenTasks(t, num(variant.id), "variant cancelled");
         await move(t, variant, "cancelled", actor, "cancelled", {

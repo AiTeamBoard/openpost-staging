@@ -38,10 +38,18 @@ import {
 } from "../../services/audiences.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { MEDIA_MIME_TYPES, maxBytesFor } from "../../services/media/MediaServiceImpl.js";
-import { hasSender, senderFor, telegramSender } from "../../services/publisher/Publisher.js";
 import { formatsOf } from "../../services/formats.js";
 import { variantReadiness } from "../../services/readiness.js";
-import { telegramCredentialsOf } from "../../services/publisher/telegram.js";
+import {
+  assertNothingInFlight,
+  assertPublishMode,
+  checkAccountSender,
+  clearAccountSender,
+  senderConfigured,
+  setTelegramBot,
+  setTelegramStoriesConnection,
+  storiesConfigured,
+} from "../../services/senderSettings.js";
 import { cronFromSchedule, scheduleFromCron, type PlanSchedule } from "../../services/scheduler/PlanSchedulerImpl.js";
 import { WorkflowError, notFound, type UserActor } from "../../services/workflow/contracts.js";
 import { iso, toTaskDTO } from "../../services/workflow/dto.js";
@@ -180,32 +188,6 @@ function accountFields(input: Record<string, unknown> = {}) {
     publishMode: oneOf(input.publishMode, ACCOUNT_PUBLISH_MODES, "publishMode"),
     ...accountSettingsInput(input),
   });
-}
-
-/** publishMode=openpost only where OpenPost has a sender (Telegram for now). */
-function assertPublishMode(network: string, mode: string | undefined) {
-  if (mode === "openpost" && !hasSender(network)) {
-    throw invalid(`OpenPost can't post to ${network} itself; publishMode openpost is available for: telegram`, { field: "publishMode" });
-  }
-}
-
-/** Only the sender's keys; other credentials (v1 token…) are kept. */
-const SENDER_KEYS = ["botToken", "chatId", "businessConnectionId"];
-
-function credentialsOf(row: AccountModel): Record<string, unknown> {
-  const raw = row.credentials as unknown;
-  if (typeof raw === "string") {
-    try {
-      return JSON.parse(raw) ?? {};
-    } catch {
-      return {};
-    }
-  }
-  return raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : {};
-}
-
-function senderConfigured(row: AccountModel): boolean {
-  return row.socialNetwork === "telegram" ? telegramCredentialsOf(credentialsOf(row)) !== null : false;
 }
 
 /** Account with its credentials, project-checked (the credentials never leave this module). */
@@ -393,14 +375,7 @@ export const configQueries: Record<string, Resolver> = {
     };
   }),
 
-  checkSender: authed(async (actor, args) => {
-    const row = await loadAccountWithCredentials(actor, id(args.accountId, "accountId"));
-    const sender = senderFor(row.socialNetwork);
-    if (!sender) return { ok: false, label: null, error: `OpenPost не умеет публиковать в ${row.socialNetwork} сам.` };
-    if (!senderConfigured(row)) return { ok: false, label: null, error: "Бот не настроен: укажите токен бота и chat id канала." };
-    const result = await sender.check(credentialsOf(row));
-    return result.ok ? { ok: true, label: result.label, error: null } : { ok: false, label: null, error: result.error };
-  }),
+  checkSender: authed(async (actor, args) => checkAccountSender(await loadAccountWithCredentials(actor, id(args.accountId, "accountId")))),
 
   publishReadiness: authed(async (actor, args) => {
     const variantId = id(args.variantId, "variantId");
@@ -487,13 +462,7 @@ export const configMutations: Record<string, Resolver> = {
       assertPublishMode(fields.socialNetwork ?? row.socialNetwork, fields.publishMode ?? row.publishMode);
     }
     if (fields.publishMode !== undefined && fields.publishMode !== row.publishMode) {
-      // A post queued by the agent must not be re-sent by OpenPost (and vice versa).
-      const inFlight = await PostVariantModel.count({ where: { accountId: row.id, status: { [Op.in]: ["scheduled", "publishing"] } } });
-      if (inFlight > 0) {
-        throw new WorkflowError("CONFLICT", `The account has ${inFlight} post(s) scheduled or being published; finish or revoke them before switching who publishes`, {
-          field: "publishMode",
-        });
-      }
+      await assertNothingInFlight(Number(row.id), "switching who publishes", "publishMode");
     }
     const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
     await row.update(fields);
@@ -512,48 +481,22 @@ export const configMutations: Record<string, Resolver> = {
 
   setTelegramSender: authed(async (actor, args) => {
     const row = await loadAccountWithCredentials(actor, id(args.accountId, "accountId"));
-    if (row.socialNetwork !== "telegram") throw invalid("A Telegram bot can only be set on a Telegram account", { field: "accountId" });
     const botToken = str(args.botToken, "botToken", { max: 255 })?.trim() ?? "";
     const chatId = str(args.chatId, "chatId", { max: 128 })?.trim() ?? "";
-    if (!botToken) throw invalid("botToken is required", { field: "botToken" });
-    if (!/^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$/.test(chatId)) {
-      throw invalid("chatId: numeric id (-100…) or @channelusername", { field: "chatId" });
-    }
-    const result = await senderFor("telegram")!.check({ botToken, chatId });
-    if (!result.ok) return { ok: false, label: null, error: result.error };
-    await row.update({ credentials: { ...credentialsOf(row), botToken, chatId } });
-    return { ok: true, label: result.label, error: null };
+    return setTelegramBot(row, botToken, chatId);
   }),
 
   setTelegramStories: authed(async (actor, args) => {
     const row = await loadAccountWithCredentials(actor, id(args.accountId, "accountId"));
-    if (row.socialNetwork !== "telegram") throw invalid("Stories via a bot are only for Telegram accounts", { field: "accountId" });
-    const credentials = credentialsOf(row);
-    if (args.clear === true) {
-      delete credentials.businessConnectionId;
-      await row.update({ credentials });
-      return { ok: true, label: null, error: null };
-    }
-    const c = telegramCredentialsOf(credentials);
-    if (!c) return { ok: false, label: null, error: "Сначала подключите бота: токен и chat id." };
-    const tg = telegramSender();
-    let connectionId = str(args.businessConnectionId, "businessConnectionId", { max: 128, nullable: true })?.trim() || "";
-    if (!connectionId) {
-      const found = await tg.findBusinessConnection(c.botToken);
-      if (!found.ok) return { ok: false, label: null, error: found.error };
-      connectionId = found.id;
-    }
-    const result = await tg.readiness!({ ...credentials, businessConnectionId: connectionId }, "story");
-    if (!result.ok) return { ok: false, label: null, error: result.checks.find((x) => !x.ok)?.text ?? "Подключение не подходит" };
-    await row.update({ credentials: { ...credentials, businessConnectionId: connectionId } });
-    return { ok: true, label: result.label, error: null };
+    return setTelegramStoriesConnection(row, {
+      businessConnectionId: str(args.businessConnectionId, "businessConnectionId", { max: 128, nullable: true }),
+      clear: args.clear === true,
+    });
   }),
 
   clearSender: authed(async (actor, args) => {
     const row = await loadAccountWithCredentials(actor, id(args.accountId, "accountId"));
-    const credentials = credentialsOf(row);
-    for (const key of SENDER_KEYS) delete credentials[key];
-    await row.update({ credentials });
+    await clearAccountSender(row);
     return accountDTO(row);
   }),
 
@@ -717,7 +660,7 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
     }),
     storiesConfigured: authed(async (_actor, _args, a: { id: number }) => {
       const row = await AccountModel.findByPk(a.id, { attributes: ["id", "socialNetwork", "credentials"] });
-      return !!row && row.socialNetwork === "telegram" && !!telegramCredentialsOf(credentialsOf(row))?.businessConnectionId;
+      return !!row && storiesConfigured(row);
     }),
     formats: (a: { socialNetwork: string }) => formatsOf(a.socialNetwork),
     audience: authed(async (_actor, _args, a: { projectId: number; audienceId: number | null }) => {
