@@ -189,7 +189,7 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
     expect((await callError(server, ADMIN_KEY_CALLER, "openpost.tasks.claim")).status).toBe(403);
   });
 
-  it("generate: claim → upload via slot → publications.create with 2 accounts → complete", async () => {
+  it("generate: claim → upload via slot → publications.create with the prototype → complete", async () => {
     // The agent sets up an audience; VK takes its language, the context gives it per account.
     const audience = (await call(server, agent, "openpost.audiences.create", {
       projectId,
@@ -217,9 +217,9 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
     expect(ctx.task).toMatchObject({ id: task.id, type: "generate", status: "claimed", workerId: agentActor.workerId });
     expect(ctx.project.agentPrompt).toBe("Friendly tone");
     expect(ctx.topic?.id).toBe(topicId);
-    expect(ctx.accounts.map((a) => a.id)).toEqual([vkId, tgId]);
+    // Two platforms: the task starts with the first, the prototype.
+    expect(ctx.accounts.map((a) => a.id)).toEqual([vkId]);
     expect(ctx.accounts[0]).toMatchObject({ audience: { id: audience.id, name: "Coffee lovers", description: "Regulars of the café" }, language: "en" });
-    expect(ctx.accounts[1]).toMatchObject({ audience: null, language: null });
 
     const beat = (await call(server, agent, "openpost.tasks.heartbeat", { taskId: task.id })) as { lockedUntil: string };
     expect(new Date(beat.lockedUntil).getTime()).toBeGreaterThan(Date.now());
@@ -248,9 +248,12 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
       name: "Winter menu",
       variants: [
         { accountId: vkId, content: "VK: winter menu is here!", mediaIds: [coverId], note: "long form" },
-        { accountId: tgId, content: "TG: winter menu" },
       ],
     })) as PublicationDTO;
+    // The second platform can't come from the agent before an approval.
+    await callError(server, agent, "openpost.content.variants.add", { publicationId: publication.id, accountId: tgId, content: "TG" });
+    await workflow.addVariant(user, publication.id, tgId, { content: "TG: winter menu" });
+    publication = await workflow.getPublication(user, publication.id);
     expect(publication).toMatchObject({ projectId, topicId, name: "Winter menu" });
     expect(publication.variants).toHaveLength(2);
     vk = publication.variants.find((v) => v.accountId === vkId)!;
@@ -486,6 +489,8 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
       name: "Adapt me",
       variants: [{ accountId: vkId, revision: { content: "Привет", mediaIds: [coverId] } }],
     });
+    // An agent adapts only what a human has approved.
+    await workflow.approve(user, source.variants[0].id, source.variants[0].currentRevisionId!);
     const adapted = (await call(server, agent, "openpost.content.variants.adapt", {
       variantId: source.variants[0].id,
       accountId: tgId,
@@ -512,6 +517,7 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
       name: "Adapt and submit",
       variants: [{ accountId: vkId, revision: { content: "Привет" } }],
     });
+    await workflow.approve(user, full.variants[0].id, full.variants[0].currentRevisionId!);
     const second = (await call(server, agent, "openpost.content.variants.adapt", {
       variantId: full.variants[0].id,
       accountId: tgId,

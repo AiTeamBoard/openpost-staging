@@ -60,7 +60,7 @@ export const tasksTools: IMcpTool[] = [
       "follow it), `topic` (prompt, expectedOutput, formats), `postType` (the kind of post — write every variant as that kind), " +
       "`accounts` (platform, url, postingDescription, audience, language), and for " +
       "revise/publish tasks the `variant`, its `currentRevision` and the reviewer's `lastFeedback`. What to do per type:\n" +
-      "- generate: write one post per account → `openpost.content.publications.create` (taskId, submit defaults to true) " +
+      "- generate: write the post for each of the task's accounts (a new publication holds one: the prototype) → `openpost.content.publications.create` (taskId, submit defaults to true) " +
       "→ `openpost.tasks.complete`. If task.publicationId is set, add the posts to that publication with " +
       "`openpost.content.variants.add`; if task.variantId is set (redo), write a new revision with " +
       "`openpost.content.variants.upsert` (submit:true).\n" +
@@ -383,8 +383,12 @@ export const tasksTools: IMcpTool[] = [
         },
         prototypeAccountId: {
           ...idSchema("Account"),
-          description: "generate only: one of the accounts to make first (the prototype). The task covers only it; the others " +
-            "get their own task once a human approves it.",
+          description: "generate only: which account is made first (default: the first one). A task for several accounts always " +
+            "covers only this prototype; once a human approves it, they choose which others come next.",
+        },
+        variantFormats: {
+          type: "object",
+          description: "Account id → format the human wants there (post, short, video, story, video_note); omit an account to leave it to the writer.",
         },
         topicId: { ...idSchema("Topic"), description: "Topic whose prompt applies." },
         formats: { type: "array", items: { type: "string", enum: [...CONTENT_FORMATS] }, description: "Content formats wanted." },
@@ -416,6 +420,7 @@ export const tasksTools: IMcpTool[] = [
         accountIds,
         topicId: int(p, "topicId", { nullable: true }),
         prototypeAccountId: int(p, "prototypeAccountId", { nullable: true }),
+        variantFormats: objectParam(p, "variantFormats"),
         formats: enumList(p, "formats", CONTENT_FORMATS),
         publicationId: int(p, "publicationId", { nullable: true }),
         variantId: int(p, "variantId", { nullable: true }),

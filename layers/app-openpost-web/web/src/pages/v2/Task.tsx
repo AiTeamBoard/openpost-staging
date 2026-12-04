@@ -1,4 +1,5 @@
 /* 6. Карточка задания (UI-v2 §6). Route /p/:projectId/tasks/:taskId */
+import { formatLabel, normalizeFormat } from "@/v2/formats";
 import * as React from "react";
 import { AlertTriangle, Ban, CheckCheck, ChevronDown, ExternalLink, Link2, RotateCcw, Shuffle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -117,8 +118,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
   const refMedia = Array.isArray(payload.referenceMediaIds) ? (payload.referenceMediaIds as number[]) : [];
   const formats = Array.isArray(payload.formats) ? (payload.formats as string[]) : [];
   const publishAt = typeof payload.publishAt === "string" ? payload.publishAt : null;
-  const prototype = payload.prototype as { restAccountIds?: number[]; releasedTaskId?: number | null } | undefined;
-  const waiting = prototype && prototype.releasedTaskId == null ? (prototype.restAccountIds?.length ?? 0) : 0;
+  const waiting = (payload.prototype as { restAccountIds?: number[] } | undefined)?.restAccountIds?.length ?? 0;
   const stale = isLeaseStale(task, now);
   const workerNames = workerNameMap(workers);
   const currentWorker = workers.find((w) => w.id === (task.workerId ?? task.assignedWorkerId));
@@ -258,10 +258,13 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
             )}
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-muted-foreground">Площадки:</span>
-              {ctx.accounts.length ? ctx.accounts.map((a) => <NetworkBadge key={a.id} network={a.socialNetwork} label={a.name} size="sm" />) : <span>все</span>}
+              {ctx.accounts.length ? ctx.accounts.map((a) => {
+                const format = (payload.variantFormats as Record<string, string> | undefined)?.[a.id];
+                return <NetworkBadge key={a.id} network={a.socialNetwork} label={format ? `${a.name} · ${formatLabel(a.socialNetwork, normalizeFormat(format))}` : a.name} size="sm" />;
+              }) : <span>все</span>}
             </div>
             {waiting > 0 && (
-              <p className="text-muted-foreground">Это прототип. Ещё площадок: {waiting} — задание на них появится, когда вы утвердите прототип.</p>
+              <p className="text-muted-foreground">Это прототип. Ещё площадок: {waiting}. Когда вы его утвердите, на странице публикации выберете, что делать следующим.</p>
             )}
             {ctx.topic && (
               <p>

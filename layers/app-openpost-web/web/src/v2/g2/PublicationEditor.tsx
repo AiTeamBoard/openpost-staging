@@ -2,6 +2,7 @@
  * Screen 8 «Редактор публикации» (UI-v2 §8): variant tabs, editor on the left, mandatory preview on
  * the right (with «Обсуждение» and «История» tabs), ApprovalBar for the active variant at the bottom.
  */
+import { PrototypeNext } from "./PrototypeNext";
 import { audienceGroups } from "@/v2/postTypes";
 import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
@@ -258,7 +259,10 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
     await load({ forceVariant: opts?.forceVariant, select: opts?.select });
     reloadShell();
     if (opts?.success) toast.success(opts.success);
-    if (fromReview && opts?.decided) await goNextInQueue(opts.decided);
+    if (fromReview && opts?.decided) {
+      const prototype = (await fetchPublication(publicationId)).prototype;
+      if (!prototype?.approved || !prototype.waitingAccountIds.length) await goNextInQueue(opts.decided);
+    }
   };
 
   const label = (v: GVariantFull) => v.account?.name ?? networkMeta(networkOf(v)).label;
@@ -329,6 +333,8 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           Площадка
         </Button>
       </div>
+
+      <PrototypeNext publication={pub} accounts={accounts} onStart={(run) => act(run, { success: "Задание создано" })} />
 
       {!variant ? (
         <div className="p-6 text-sm text-muted-foreground">В публикации нет вариантов. Добавьте площадку.</div>

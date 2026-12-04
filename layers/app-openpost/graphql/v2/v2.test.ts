@@ -114,7 +114,7 @@ async function world() {
 }
 
 async function agentPublication(w: Awaited<ReturnType<typeof world>>) {
-  return createWorkflowService().createPublication(w.agent, {
+  return createWorkflowService().createPublication({ type: "user", userId: w.userId, isAdmin: false }, {
     projectId: w.projectId,
     name: "Летнее меню",
     submit: true,
@@ -449,7 +449,7 @@ describe("tasks", () => {
     const card = await ok(w.userId, `query($id: Int!) { task(id: $id) { task { id } project { id } accounts { name } publication { id } events { id } } }`, {
       id: task.id,
     });
-    expect(card.task.accounts.map((a: { name: string }) => a.name)).toEqual(["VK", "TG"]);
+    expect(card.task.accounts.map((a: { name: string }) => a.name)).toEqual(["VK"]); // the prototype
     expect(card.task.publication).toBeNull();
     const cancelled = await ok(w.userId, `mutation($id: Int!) { cancelTask(id: $id) { status } }`, { id: task.id });
     expect(cancelled.cancelTask.status).toBe("cancelled");

@@ -46,12 +46,13 @@ export interface ChoiceAccount {
   isActive?: boolean | null;
   language?: string | null;
   publishMode?: string | null;
+  formats?: string[] | null;
   audience?: { id: number; name: string; language: string | null } | null;
 }
 
 const CHOICES_QUERY = `query PostTypeChoices($projectId: Int!) {
   postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
-  accounts(projectId: $projectId) { id name socialNetwork category isActive language publishMode audience { id name language } }
+  accounts(projectId: $projectId) { id name socialNetwork category isActive language publishMode formats audience { id name language } }
 }`;
 
 /** Post types + the project's accounts for PlatformChooser. */
@@ -195,12 +196,14 @@ export function AudienceFilter({
   );
 }
 
-/** The prototype to send: only one of the selected platforms counts, and only when there are others. */
-export function prototypeInput(prototypeId: number | null, selected: number[]): number | null {
-  return prototypeId != null && selected.length > 1 && selected.includes(prototypeId) ? prototypeId : null;
+/** The prototype among the selected platforms: the picked one, else the first; null with fewer than two. */
+export function prototypeInput(prototypeId: number | null, selected: number[], accounts: ChoiceAccount[]): number | null {
+  const options = accounts.filter((a) => selected.includes(a.id) && a.publishMode !== "human");
+  if (options.length < 2) return null;
+  return (options.find((a) => a.id === prototypeId) ?? options[0]).id;
 }
 
-/** «Прототип»: the platform made first; the others start once it is approved. */
+/** «Прототип»: the platform made first; after its approval the human picks the next ones. */
 export function PrototypeSelect({
   accounts,
   selected,
@@ -213,9 +216,9 @@ export function PrototypeSelect({
   onChange: (accountId: number | null) => void;
 }) {
   const id = React.useId();
-  if (selected.length < 2) return null;
+  const current = prototypeInput(value, selected, accounts);
+  if (current == null) return null;
   const options = accounts.filter((a) => selected.includes(a.id) && a.publishMode !== "human");
-  const current = prototypeInput(value, selected);
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -224,11 +227,10 @@ export function PrototypeSelect({
         </label>
         <select
           id={id}
-          value={current ?? ""}
-          onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
+          value={current}
+          onChange={(e) => onChange(Number(e.target.value))}
           className="h-8 max-w-full rounded-md border border-input bg-background px-2 text-sm"
         >
-          <option value="">Без прототипа — все сразу</option>
           {options.map((a) => (
             <option key={a.id} value={a.id}>
               {a.audience ? `${a.name} · ${audienceLabel(a.audience)}` : a.name}
@@ -236,11 +238,9 @@ export function PrototypeSelect({
           ))}
         </select>
       </div>
-      {current != null && (
-        <p className="text-xs text-muted-foreground">
-          Сначала агент сделает только эту площадку. Остальные ({selected.length - 1}) он начнёт после того, как вы её утвердите.
-        </p>
-      )}
+      <p className="text-xs text-muted-foreground">
+        Сначала делается только эта площадка. Когда вы её утвердите, выберете, какие из остальных ({options.length - 1}) делать следующими.
+      </p>
     </div>
   );
 }

@@ -264,7 +264,7 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     expect(tools).toContain("openpost.tasks.claim");
   });
 
-  it("runPlanNow creates a generate task; the agent turns it into 2 variants in pending_review with media", async () => {
+  it("runPlanNow creates a generate task; the agent makes the prototype, then the platform the user picks", async () => {
     const { runPlanNow } = await gql(`mutation($id: Int!) { runPlanNow(id: $id) { planId taskId task { type status accountIds } } }`, {
       id: ids.plan,
     });
@@ -276,7 +276,23 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     expect(step.outcome.kind).toBe("generated");
     if (step.outcome.kind !== "generated") return;
     ids.publication = step.outcome.publicationId;
-    expect(step.outcome.variantIds).toHaveLength(2);
+    expect(step.outcome.variantIds).toHaveLength(1);
+
+    // The user approves the prototype and picks Dzen; then takes the approval back for the steps below.
+    const prototypeId = step.outcome.variantIds[0];
+    const proto = await gql(`query($id: Int!) { variant(id: $id) { currentRevisionId } }`, { id: prototypeId });
+    await gql(`mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`, {
+      v: prototypeId,
+      r: proto.variant.currentRevisionId,
+    });
+    const state = await gql(`query($id: Int!) { publication(id: $id) { prototype { approved waitingAccountIds } } }`, { id: ids.publication });
+    expect(state.publication.prototype).toEqual({ approved: true, waitingAccountIds: [ids.dzen] });
+    await gql(`mutation($p: Int!, $a: [Int!]!) { continuePrototype(publicationId: $p, accountIds: $a) { id } }`, {
+      p: ids.publication,
+      a: [ids.dzen],
+    });
+    expect(((await agent.step(["generate"])) as StepResult).outcome.kind).toBe("generated");
+    await gql(`mutation($v: Int!) { revokeApproval(variantId: $v) { status } }`, { v: prototypeId });
 
     const { publication } = await gql(`query($id: Int!) { publication(id: $id) { id rollup variants { ${VARIANT_FIELDS} } } }`, {
       id: ids.publication,

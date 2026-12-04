@@ -224,6 +224,17 @@ export interface PublicationDTO {
   scheduledAt: string | null;
   rollup: PublicationRollup;
   variants: VariantDTO[];
+  /** Set by getPublication when the publication started from a prototype. */
+  prototype?: PrototypeState | null;
+}
+
+export interface PrototypeState {
+  accountId: number;
+  approved: boolean;
+  /** Platforms not made and not queued yet: a human picks from them after the approval. */
+  waitingAccountIds: number[];
+  /** Platforms an open task is making. */
+  queuedAccountIds: number[];
 }
 
 export interface TaskDTO {
@@ -327,6 +338,8 @@ export interface TaskContext {
     publishMode: AccountPublishMode;
     /** Formats the platform has (post, short, video, story, video_note); the first is the default. */
     formats: VariantFormat[];
+    /** The format the human chose for this task: use it. null = the agent's choice. */
+    format: VariantFormat | null;
   }>;
   /** revise/publish: the variant, its current revision and the reviewer's last comment. */
   variant: VariantDTO | null;
@@ -354,8 +367,10 @@ export interface CreateTaskInput {
   assignedWorkerId?: number | null;
   planId?: number | null;
   payload?: Record<string, unknown>;
-  /** generate: make this one of `accountIds` first; the rest wait for its approval (services/prototype.ts). */
+  /** generate: which of `accountIds` is made first (default: the first one); see services/prototype.ts. */
   prototypeAccountId?: number | null;
+  /** Account id → the format the human wants there; stored in payload.variantFormats. */
+  variantFormats?: unknown;
 }
 
 export interface CreatePublicationInput {
@@ -476,6 +491,8 @@ export interface WorkflowService {
   createPublication(actor: Actor, input: CreatePublicationInput): Promise<PublicationDTO>;
   getPublication(actor: Actor, publicationId: number): Promise<PublicationDTO>;
   /** Adds variant for another platform to an existing publication. */
+  /** After the prototype is approved: a task for some of the waiting platforms. */
+  continuePrototype(actor: Actor, publicationId: number, accountIds: number[]): Promise<TaskDTO>;
   addVariant(
     actor: Actor,
     publicationId: number,

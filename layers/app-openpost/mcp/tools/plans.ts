@@ -1,3 +1,4 @@
+import { variantFormatsOf } from "../../services/formats.js";
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
@@ -48,6 +49,7 @@ export function planDTO(row: ContentPlanModel) {
     topicId: row.topicId === null || row.topicId === undefined ? null : Number(row.topicId),
     postTypeId: row.postTypeId === null || row.postTypeId === undefined ? null : Number(row.postTypeId),
     excludedAccountIds: toIdArray(row.excludedAccountIds),
+    variantFormats: variantFormatsOf(row.variantFormats),
     prototypeAccountId: row.prototypeAccountId == null ? null : Number(row.prototypeAccountId),
     accountIds: toIdArray(row.accountIds),
     formats: stringArray(row.formats),
@@ -131,7 +133,11 @@ const fieldsSchema = {
   prototypeAccountId: {
     type: ["integer", "null"],
     minimum: 1,
-    description: "The account made first on each run (the prototype); the others wait until a human approves it. null = all at once.",
+    description: "The account made first on each run (the prototype; null = the first one). The others wait until a human approves it and picks them.",
+  },
+  variantFormats: {
+    type: "object",
+    description: "Account id → format wanted there (post, short, video, story, video_note). Replaces the whole map on update.",
   },
   formats: {
     type: "array",
@@ -150,6 +156,7 @@ function fieldsOf(p: Params) {
     postTypeId: int(p, "postTypeId", { nullable: true }),
     excludedAccountIds: intList(p, "excludedAccountIds"),
     prototypeAccountId: int(p, "prototypeAccountId", { nullable: true }),
+    variantFormats: p.variantFormats == null ? undefined : variantFormatsOf(p.variantFormats),
     accountIds: intList(p, "accountIds"),
     formats: enumList(p, "formats", CONTENT_FORMATS),
     isActive: bool(p, "isActive"),

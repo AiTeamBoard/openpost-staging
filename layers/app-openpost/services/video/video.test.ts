@@ -206,7 +206,7 @@ describe("video notes: review → revise → answers", () => {
     const notes = createVideoNotesService({ access });
     const clip = await w.media("video", "same.mp4");
     const other = await w.media("video", "other.mp4");
-    const pub = await workflow.createPublication(w.agent, {
+    const pub = await workflow.createPublication(w.user, {
       projectId: w.projectId,
       name: "Один ролик везде",
       variants: [

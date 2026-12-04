@@ -1,3 +1,4 @@
+import { variantFormatsOf } from "../../services/formats.js";
 import type { AccountModel } from "../../models/Account.js";
 import type { AgentWorkerModel } from "../../models/AgentWorker.js";
 import type { ContentPlanModel } from "../../models/ContentPlan.js";
@@ -94,6 +95,7 @@ export function planDTO(row: ContentPlanModel) {
     topicId: numOrNull(row.topicId),
     postTypeId: numOrNull(row.postTypeId),
     excludedAccountIds: jsonArray(row.excludedAccountIds),
+    variantFormats: variantFormatsOf(row.variantFormats),
     prototypeAccountId: row.prototypeAccountId == null ? null : Number(row.prototypeAccountId),
     accountIds: jsonArray(row.accountIds),
     formats: stringList(row.formats),

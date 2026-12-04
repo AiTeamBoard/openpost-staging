@@ -31,6 +31,7 @@ import {
   type TaskRow,
   type TopicRow,
 } from "./api";
+import { ChannelFormats, channelFormats, type FormatPicks } from "@/v2/channelFormats";
 import { PlatformChooser, PrototypeSelect, prototypeInput, defaultPostType, typeAccountIds, usePlatformChoices, type ChoiceAccount, type PostTypeRow } from "@/v2/postTypes";
 import { AccountMultiSelect, ConfirmDialog, EmptyState, ErrorState, Field, FormatPicker, FormError, LoadingState } from "./ui";
 import { describeSchedule, formatRun, WEEKDAYS } from "./schedule";
@@ -52,6 +53,7 @@ interface PlanDraft {
   accountIds: number[];
   prototypeAccountId: number | null;
   formats: string[];
+  formatPicks: FormatPicks;
 }
 
 function draftFrom(plan: PlanRow | null): PlanDraft {
@@ -69,7 +71,10 @@ function draftFrom(plan: PlanRow | null): PlanDraft {
     postTypeId: plan?.postTypeId ?? null,
     accountIds: plan ? (plan.postTypeId != null ? plan.accounts.map((a) => a.id) : plan.accountIds) : [],
     prototypeAccountId: plan?.prototypeAccountId ?? null,
-    formats: plan?.formats ?? ["text", "image"],
+    // A new plan has no topic yet: nothing is marked until one is chosen.
+    formats: plan?.formats ?? [],
+    // A saved plan keeps exactly what was marked.
+    formatPicks: plan ? Object.fromEntries(plan.accounts.map((a) => [a.id, (plan.variantFormats[a.id] as FormatPicks[number]) ?? null])) : {},
   };
 }
 
@@ -267,7 +272,8 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
   const setTopic = (value: string) => {
     const topicId = value === "none" ? null : Number(value);
     const topic = topics.find((t) => t.id === topicId);
-    setDraft((d) => ({ ...d, topicId, formats: topic && topic.formats.length && d.formats.length === 0 ? topic.formats : d.formats }));
+    // A new topic brings its formats; no topic, nothing marked.
+    setDraft((d) => ({ ...d, topicId, formats: topic?.formats ?? [], formatPicks: {} }));
   };
 
   const toggleDay = (day: number, on: boolean) =>
@@ -278,6 +284,8 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
     draft.brief.trim() &&
     (draft.mode === "custom" ? draft.cron.trim() : /^\d{1,2}:\d{2}$/.test(draft.time)) &&
     (draft.mode !== "weekly" || draft.weekdays.length > 0);
+
+  const topicFormats = topics.find((t) => t.id === draft.topicId)?.formats ?? [];
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -291,8 +299,9 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       brief: draft.brief.trim(),
       topicId: draft.topicId,
       ...platformInput(draft, choices.postTypes, choices.accounts),
-      prototypeAccountId: prototypeInput(draft.prototypeAccountId, draft.accountIds),
+      prototypeAccountId: prototypeInput(draft.prototypeAccountId, draft.accountIds, choices.accounts),
       formats: draft.formats,
+      variantFormats: channelFormats(choices.accounts, draft.accountIds, topicFormats, draft.formatPicks),
       ...(schedule ? { schedule } : { cron: draft.cron.trim() }),
     };
     try {
@@ -525,7 +534,15 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                   </div>
                 </div>
               </Field>
-              <Field label="Форматы">
+              <Field label="Формат по каналам">
+                <ChannelFormats
+                  accounts={choices.accounts}
+                  selected={draft.accountIds}
+                  value={channelFormats(choices.accounts, draft.accountIds, topicFormats, draft.formatPicks)}
+                  onPick={(id, format) => setDraft((d) => ({ ...d, formatPicks: { ...d.formatPicks, [id]: format } }))}
+                />
+              </Field>
+              <Field label="Состав">
                 <FormatPicker idPrefix="plan-format" value={draft.formats} onChange={(v) => set("formats", v)} />
               </Field>
             </fieldset>

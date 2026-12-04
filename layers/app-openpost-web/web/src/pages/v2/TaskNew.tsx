@@ -28,6 +28,7 @@ import {
 } from "@/v2/g3/api";
 import { AccountPicker, FormatPicker, ReferenceUploader, type AccountGroupData } from "@/v2/g3/pickers";
 import { CREATE_TASK } from "@/v2/g3/tasks";
+import { ChannelFormats, channelFormats, type FormatPicks } from "@/v2/channelFormats";
 import { PlatformChooser, PrototypeSelect, prototypeInput, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
 import { CONNECTION_LABELS, ErrorBlock, LoadingBlock, Spinner } from "@/v2/g3/ui";
 
@@ -79,11 +80,12 @@ export default function TaskNewPage(props: V2ServerProps) {
   const [error, setError] = React.useState<string | null>(null);
   const [touched, setTouched] = React.useState(false);
   const formatsTouched = React.useRef(formats.length > 0);
+  const [formatPicks, setFormatPicks] = React.useState<FormatPicks>({});
 
   const topic = state.data?.topics.find((t) => t.id === topicId) ?? null;
   React.useEffect(() => {
     // The topic suggests formats until the user picks their own.
-    if (topic && !formatsTouched.current) setFormats(topic.formats);
+    if (!formatsTouched.current) setFormats(topic?.formats ?? []);
   }, [topic]);
 
   const allAccounts = React.useMemo(() => (state.data?.accountGroups ?? []).flatMap((g) => g.accounts), [state.data]);
@@ -142,8 +144,9 @@ export default function TaskNewPage(props: V2ServerProps) {
           topicId,
           accountIds,
           postTypeId: type === "generate" ? postTypeId : null,
-          prototypeAccountId: type === "generate" ? prototypeInput(prototypeId, accountIds) : null,
+          prototypeAccountId: type === "generate" ? prototypeInput(prototypeId, accountIds, allAccounts) : null,
           formats: formats.length ? formats : null,
+          variantFormats: type === "generate" ? channelFormats(allAccounts, accountIds, topic?.formats ?? [], formatPicks) : null,
           publishAt: when === "at" && publishAt ? new Date(publishAt).toISOString() : null,
           references: references.length ? references : null,
           referenceMediaIds: refs.length ? refs.map((m) => m.id) : null,
@@ -261,12 +264,24 @@ export default function TaskNewPage(props: V2ServerProps) {
               )}
               {type === "generate" && <PrototypeSelect accounts={allAccounts} selected={accountIds} value={prototypeId} onChange={setPrototypeId} />}
               {type === "generate" && accountIds.length === 0 && (
-                <p className="text-xs text-muted-foreground">Не выбрано: агент решит сам по описанию площадок проекта.</p>
+                <p className="text-xs text-muted-foreground">Не выбрано: агент сам выберет одну площадку по описаниям.</p>
               )}
             </fieldset>
 
+            {type === "generate" && (
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Формат по каналам</legend>
+                <ChannelFormats
+                  accounts={allAccounts}
+                  selected={accountIds}
+                  value={channelFormats(allAccounts, accountIds, topic?.formats ?? [], formatPicks)}
+                  onPick={(id, format) => setFormatPicks((p) => ({ ...p, [id]: format }))}
+                />
+              </fieldset>
+            )}
+
             <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">Форматы</legend>
+              <legend className="text-sm font-medium">Состав</legend>
               <FormatPicker
                 value={formats}
                 onChange={(v) => {

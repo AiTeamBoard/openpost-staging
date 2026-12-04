@@ -6,7 +6,6 @@ import { AgentTaskModel } from "../models/AgentTask.js";
 import { AgentWorkerModel } from "../models/AgentWorker.js";
 import type { AgentActor, UserActor } from "./workflow/contracts.js";
 import { createWorkflowService } from "./workflow/WorkflowServiceImpl.js";
-import { prototypeOf } from "./prototype.js";
 
 let db: Awaited<ReturnType<typeof createTestDb>>;
 beforeAll(async () => {
@@ -38,46 +37,70 @@ async function world() {
   return { svc, projectId, vk, tg, user, agent, task };
 }
 
-const rest = (projectId: number) =>
-  AgentTaskModel.findAll({ where: { projectId, type: "generate" }, order: [["id", "ASC"]] }).then((rows) => rows.slice(1));
+const generated = (projectId: number) =>
+  AgentTaskModel.findAll({ where: { projectId, type: "generate" }, order: [["id", "ASC"]] });
 
 describe("prototype", () => {
-  it("holds the other platforms until a human approves it", async () => {
+  it("starts with one platform; a human picks the next ones after approving it", async () => {
     const { svc, projectId, vk, tg, user, agent, task } = await world();
     expect(task.accountIds).toEqual([vk]);
     await svc.claimTask(agent, { projectId });
 
     await expect(svc.completeTask(agent, task.id)).rejects.toThrow(/taskId/);
     const both = [vk, tg].map((accountId) => ({ accountId, revision: { content: "x" } }));
-    await expect(svc.createPublication(agent, { projectId, name: "Анонс", taskId: task.id, variants: both })).rejects.toThrow(/prototype/);
+    await expect(svc.createPublication(agent, { projectId, name: "Анонс", taskId: task.id, variants: both })).rejects.toThrow(/one platform/);
+    await expect(svc.createPublication(agent, { projectId, name: "Анонс", variants: both })).rejects.toThrow(/one platform/);
 
     const pub = await svc.createPublication(agent, { projectId, name: "Анонс", taskId: task.id, variants: [both[0]] });
-    await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).rejects.toThrow(/not approved/);
+    await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).rejects.toThrow(/approved/);
     await svc.completeTask(agent, task.id);
-    expect(await rest(projectId)).toHaveLength(0);
+    await expect(svc.continuePrototype(user, pub.id, [tg])).rejects.toThrow(/not approved/);
 
     const proto = pub.variants[0];
     await svc.approve(user, proto.id, proto.currentRevisionId!);
-    const [next] = await rest(projectId);
-    expect(next.accountIds).toEqual([tg]);
-    expect(Number(next.publicationId)).toBe(pub.id);
-    expect(next.instructions).toContain("Расскажи о версии");
-    expect(prototypeOf(next.payload)).toBeNull();
+    // Approval alone starts nothing.
+    expect(await generated(projectId)).toHaveLength(1);
+    expect((await svc.getPublication(user, pub.id)).prototype).toMatchObject({ approved: true, waitingAccountIds: [tg] });
+    await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).rejects.toThrow(/not chosen/);
 
-    // Revoked before anyone took the rest: it is taken back, and comes again with the next approval.
+    const next = await svc.continuePrototype(user, pub.id, [tg]);
+    expect(next.accountIds).toEqual([tg]);
+    expect(next.publicationId).toBe(pub.id);
+    expect(next.instructions).toContain("Расскажи о версии");
+    expect((await svc.getPublication(user, pub.id)).prototype).toMatchObject({ waitingAccountIds: [], queuedAccountIds: [tg] });
+    await expect(svc.continuePrototype(user, pub.id, [tg])).rejects.toThrow(/Not waiting/);
+
+    // Revoked before anyone took it: the task is taken back and the platform waits again.
     await svc.revokeApproval(user, proto.id);
-    await next.reload();
-    expect(next.status).toBe("cancelled");
-    await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).rejects.toThrow(/not approved/);
+    expect((await generated(projectId)).map((r) => r.status)).toEqual(["done", "cancelled"]);
+    await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).rejects.toThrow(/approved/);
     await svc.approve(user, proto.id, proto.currentRevisionId!);
-    expect((await rest(projectId)).map((r) => r.status)).toEqual(["cancelled", "pending"]);
+    await svc.continuePrototype(user, pub.id, [tg]);
     await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).resolves.toMatchObject({ accountId: tg });
   });
 
-  it("must be one of the task's accounts", async () => {
+  it("is the first account unless named, and must be one of them", async () => {
     const { svc, projectId, vk, tg, user } = await world();
+    const task = await svc.createTask(user, { projectId, type: "generate", title: "t", accountIds: [tg, vk] });
+    expect(task.accountIds).toEqual([tg]);
     await expect(
       svc.createTask(user, { projectId, type: "generate", title: "t", accountIds: [vk], prototypeAccountId: tg }),
     ).rejects.toThrow(/one of/);
+  });
+
+  it("keeps the human's format per platform", async () => {
+    const { svc, projectId, vk, tg, user, agent } = await world();
+    const create = (variantFormats: unknown) =>
+      svc.createTask(user, { projectId, type: "generate", title: "t", accountIds: [vk, tg], variantFormats });
+    await expect(create({ [vk]: "video_note" })).rejects.toThrow(/no video_note/);
+    const task = await create({ [vk]: "story", [tg]: "short" });
+    const publish = (format?: "post") =>
+      svc.createPublication(agent, { projectId, name: "p", taskId: task.id, variants: [{ accountId: vk, revision: { content: "x" }, format }] });
+    await expect(publish("post")).rejects.toThrow(/chose the story/);
+    const pub = await publish();
+    expect(pub.variants[0].format).toBe("story");
+    await svc.approve(user, pub.variants[0].id, pub.variants[0].currentRevisionId!);
+    await svc.continuePrototype(user, pub.id, [tg]);
+    await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).resolves.toMatchObject({ format: "short" });
   });
 });

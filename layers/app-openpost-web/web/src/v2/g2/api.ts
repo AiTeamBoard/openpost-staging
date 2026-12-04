@@ -218,6 +218,7 @@ export interface GPublication {
   scheduledAt: string | null;
   rollup: string;
   variants: GVariantFull[];
+  prototype?: { accountId: number; approved: boolean; waitingAccountIds: number[]; queuedAccountIds: number[] } | null;
 }
 
 export interface GQueueGroup {
@@ -309,7 +310,7 @@ export function fetchWorkers() {
 export function fetchPublication(id: number) {
   return graphqlRequest<{ publication: GPublication }>(
     `query G2Publication($id: Int!) {
-      publication(id: $id) { id projectId name topicId topic { id name color } scheduledAt rollup variants { ${VARIANT_FULL} } }
+      publication(id: $id) { id projectId name topicId topic { id name color } scheduledAt rollup prototype { accountId approved waitingAccountIds queuedAccountIds } variants { ${VARIANT_FULL} } }
     }`,
     { id },
   ).then((d) => d.publication);
@@ -499,4 +500,13 @@ export function fromLocalInput(value: string): string | null {
 export function numParam(v: unknown): number | null {
   const n = Number(Array.isArray(v) ? v[0] : v);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+export function continuePrototype(publicationId: number, accountIds: number[]) {
+  return graphqlRequest<{ continuePrototype: { id: number } }>(
+    `mutation G2ContinuePrototype($publicationId: Int!, $accountIds: [Int!]!) {
+      continuePrototype(publicationId: $publicationId, accountIds: $accountIds) { id }
+    }`,
+    { publicationId, accountIds },
+  );
 }

@@ -241,6 +241,23 @@ export const contentTools: IMcpTool[] = [
   }),
 
   defineTool({
+    name: "openpost.content.publications.continue",
+    group: GROUP,
+    description:
+      "After a human approved the prototype (publications.get → prototype.approved): create the `generate` task for some of " +
+      "prototype.waitingAccountIds. Which platforms come next is the human's choice: call it only when they told you.",
+    inputSchema: {
+      type: "object",
+      properties: { publicationId: idSchema("Publication"), accountIds: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1 } },
+      required: ["publicationId", "accountIds"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").continuePrototype(actor, int(p, "publicationId", { required: true })!, intList(p, "accountIds") ?? []);
+    },
+  }),
+
+  defineTool({
     name: "openpost.content.variants.add",
     group: GROUP,
     description:

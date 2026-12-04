@@ -57,7 +57,7 @@ async function world(opts: { admin?: boolean } = {}) {
 
 /** A publication with VK + Telegram variants in pending_review (revision #1 each). */
 async function pendingPublication(svc: WorkflowService, w: Awaited<ReturnType<typeof world>>, extra: { scheduledAt?: Date } = {}) {
-  const pub = await svc.createPublication(w.agent, {
+  const pub = await svc.createPublication(w.user, {
     projectId: w.projectId,
     name: "Новое меню",
     topicId: w.topicId,
@@ -104,17 +104,17 @@ describe("WorkflowService: happy path", () => {
     expect(ctx?.task.attempt).toBe(1);
     expect(ctx?.project.agentPrompt).toBe("Пиши дружелюбно");
     expect(ctx?.topic?.name).toBe("Анонс");
-    expect(ctx?.accounts.map((a) => a.id).sort()).toEqual([w.vkId, w.tgId].sort());
+    // Two platforms: the task starts with the first, the prototype.
+    expect(ctx?.accounts.map((a) => a.id)).toEqual([w.vkId]);
 
-    const pub = await svc.createPublication(w.agent, {
+    const first = await svc.createPublication(w.agent, {
       projectId: w.projectId,
       name: "Новое меню",
       taskId: gen.id,
-      variants: [
-        { accountId: w.vkId, revision: { content: "VK v1" } },
-        { accountId: w.tgId, revision: { content: "TG v1" } },
-      ],
+      variants: [{ accountId: w.vkId, revision: { content: "VK v1" } }],
     });
+    await svc.addVariant(w.user, first.id, w.tgId, { content: "TG v1" });
+    const pub = await svc.getPublication(w.agent, first.id);
     expect(pub.rollup).toBe("in_progress");
     expect(pub.variants.map((v) => v.status)).toEqual(["pending_review", "pending_review"]);
     expect(pub.variants.every((v) => v.currentRevisionNumber === 1)).toBe(true);

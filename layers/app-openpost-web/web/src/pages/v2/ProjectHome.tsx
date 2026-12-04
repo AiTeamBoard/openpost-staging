@@ -32,6 +32,7 @@ import {
 } from "@/v2/g3/api";
 import { FailureActions } from "@/v2/g3/FailureActions";
 import type { AccountGroupData } from "@/v2/g3/pickers";
+import { channelFormats } from "@/v2/channelFormats";
 import { PlatformChooser, PrototypeSelect, prototypeInput, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
 import { CREATE_TASK } from "@/v2/g3/tasks";
 import { EmptyBlock, ErrorBlock, LoadingBlock, NOTIFICATION_KIND_LABELS, Section, Spinner } from "@/v2/g3/ui";
@@ -410,9 +411,10 @@ function QuickTask({
           instructions: text.trim(),
           accountIds,
           postTypeId,
-          prototypeAccountId: prototypeInput(prototypeId, accountIds),
+          prototypeAccountId: prototypeInput(prototypeId, accountIds, accounts),
           topicId: topic ? topic.id : null,
           formats: topic?.formats.length ? topic.formats : null,
+          variantFormats: channelFormats(accounts, accountIds, topic?.formats ?? [], {}),
         },
       });
       navigate(routes.task(projectId, r.createTask.id));

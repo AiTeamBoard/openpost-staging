@@ -29,8 +29,7 @@ import {
   type GQueueGroup,
   type GTopic,
   type GVariant,
-  type GVariantFull,
-} from "./api";
+  type GVariantFull, fetchPublication } from "./api";
 import { VideoReview } from "./video/VideoReview";
 import { G2Page, useReloadShell } from "./G2Page";
 import { EmptyState, ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
@@ -548,7 +547,12 @@ function QuickReview({
         networkLabel={name}
         hotkeys
         openNotes={openNotes}
-        onApprove={({ variantId, expectedRevisionId }) => decide(() => mutations.approve(variantId, expectedRevisionId), `${name}: утверждено`)}
+        onApprove={async ({ variantId, expectedRevisionId }) => {
+          await decide(() => mutations.approve(variantId, expectedRevisionId), `${name}: утверждено`);
+          // A prototype: go and choose which platforms come next.
+          const prototype = (await fetchPublication(v.publicationId).catch(() => null))?.prototype;
+          if (prototype?.approved && prototype.waitingAccountIds.length) window.location.assign(editorHref(projectId, v));
+        }}
         onRequestChanges={({ variantId, comment }) => decide(() => mutations.requestChanges(variantId, comment), `${name}: отправлено на доработку`)}
         onReject={({ variantId, comment, redo }) =>
           decide(() => mutations.reject(variantId, comment, redo), redo ? `${name}: отклонено, агент сделает заново` : `${name}: отклонено`)

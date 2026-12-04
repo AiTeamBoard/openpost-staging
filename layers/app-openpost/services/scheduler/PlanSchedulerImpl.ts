@@ -1,3 +1,4 @@
+import { variantFormatsOf } from "../formats.js";
 import { PostTypeModel } from "../../models/PostType.js";
 import { planAccountIds, postTypeSnapshot } from "../postTypes.js";
 import { Cron } from "croner";
@@ -292,13 +293,12 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       title: `${plan.name} — ${formatInTz(at, timezone)}`,
       instructions: plan.brief,
       accountIds,
-      // A prototype that is gone or switched off still holds the rest back: the first account takes its place.
-      prototypeAccountId:
-        plan.prototypeAccountId == null
-          ? null
-          : accountIds.includes(Number(plan.prototypeAccountId))
-            ? Number(plan.prototypeAccountId)
-            : accountIds[0],
+      // A prototype that is gone or switched off: the first platform takes its place.
+      prototypeAccountId: accountIds.includes(Number(plan.prototypeAccountId)) ? Number(plan.prototypeAccountId) : null,
+      // Only the accounts of this run: the post type may have changed since the plan was saved.
+      variantFormats: Object.fromEntries(
+        Object.entries(variantFormatsOf(plan.variantFormats)).filter(([id]) => accountIds.includes(Number(id))),
+      ),
       topicId: topic ? topic.id : null,
       formats,
       planId: plan.id,

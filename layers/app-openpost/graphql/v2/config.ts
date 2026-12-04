@@ -1,3 +1,4 @@
+import { variantFormatsOf } from "../../services/formats.js";
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
@@ -251,6 +252,7 @@ function planFields(input: Record<string, unknown> = {}) {
     excludedAccountIds: ids(input.excludedAccountIds, "excludedAccountIds"),
     accountIds: ids(input.accountIds, "accountIds"),
     prototypeAccountId: optId(input.prototypeAccountId, "prototypeAccountId"),
+    variantFormats: input.variantFormats == null ? undefined : variantFormatsOf(input.variantFormats),
     formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
   });
 }

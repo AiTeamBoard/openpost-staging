@@ -52,9 +52,14 @@ export class ContentPlanModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false, field: "excluded_account_ids" })
   declare excludedAccountIds: number[];
 
-  /** The account made first on each run; the rest wait for its approval. null = all at once. */
+  /** The account made first on each run (null = the first one); see services/prototype.ts. */
   @Column({ type: DataType.BIGINT, allowNull: true, field: "prototype_account_id" })
   declare prototypeAccountId: number | null;
+
+  /** Account id → VariantFormat the plan asks for there. */
+  @Default({})
+  @Column({ type: DataType.JSON, allowNull: false, field: "variant_formats" })
+  declare variantFormats: Record<string, string>;
 
   /** ContentFormat[] */
   @Default([])

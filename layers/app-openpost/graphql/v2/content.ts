@@ -391,6 +391,7 @@ export const contentMutations: Record<string, Resolver> = {
       accountIds: ids(input.accountIds, "accountIds") ?? [],
       topicId: optId(input.topicId, "topicId") ?? null,
       prototypeAccountId: optId(input.prototypeAccountId, "prototypeAccountId") ?? null,
+      variantFormats: input.variantFormats ?? null,
       formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
       runAt: date(input.runAt, "runAt") ?? undefined,
       assignedWorkerId: optId(input.assignedWorkerId, "assignedWorkerId") ?? null,
@@ -400,6 +401,10 @@ export const contentMutations: Record<string, Resolver> = {
     };
     return wf().createTask(actor, task);
   }),
+
+  continuePrototype: authed((actor, args) =>
+    wf().continuePrototype(actor, id(args.publicationId, "publicationId"), ids(args.accountIds, "accountIds") ?? []),
+  ),
 
   cancelTask: authed((actor, args) => wf().cancelTask(actor, id(args.id))),
   answerTaskQuestion: authed((actor, args) => {

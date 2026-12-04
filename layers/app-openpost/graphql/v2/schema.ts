@@ -258,8 +258,10 @@ type ContentPlan {
   postTypeId: Int
   postType: PostType
   excludedAccountIds: [Int!]!
-  "The platform made first on each run; the others wait for its approval. null = all at once."
+  "The platform made first on each run (null = the first one); after its approval a human picks the next ones."
   prototypeAccountId: Int
+  "Account id → variant format the plan asks for there."
+  variantFormats: JSON!
   accountIds: [Int!]!
   "Effective platforms (from the post type when bound)."
   accounts: [Account!]!
@@ -286,6 +288,7 @@ input ContentPlanInput {
   postTypeId: Int
   excludedAccountIds: [Int!]
   prototypeAccountId: Int
+  variantFormats: JSON
   accountIds: [Int!]
   formats: [String!]
 }
@@ -465,6 +468,8 @@ type TaskContext {
 
 "«Новое задание». type defaults to generate; title defaults to the start of instructions."
 input CreateTaskInput {
+  "Account id → variant format (post, short, video, story, video_note) the human wants there."
+  variantFormats: JSON
   projectId: Int!
   type: String
   title: String
@@ -472,7 +477,7 @@ input CreateTaskInput {
   accountIds: [Int!]
   "The post type the platforms came from; stored in payload.postType for the agent."
   postTypeId: Int
-  "generate: one of accountIds to make first; the others get their own task once it is approved (payload.prototype)."
+  "generate: which of accountIds is made first (null = the first one); the others wait (payload.prototype)."
   prototypeAccountId: Int
   topicId: Int
   formats: [String!]
@@ -607,6 +612,15 @@ type Publication {
   "draft | in_progress | approved (all live variants approved/publishing/scheduled) | partially_published | published | needs_help | rejected"
   rollup: String!
   variants: [Variant!]!
+  "Only from publication(id): set when it started from a prototype."
+  prototype: PublicationPrototype
+}
+
+type PublicationPrototype {
+  accountId: Int!
+  approved: Boolean!
+  waitingAccountIds: [Int!]!
+  queuedAccountIds: [Int!]!
 }
 
 type PublicationPage {
@@ -962,6 +976,8 @@ extend type Mutation {
   runPlanNow(id: Int!): PlanRunResult!
 
   createTask(input: CreateTaskInput!): Task!
+  "After the prototype is approved: a task for some of its waiting platforms."
+  continuePrototype(publicationId: Int!, accountIds: [Int!]!): Task!
   cancelTask(id: Int!): Task!
   "workerId null = anyone may take it."
   reassignTask(id: Int!, workerId: Int): Task!

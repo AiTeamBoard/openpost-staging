@@ -234,6 +234,7 @@ export interface PlanRow {
   postType: { id: number; name: string } | null;
   excludedAccountIds: number[];
   prototypeAccountId: number | null;
+  variantFormats: Record<string, string>;
   accountIds: number[];
   /** Effective platforms (from the post type when bound). */
   accounts: Array<{ id: number; name: string; socialNetwork: string }>;
@@ -244,7 +245,7 @@ export interface PlanRow {
 }
 
 export const PLAN_FIELDS = `id projectId name isActive cron schedule { frequency time weekdays monthDay } brief topicId
-  topic { id name color } postTypeId postType { id name } excludedAccountIds prototypeAccountId accountIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
+  topic { id name color } postTypeId postType { id name } excludedAccountIds prototypeAccountId variantFormats accountIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
 
 export interface WorkerRow {
   id: number;

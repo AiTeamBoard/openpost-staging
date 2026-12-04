@@ -54,7 +54,7 @@ async function world() {
 type W = Awaited<ReturnType<typeof world>>;
 
 async function approvedPair(svc: WorkflowService, w: W, scheduledAt?: Date) {
-  const pub = await svc.createPublication(w.agent, {
+  const pub = await svc.createPublication(w.user, {
     projectId: w.projectId,
     name: "Анонс",
     scheduledAt: scheduledAt ?? null,

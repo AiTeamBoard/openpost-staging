@@ -98,6 +98,13 @@ export function formatFor(network: string, value: unknown, field = "format"): Va
   return value;
 }
 
+/** The human's per-account choice of format (`payload.variantFormats`, a plan's `variantFormats`). */
+export function variantFormatsOf(value: unknown): Record<string, VariantFormat> {
+  const raw = typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).filter((e): e is [string, VariantFormat] => isVariantFormat(e[1])));
+}
+
 /** What the agent reads about a format (MCP descriptions, task context). */
 export const FORMAT_GUIDE =
   "Variant `format`: post = a regular feed post; short = one vertical 9:16 video with a short caption " +
