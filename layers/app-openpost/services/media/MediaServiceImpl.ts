@@ -27,6 +27,8 @@ export const MEDIA_MIME_TYPES: Record<string, { ext: string; kind: MediaKind }> 
   "image/png": { ext: "png", kind: "image" },
   "image/webp": { ext: "webp", kind: "image" },
   "image/gif": { ext: "gif", kind: "image" },
+  // May carry scripts: GET /media/:id serves it sandboxed (routes/media.ts).
+  "image/svg+xml": { ext: "svg", kind: "image" },
   "video/mp4": { ext: "mp4", kind: "video" },
   "video/webm": { ext: "webm", kind: "video" },
   "video/quicktime": { ext: "mov", kind: "video" },

@@ -66,6 +66,8 @@ function bodyOf(req: Request): PassThrough {
   return pass;
 }
 
+const SVG_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+
 /** Single `bytes=` range → {start,end} (inclusive); "none" when absent/multi/malformed; "unsatisfiable". */
 export function parseRange(header: string | undefined, size: number): { start: number; end: number } | "none" | "unsatisfiable" {
   if (!header) return "none";
@@ -124,6 +126,8 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
       res.setHeader("Accept-Ranges", "bytes");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Type", dto.mimeType);
+      // An SVG opened by its link is a document on our origin: no scripts, no requests, no access to the session.
+      if (dto.mimeType === "image/svg+xml") res.setHeader("Content-Security-Policy", SVG_CSP);
       // ?download=1 → «Скачать оригинал»: the browser saves the file instead of playing it.
       const disposition = req.query.download ? "attachment" : "inline";
       res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(dto.name)}`);

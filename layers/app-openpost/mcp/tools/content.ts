@@ -401,7 +401,7 @@ export const contentTools: IMcpTool[] = [
       "-H \"Content-Type: image/png\" --data-binary @cover.png https://<host>/api/agent/v1/uploads/42`. " +
       "Max `maxBytes`, valid until `expiresAt`, one PUT per slot. After the PUT answers 200, use `mediaId` in " +
       "`mediaIds` (publications.create / variants.upsert / media.attach) or as a publish screenshot. " +
-      "Allowed: image/jpeg, image/png, image/webp, image/gif, video/mp4, video/webm, video/quicktime, application/pdf.",
+      "Allowed: image/jpeg, image/png, image/webp, image/gif, image/svg+xml, video/mp4, video/webm, video/quicktime, application/pdf.",
     inputSchema: {
       type: "object",
       properties: {

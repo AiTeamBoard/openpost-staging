@@ -142,7 +142,7 @@ describe("MediaService + router", () => {
 
   it("rejects MIME types outside the whitelist", async () => {
     await expectCode(media.createUploadSlot(agent, { projectId: mine, name: "x.exe", mimeType: "application/x-msdownload" }), "VALIDATION");
-    await expectCode(media.upload(user, { projectId: mine, name: "x.svg", mimeType: "image/svg+xml", body: bytes(10) }), "VALIDATION");
+    await expectCode(media.upload(user, { projectId: mine, name: "x.html", mimeType: "text/html", body: bytes(10) }), "VALIDATION");
     await expectCode(media.createUploadSlot(agent, { projectId: mine, name: "big.png", mimeType: "image/png", size: 21 * 1024 * 1024 }), "VALIDATION");
   });
 
@@ -314,6 +314,16 @@ describe("MediaService + router", () => {
 
       const cached = await fetch(`${base}/media/${slot.mediaId}`, { headers: { authorization: "Bearer user-token", "if-none-match": etag } });
       expect(cached.status).toBe(304);
+    });
+
+    it("serves an SVG sandboxed, so scripts in it never run on our origin", async () => {
+      const dto = await media.upload(user, { projectId: mine, name: "logo.svg", mimeType: "image/svg+xml", body: bytes(64) });
+      expect(dto).toMatchObject({ kind: "image", mimeType: "image/svg+xml" });
+      const res = await fetch(`${base}/media/${dto.id}`, { headers: { authorization: "Bearer user-token" } });
+      expect(res.headers.get("content-type")).toBe("image/svg+xml");
+      expect(res.headers.get("content-security-policy")).toMatch(/^sandbox; default-src 'none'/);
+      await res.arrayBuffer();
+      await media.remove(user, dto.id);
     });
 
     it("maps errors: 404, 403, 400, 413", async () => {

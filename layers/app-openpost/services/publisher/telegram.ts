@@ -211,7 +211,7 @@ export function explainTelegramError(e: unknown, stage: "token" | "chat" | "send
 }
 
 function mediaType(kind: string, mimeType: string): "photo" | "video" | "document" {
-  if (kind === "image" || mimeType.startsWith("image/")) return mimeType === "image/gif" ? "document" : "photo";
+  if (kind === "image" || mimeType.startsWith("image/")) return mimeType === "image/gif" || mimeType === "image/svg+xml" ? "document" : "photo";
   if (kind === "video" || mimeType.startsWith("video/")) return "video";
   return "document";
 }
