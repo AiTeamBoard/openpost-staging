@@ -29,6 +29,7 @@ import {
 } from "../../services/postTypes.js";
 import { PostTypeModel } from "../../models/PostType.js";
 import { AudienceModel } from "../../models/Audience.js";
+import { chunkIdsInput } from "../../services/chunks.js";
 import {
   accountAudienceInput,
   audienceDTO,
@@ -252,6 +253,7 @@ function planFields(input: Record<string, unknown> = {}) {
     excludedAccountIds: ids(input.excludedAccountIds, "excludedAccountIds"),
     accountIds: ids(input.accountIds, "accountIds"),
     prototypeAccountId: optId(input.prototypeAccountId, "prototypeAccountId"),
+    chunkIds: ids(input.chunkIds, "chunkIds"),
     variantFormats: input.variantFormats == null ? undefined : variantFormatsOf(input.variantFormats),
     formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
   });
@@ -259,10 +261,11 @@ function planFields(input: Record<string, unknown> = {}) {
 
 async function assertPlanReferences(
   projectId: number,
-  fields: { accountIds?: number[]; topicId?: number | null; postTypeId?: number | null; prototypeAccountId?: number | null },
+  fields: { accountIds?: number[]; topicId?: number | null; postTypeId?: number | null; prototypeAccountId?: number | null; chunkIds?: number[] },
 ) {
-  const { accountIds, topicId, postTypeId, prototypeAccountId } = fields;
+  const { accountIds, topicId, postTypeId, prototypeAccountId, chunkIds } = fields;
   await assertAccountsInProject(projectId, accountIds);
+  await chunkIdsInput(projectId, chunkIds);
   if (prototypeAccountId != null) await assertAccountsInProject(projectId, [prototypeAccountId], "prototypeAccountId");
   if (postTypeId != null) await findPostType(projectId, postTypeId);
   if (topicId != null) {

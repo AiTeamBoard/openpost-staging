@@ -19,6 +19,7 @@ import {
 import { TOO_LARGE } from "./LocalDiskStorage.js";
 import { avMetaOf } from "../video/processor.js";
 import { VideoNoteModel } from "../../models/VideoNote.js";
+import { ChunkModel, ChunkVersionModel } from "../../models/Chunk.js";
 
 /** Whitelisted MIME types → file extension and kind. */
 export const MEDIA_MIME_TYPES: Record<string, { ext: string; kind: MediaKind }> = {
@@ -38,7 +39,12 @@ export const MEDIA_MIME_TYPES: Record<string, { ext: string; kind: MediaKind }> 
   "audio/ogg": { ext: "ogg", kind: "audio" },
   "audio/webm": { ext: "weba", kind: "audio" },
   "application/pdf": { ext: "pdf", kind: "other" },
+  // Project templates for chunks (services/chunks.ts): big, so they get the video limit.
+  "application/zip": { ext: "zip", kind: "other" },
+  "application/x-zip-compressed": { ext: "zip", kind: "other" },
 };
+
+const ARCHIVE_MIMES = new Set(["application/zip", "application/x-zip-compressed"]);
 
 export const UPLOAD_SLOT_TTL_MS = 60 * 60 * 1000;
 /**
@@ -58,9 +64,9 @@ function envNumber(name: string, fallback: number): number {
   return Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
-/** Max bytes for a kind; read at call time so env changes apply. Audio shares the video limit, `other` (pdf) the image one. */
-export function maxBytesFor(kind: MediaKind): number {
-  return kind === "video" || kind === "audio"
+/** Max bytes for a kind; read at call time so env changes apply. Audio and zip archives share the video limit, other `other` (pdf) the image one. */
+export function maxBytesFor(kind: MediaKind, mime?: string | null): number {
+  return kind === "video" || kind === "audio" || ARCHIVE_MIMES.has(normalizeMime(mime))
     ? envNumber("MEDIA_MAX_VIDEO_MB", ENV_DEFAULTS.MEDIA_MAX_VIDEO_MB) * MB
     : envNumber("MEDIA_MAX_IMAGE_MB", ENV_DEFAULTS.MEDIA_MAX_IMAGE_MB) * MB;
 }
@@ -169,7 +175,7 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       await access.assertProject(actor, input.projectId);
       const { mime, ext, kind } = resolveMime(input.mimeType);
       const name = cleanName(input.name);
-      const maxBytes = maxBytesFor(kind);
+      const maxBytes = maxBytesFor(kind, mime);
       if (input.size != null && (!Number.isFinite(input.size) || input.size < 0)) {
         throw new WorkflowError("VALIDATION", "size must be a non-negative number");
       }
@@ -214,7 +220,7 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       try {
         const ext = MEDIA_MIME_TYPES[row.mimeType]?.ext ?? "bin";
         // A fresh path per attempt: a failed attempt's leftovers never collide with the next one.
-        const maxBytes = Math.min(upload.maxBytes ?? Infinity, maxBytesFor(row.kind));
+        const maxBytes = Math.min(upload.maxBytes ?? Infinity, maxBytesFor(row.kind, row.mimeType));
         stored = await storage.put(newStoragePath(Number(row.projectId), ext), body, { maxBytes });
         const { upload: _drop, ...restMeta } = (row.metadata ?? {}) as Record<string, unknown>;
         const [count] = await MediaFileModel.update(
@@ -235,7 +241,7 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       await access.assertProject(actor, input.projectId);
       const { mime, ext, kind } = resolveMime(input.mimeType);
       const name = cleanName(input.name);
-      const stored = await storage.put(newStoragePath(input.projectId, ext), input.body, { maxBytes: maxBytesFor(kind) });
+      const stored = await storage.put(newStoragePath(input.projectId, ext), input.body, { maxBytes: maxBytesFor(kind, mime) });
       try {
         const row = await MediaFileModel.create({
           projectId: input.projectId,
@@ -293,6 +299,12 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
 }
 
 async function isMediaInUse(mediaId: number, projectId: number): Promise<boolean> {
+  // A file of any chunk version: tasks pinned to that version still need it.
+  const chunkVersions = await ChunkVersionModel.findAll({
+    attributes: ["mediaIds"],
+    include: [{ model: ChunkModel, as: "chunk", attributes: [], where: { projectId }, required: true }],
+  });
+  if (chunkVersions.some((v) => Array.isArray(v.mediaIds) && v.mediaIds.some((x) => Number(x) === mediaId))) return true;
   const inProject = {
     model: PublicationModel,
     as: "publication",

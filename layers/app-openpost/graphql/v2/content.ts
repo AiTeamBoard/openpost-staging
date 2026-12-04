@@ -390,6 +390,8 @@ export const contentMutations: Record<string, Resolver> = {
       instructions,
       accountIds: ids(input.accountIds, "accountIds") ?? [],
       topicId: optId(input.topicId, "topicId") ?? null,
+      chunkIds: ids(input.chunkIds, "chunkIds") ?? null,
+      chunkNotes: (input.chunkNotes as Record<string, string> | null | undefined) ?? null,
       prototypeAccountId: optId(input.prototypeAccountId, "prototypeAccountId") ?? null,
       variantFormats: input.variantFormats ?? null,
       formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
@@ -424,7 +426,9 @@ export const contentMutations: Record<string, Resolver> = {
   ),
   requestChanges: authed((actor, args) =>
     // Empty comment: allowed when the variant has open video notes (the service checks).
-    wf().requestChanges(actor, id(args.variantId, "variantId"), str(args.comment, "comment", { nullable: true })?.trim() ?? ""),
+    wf().requestChanges(actor, id(args.variantId, "variantId"), str(args.comment, "comment", { nullable: true })?.trim() ?? "", {
+      chunks: args.chunks ?? undefined,
+    }),
   ),
   rejectVariant: authed((actor, args) =>
     wf().reject(actor, id(args.variantId, "variantId"), {

@@ -12,7 +12,8 @@ Never put the key in a URL, a file or the log. Full guide: `openpost.help.workfl
 
 1. `openpost.tasks.claim` → `null`? Wait 1–5 minutes and claim again.
 2. Read the context: `task`, `project.agentPrompt`, `topic`, `postType`, `accounts[]` (audience — who reads it, write
-   for them; language — the audience's; timezone, postTime, publishMode), `variant` / `currentRevision` / `lastFeedback` / `videoNotes`, and **`reporting`**.
+   for them; language — the audience's; timezone, postTime, publishMode), `variant` / `currentRevision` / `lastFeedback` / `videoNotes`,
+   **`chunks` + `chunkRules`** (the project's ready pieces for this task) and **`reporting`**.
 3. **Plan, at once** — `openpost.tasks.plan { taskId, message, stages: [{ key, title }] }`.
    Start from `reporting.suggestedStages` and fit it to the real job. Titles in the user's language.
    - video: Разобрать задание → Сценарий → Озвучка → Видеоряд → Монтаж → Рендер → Загрузка → На проверку
@@ -29,6 +30,21 @@ Never put the key in a URL, a file or the log. Full guide: `openpost.help.workfl
    (video: upsert → `video.notes.resolve` for every note → `review.submit`); `publish` → `publish.done` / `scheduled` / `failed`.
    Can't do it → `tasks.release`. Broken → `tasks.fail { error, retry }`.
 6. Back to 1.
+
+## Chunks: the project's ready pieces
+
+`generate` and `update_listing` tasks carry `chunks`: prompts, fixed texts, links, logos, stickers, music, intro/outro clips,
+project templates (zip). Each is pinned to a `version`; follow `chunkRules`.
+- `required: true` → use it in every variant it is for (`forAccountIds`; null = all of the task's). `false` → when it fits.
+- `prompt` → follow it. `text` / `link` → insert exactly as given, never shorten links. `logo` / `image` / `sticker` → place the file
+  as `usage` says, never redraw it. `audio` / `video` → insert as `usage` says (intro, outro, background).
+- `template` → download the zip (`media[].url`, your key), unpack a **fresh copy** into a new folder for every task, work there,
+  never edit the original.
+- A chunk with a `note` was attached by the reviewer (a `revise` task after «На доработку»): the note is part of the edit
+  («вставь перебивку в конец», «логотип на обложку») — do it with that chunk's files and say what you did.
+- In the revision `note`, list the chunks you used and where; a required one you could not use — say why.
+- Change a chunk only when a human asks: `openpost.chunks.addVersion { id, text?, usage?, mediaIds?, note }` (new tasks get it).
+  An idea for a better template → `openpost.tasks.ask`. `openpost.chunks.forTask { taskId }` returns the task's chunks again.
 
 ## Questions to the human: only through OpenPost
 
@@ -54,7 +70,7 @@ Could not do something? Decline that note with the reason and send `tasks.progre
 
 ## Managing: everything except review
 
-You can set up and run a project over MCP: accounts, audiences, topics, post types, plans, tasks, variants, media.
+You can set up and run a project over MCP: accounts, audiences, topics, post types, chunks, plans, tasks, variants, media.
 - Connect a Telegram channel: `accounts.create` → `accounts.sender.set { id, botToken, chatId }` → `accounts.update { id, publishMode: "openpost" }`.
 - Another platform, reformat or translation: `content.variants.adapt { variantId, accountId, frame?, translate?, note? }`.
 - `tasks.cancel` / `tasks.reassign`, `content.variants.cancel` / `setSchedule`, `publish.retry` (not when `needsHuman`).

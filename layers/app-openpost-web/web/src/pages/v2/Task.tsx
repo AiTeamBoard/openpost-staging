@@ -37,6 +37,7 @@ import {
   SourceBadge,
 } from "@/v2/g3/tasks";
 import { FeedbackReportView } from "@/v2/g3/FeedbackReport";
+import { TASK_CHUNK_FIELDS, TaskChunkList, type TaskChunkRow } from "@/v2/chunks";
 import { QUESTION_FIELDS, QuestionCard, type GTaskQuestion } from "@/v2/g3/Questions";
 import { TASK_LOG_FIELDS, TaskAlertBadge, TaskLog, TaskProgressPanel, taskAlert, useNow, type GTaskLogEntry } from "@/v2/g3/TaskProgress";
 import { CONNECTION_LABELS, ConfirmDialog, EmptyBlock, ErrorBlock, FORMAT_LABELS, LoadingBlock, Section, Spinner } from "@/v2/g3/ui";
@@ -54,6 +55,7 @@ const QUERY = `query G3Task($id: Int!) {
     events { ${EVENT_FIELDS} }
     log { ${TASK_LOG_FIELDS} }
     questions { ${QUESTION_FIELDS} }
+    chunks { ${TASK_CHUNK_FIELDS} }
   }
   workers { ${WORKER_FIELDS} }
 }`;
@@ -84,6 +86,7 @@ interface Ctx {
   events: GReviewEvent[];
   log: GTaskLogEntry[];
   questions: GTaskQuestion[];
+  chunks: TaskChunkRow[];
 }
 
 export default function TaskPage(props: V2ServerProps) {
@@ -323,6 +326,12 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
             </Collapsible>
           </div>
         </Section>
+
+        {ctx.chunks.length > 0 && (
+          <Section title="Чанки" count={ctx.chunks.length}>
+            <TaskChunkList projectId={task.projectId} chunks={ctx.chunks} accounts={ctx.accounts} />
+          </Section>
+        )}
 
         {/* result */}
         <Section title="Результат">

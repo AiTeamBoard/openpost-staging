@@ -36,6 +36,7 @@ import type { VideoNoteDTO } from "../video/notes.js";
 import type { TaskLogKind, TaskLogLevel } from "../../models/AgentTaskLog.js";
 import type { QuestionAnswer, QuestionOption, QuestionStatus } from "../../models/AgentTaskQuestion.js";
 import type { ProgressInput, ReportingInstructions, TaskProgress } from "./progress.js";
+import type { TaskChunk } from "../chunks.js";
 
 // ---- actors ------------------------------------------------------------------------------
 
@@ -351,6 +352,10 @@ export interface TaskContext {
   reporting: ReportingInstructions;
   /** Questions asked on this task (any attempt) with the human's answers. */
   questions: TaskQuestionDTO[];
+  /** Chunks («Чанки», services/chunks.ts) pinned to this task: ready pieces to use — see `chunkRules`. */
+  chunks: TaskChunk[];
+  /** How to use `chunks`; null when there are none. */
+  chunkRules: string | null;
 }
 
 export interface CreateTaskInput {
@@ -371,6 +376,10 @@ export interface CreateTaskInput {
   prototypeAccountId?: number | null;
   /** Account id → the format the human wants there; stored in payload.variantFormats. */
   variantFormats?: unknown;
+  /** Chunks to attach on top of the ones matched by their bindings (payload.chunkIds); see services/chunks.ts. */
+  chunkIds?: number[] | null;
+  /** chunkId → what to do with it in this task (payload.chunkNotes); keys must be in chunkIds. */
+  chunkNotes?: Record<string, string> | null;
 }
 
 export interface CreatePublicationInput {
@@ -521,7 +530,8 @@ export interface WorkflowService {
    * Human only. Creates a revise task for this variant only. The comment is required unless the
    * variant has open video notes: they go into the task (instructions + payload.videoNoteIds).
    */
-  requestChanges(actor: UserActor, variantId: number, comment: string): Promise<VariantDTO>;
+  /** `chunks`: chunks to use in the rework, each with what to do with it (services/chunks.ts ChunkRequest). */
+  requestChanges(actor: UserActor, variantId: number, comment: string, opts?: { chunks?: unknown }): Promise<VariantDTO>;
   /** Human only. redo=true → new generate task for this platform. */
   reject(actor: UserActor, variantId: number, opts?: { comment?: string; redo?: boolean }): Promise<VariantDTO>;
   /** Human only, before publish: approved → pending_review, cancels the open publish task. */

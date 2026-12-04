@@ -58,7 +58,8 @@ export const tasksTools: IMcpTool[] = [
       "Take the next due task from the queue (a lease; returns null when there is nothing to do — wait and retry later). " +
       "Returns the TaskContext: `task` (type, instructions, accountIds, payload, lockedUntil), `project` (agentPrompt — " +
       "follow it), `topic` (prompt, expectedOutput, formats), `postType` (the kind of post — write every variant as that kind), " +
-      "`accounts` (platform, url, postingDescription, audience, language), and for " +
+      "`accounts` (platform, url, postingDescription, audience, language), `chunks` (the project's ready pieces pinned to " +
+      "this task — prompts, fixed texts, links, logos, templates; `required` ones must be used, follow `chunkRules`), and for " +
       "revise/publish tasks the `variant`, its `currentRevision` and the reviewer's `lastFeedback`. What to do per type:\n" +
       "- generate: write the post for each of the task's accounts (a new publication holds one: the prototype) → `openpost.content.publications.create` (taskId, submit defaults to true) " +
       "→ `openpost.tasks.complete`. If task.publicationId is set, add the posts to that publication with " +
@@ -391,6 +392,16 @@ export const tasksTools: IMcpTool[] = [
           description: "Account id → format the human wants there (post, short, video, story, video_note); omit an account to leave it to the writer.",
         },
         topicId: { ...idSchema("Topic"), description: "Topic whose prompt applies." },
+        chunkIds: {
+          type: "array",
+          items: { type: "integer", minimum: 1 },
+          description: "generate / update_listing: chunks (openpost.chunks) to attach on top of the auto ones that match. " +
+            "The task pins their current versions; see the context's `chunks`. Any other type gets only these.",
+        },
+        chunkNotes: {
+          type: "object",
+          description: "Chunk id → what to do with that chunk in this task («вставь перебивку в конец»). Keys must be in chunkIds.",
+        },
         formats: { type: "array", items: { type: "string", enum: [...CONTENT_FORMATS] }, description: "Content formats wanted." },
         publicationId: { ...idSchema("Publication"), description: "Existing publication the task is about." },
         variantId: { ...idSchema("Variant"), description: "Existing variant the task is about (revise/publish)." },
@@ -419,6 +430,8 @@ export const tasksTools: IMcpTool[] = [
         instructions: str(p, "instructions", { nullable: true }),
         accountIds,
         topicId: int(p, "topicId", { nullable: true }),
+        chunkIds: intList(p, "chunkIds"),
+        chunkNotes: objectParam(p, "chunkNotes") as Record<string, string> | undefined,
         prototypeAccountId: int(p, "prototypeAccountId", { nullable: true }),
         variantFormats: objectParam(p, "variantFormats"),
         formats: enumList(p, "formats", CONTENT_FORMATS),

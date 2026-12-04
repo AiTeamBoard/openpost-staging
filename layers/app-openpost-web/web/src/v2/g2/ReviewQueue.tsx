@@ -553,7 +553,8 @@ function QuickReview({
           const prototype = (await fetchPublication(v.publicationId).catch(() => null))?.prototype;
           if (prototype?.approved && prototype.waitingAccountIds.length) window.location.assign(editorHref(projectId, v));
         }}
-        onRequestChanges={({ variantId, comment }) => decide(() => mutations.requestChanges(variantId, comment), `${name}: отправлено на доработку`)}
+        projectId={projectId}
+        onRequestChanges={({ variantId, comment, chunks }) => decide(() => mutations.requestChanges(variantId, comment, chunks), `${name}: отправлено на доработку`)}
         onReject={({ variantId, comment, redo }) =>
           decide(() => mutations.reject(variantId, comment, redo), redo ? `${name}: отклонено, агент сделает заново` : `${name}: отклонено`)
         }

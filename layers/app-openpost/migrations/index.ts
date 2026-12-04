@@ -14,6 +14,7 @@ import { down as downV13, up as upV13 } from "./umzug/1765600000000_v13_task_que
 import { down as downV14, up as upV14 } from "./umzug/1765700000000_v14_audiences.js";
 import { down as downV15, up as upV15 } from "./umzug/1765800000000_v15_plan_prototype.js";
 import { down as downV16, up as upV16 } from "./umzug/1765900000000_v16_plan_variant_formats.js";
+import { down as downV17, up as upV17 } from "./umzug/1766000000000_v17_chunks.js";
 
 /**
  * The layer's schema. A model change needs a new migration here: ORM_ALTER=false, so nothing
@@ -35,4 +36,5 @@ export const migrations: Migration[] = [
   { name: "v14_audiences", timestamp: 1765700000000, up: upV14, down: downV14 },
   { name: "v15_plan_prototype", timestamp: 1765800000000, up: upV15, down: downV15 },
   { name: "v16_plan_variant_formats", timestamp: 1765900000000, up: upV16, down: downV16 },
+  { name: "v17_chunks", timestamp: 1766000000000, up: upV17, down: downV17 },
 ];

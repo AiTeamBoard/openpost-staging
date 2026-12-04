@@ -32,6 +32,8 @@ import { createProjectAccess } from "./access.js";
 import { normalizeRevisionVideo } from "../video/revisionVideo.js";
 import { notesOfVariant, openNotesBrief, visibleWhere } from "../video/notes.js";
 import { normalizeFeedbackReport } from "./feedback.js";
+import { ChunkModel } from "../../models/Chunk.js";
+import { CHUNK_RULES, CHUNK_TASK_TYPES, chunkIdsInput, chunkNotesOf, chunkRequestsInput, pickChunks, pinsOf, resolvePins } from "../chunks.js";
 import { applyProgress, isVideoTask, normalizeProgressInput, notesMedia, parseProgress, reportingInstructions } from "./progress.js";
 import {
   ENV_DEFAULTS,
@@ -533,6 +535,27 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     },
   ): Promise<AgentTaskModel> {
     const f = actorFields(actor);
+    let payload = fields.payload ?? {};
+    const explicitChunkIds = jsonArray(payload.chunkIds);
+    // New content gets the auto chunks too; any other task only the chunks a human named for it.
+    if (CHUNK_TASK_TYPES.includes(fields.type) || explicitChunkIds.length) {
+      // Pin the versions now: a later edit of a chunk must not change a task already queued.
+      const postType = jsonObject(payload.postType);
+      const chunks = await pickChunks(
+        fields.projectId,
+        {
+          topicId: numOrNull(payload.topicId),
+          postTypeId: numOrNull(postType.id),
+          accountIds: fields.accountIds ?? [],
+          explicitIds: explicitChunkIds,
+          keep: pinsOf(payload.chunks),
+          notes: chunkNotesOf(payload.chunkNotes),
+          explicitOnly: !CHUNK_TASK_TYPES.includes(fields.type),
+        },
+        t,
+      );
+      payload = { ...payload, chunks };
+    }
     const task = await AgentTaskModel.create(
       {
         projectId: fields.projectId,
@@ -544,7 +567,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         publicationId: fields.publicationId ?? null,
         variantId: fields.variantId ?? null,
         accountIds: fields.accountIds ?? [],
-        payload: fields.payload ?? {},
+        payload,
         runAt: fields.runAt ?? clock(),
         assignedWorkerId: fields.assignedWorkerId ?? null,
         attempt: 0,
@@ -1107,6 +1130,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     let lastFeedback: string | null = null;
     if (variant) lastFeedback = await lastFeedbackOf(num(variant.id));
     if (!lastFeedback && task.type === "revise") lastFeedback = task.instructions ?? null;
+    const chunks = await resolvePins(pinsOf(payload.chunks));
     const videoNotes = variant ? await notesOfVariant(num(variant.id), ["open"], jsonArray(payload.videoNoteIds)) : [];
 
     return {
@@ -1149,6 +1173,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       // Open edits + the ones this task was given (another platform's task may have answered a shared one).
       videoNotes,
       questions: await questionsOf(num(task.id)),
+      chunks,
+      chunkRules: chunks.length ? CHUNK_RULES : null,
       // With review notes, what they are on decides (a cover on a YouTube variant is still a picture).
       reporting: reportingInstructions(
         task.type,
@@ -1256,6 +1282,18 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.topicId != null) payload.topicId = Number(input.topicId);
       if (input.formats) payload.formats = input.formats;
       delete payload.prototype; // only prototypeAccountId sets it
+      delete payload.chunks; // pinned by insertTask
+      delete payload.chunkIds; // only the validated input sets it
+      delete payload.chunkNotes; // only the validated input sets it
+      const chunkIds = await chunkIdsInput(projectId, input.chunkIds ?? undefined);
+      if (chunkIds?.length) payload.chunkIds = chunkIds;
+      if (input.chunkNotes != null) {
+        if (typeof input.chunkNotes !== "object" || Array.isArray(input.chunkNotes)) throw validation("chunkNotes must be an object", { field: "chunkNotes" });
+        const notes = chunkNotesOf(input.chunkNotes);
+        const stray = Object.keys(notes).filter((k) => !chunkIds?.includes(Number(k)));
+        if (stray.length) throw validation(`chunkNotes: ${stray.join(", ")} not in chunkIds`, { field: "chunkNotes" });
+        if (Object.keys(notes).length) payload.chunkNotes = notes;
+      }
       delete payload.variantFormats; // only the validated input sets it
       if (input.variantFormats != null) {
         const chosenFormats = await variantFormatsInput(input.variantFormats, accountIds);
@@ -2042,11 +2080,22 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       return variantDTO(variant);
     },
 
-    async requestChanges(actor, variantId, comment) {
+    async requestChanges(actor, variantId, comment, opts = {}) {
       assertHuman(actor);
       const given = typeof comment === "string" ? comment.trim() : "";
-      // Without a comment there must be open video edits to send (checked again inside the transaction).
-      if (!given && !(await VideoNoteModel.count({ where: { [Op.and]: [await visibleWhere(variantId), { status: "open" }] } }))) {
+      // Chunks to use in the rework, each with what to do with it.
+      const projectOf = opts.chunks != null ? (await loadVariant(actor, variantId)).publication.projectId : null;
+      const requested = projectOf != null ? await chunkRequestsInput(num(projectOf), opts.chunks) : undefined;
+      const chunkIds = requested?.chunkIds ?? [];
+      const chunkNames = chunkIds.length
+        ? new Map((await ChunkModel.findAll({ where: { id: { [Op.in]: chunkIds } }, attributes: ["id", "name"] })).map((c) => [num(c.id), c.name]))
+        : new Map<number, string>();
+      const chunkText = chunkIds.length
+        ? "Используй чанки (они в `chunks` задания, у каждого `note` — что сделать):\n" +
+          chunkIds.map((id) => `- «${chunkNames.get(id) ?? `#${id}`}»${requested!.chunkNotes[String(id)] ? `: ${requested!.chunkNotes[String(id)]}` : ""}`).join("\n")
+        : null;
+      // Without a comment or chunks there must be open video edits to send (checked again inside the transaction).
+      if (!given && !chunkIds.length && !(await VideoNoteModel.count({ where: { [Op.and]: [await visibleWhere(variantId), { status: "open" }] } }))) {
         nonEmpty(comment, "comment");
       }
       const variant = await runTx(async (t) => {
@@ -2056,14 +2105,14 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         /** One variant → revise task with its open video edits (they are optional when there is a comment). */
         const sendTo = async (target: PostVariantModel, extra: { sharedFrom?: string } = {}) => {
           const notes = await openNotesBrief(num(target.id), t);
-          const text = given || (notes.ids.length ? null : nonEmpty(comment, "comment"));
+          const text = given || (notes.ids.length || chunkText ? null : nonEmpty(comment, "comment"));
           await cancelOpenTasks(t, num(target.id), "superseded by change request");
           const intro = extra.sharedFrom ? `Общие правки видео, отправлены вместе с вариантом «${extra.sharedFrom}».` : null;
           const task = await insertTask(t, actor, {
             projectId: num(publication.projectId),
             type: "revise",
             title: `Доработка: ${publication.name} — ${await accountName(numOrNull(target.accountId), t)}`,
-            instructions: [intro, text, notes.text].filter(Boolean).join("\n\n"),
+            instructions: [intro, text, chunkText, notes.text].filter(Boolean).join("\n\n"),
             publicationId: num(publication.id),
             variantId: num(target.id),
             accountIds: target.accountId == null ? [] : [num(target.accountId)],
@@ -2071,12 +2120,18 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
               revisionId: numOrNull(target.currentRevisionId),
               topicId: numOrNull(publication.rubricId),
               ...(notes.ids.length ? { videoNoteIds: notes.ids } : {}),
+              ...(chunkIds.length ? { chunkIds, chunkNotes: requested!.chunkNotes } : {}),
             },
           });
+          const chunksData = chunkIds.length
+            ? { chunks: chunkIds.map((id) => ({ chunkId: id, name: chunkNames.get(id) ?? null, note: requested!.chunkNotes[String(id)] ?? null })) }
+            : {};
+          const data = { ...(notes.ids.length ? { videoNoteIds: notes.ids, ...(extra.sharedFrom ? { sharedWith: num(variant.id) } : {}) } : {}), ...chunksData };
           await move(t, target, "changes_requested", actor, "changes_requested", {
-            comment: text ?? `Правки на видео: ${notes.ids.length}`,
+            // The journal shows the chunks too (data.chunks has them by id).
+            comment: [text, chunkText].filter(Boolean).join("\n\n") || `Правки на видео: ${notes.ids.length}`,
             taskId: num(task.id),
-            data: notes.ids.length ? { videoNoteIds: notes.ids, ...(extra.sharedFrom ? { sharedWith: num(variant.id) } : {}) } : undefined,
+            data: Object.keys(data).length ? data : undefined,
           });
           return notes;
         };

@@ -28,6 +28,7 @@ import {
 } from "@/v2/g3/api";
 import { AccountPicker, FormatPicker, ReferenceUploader, type AccountGroupData } from "@/v2/g3/pickers";
 import { CREATE_TASK } from "@/v2/g3/tasks";
+import { ChunkPicker } from "@/v2/chunks";
 import { ChannelFormats, channelFormats, type FormatPicks } from "@/v2/channelFormats";
 import { PlatformChooser, PrototypeSelect, prototypeInput, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
 import { CONNECTION_LABELS, ErrorBlock, LoadingBlock, Spinner } from "@/v2/g3/ui";
@@ -67,6 +68,7 @@ export default function TaskNewPage(props: V2ServerProps) {
   const [postTypeId, setPostTypeId] = React.useState<number | null>(qInt(q, "postTypeId"));
   const [prototypeId, setPrototypeId] = React.useState<number | null>(null);
   const [formats, setFormats] = React.useState<string[]>(qList(q, "formats"));
+  const [chunkIds, setChunkIds] = React.useState<number[]>([]);
   // Without a prefill the project's default post type picks the platforms.
   const typesApplied = React.useRef(qList(q, "accountIds").length > 0 || qInt(q, "postTypeId") != null);
   const [when, setWhen] = React.useState<"asap" | "at">("asap");
@@ -146,6 +148,7 @@ export default function TaskNewPage(props: V2ServerProps) {
           postTypeId: type === "generate" ? postTypeId : null,
           prototypeAccountId: type === "generate" ? prototypeInput(prototypeId, accountIds, allAccounts) : null,
           formats: formats.length ? formats : null,
+          chunkIds: chunkIds.length ? chunkIds : null,
           variantFormats: type === "generate" ? channelFormats(allAccounts, accountIds, topic?.formats ?? [], formatPicks) : null,
           publishAt: when === "at" && publishAt ? new Date(publishAt).toISOString() : null,
           references: references.length ? references : null,
@@ -279,6 +282,25 @@ export default function TaskNewPage(props: V2ServerProps) {
                 />
               </fieldset>
             )}
+
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Чанки</legend>
+              <ChunkPicker
+                projectId={projectId}
+                value={chunkIds}
+                onChange={setChunkIds}
+                target={{
+                  accountIds:
+                    type === "generate" && accountIds.length > 1
+                      ? [prototypeId != null && accountIds.includes(prototypeId) ? prototypeId : accountIds[0]]
+                      : accountIds,
+                  topicId,
+                  postTypeId: type === "generate" ? postTypeId : null,
+                }}
+                accountNames={Object.fromEntries(allAccounts.map((a) => [a.id, a.name]))}
+                note={type === "generate" && accountIds.length > 1 ? "Для прототипа; следующие площадки получат и свои чанки." : undefined}
+              />
+            </fieldset>
 
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium">Состав</legend>

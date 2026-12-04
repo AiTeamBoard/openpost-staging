@@ -3,6 +3,7 @@
  * into a cron on the server (PlanScheduleInput); «Свой cron» sends the cron itself.
  */
 import * as React from "react";
+import { ChunkPicker } from "@/v2/chunks";
 import { ArrowLeft, CalendarClock, ExternalLink, Loader2, Play, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,6 +53,7 @@ interface PlanDraft {
   /** Selected platforms (with a post type: its platforms minus the skipped ones). */
   accountIds: number[];
   prototypeAccountId: number | null;
+  chunkIds: number[];
   formats: string[];
   formatPicks: FormatPicks;
 }
@@ -71,6 +73,7 @@ function draftFrom(plan: PlanRow | null): PlanDraft {
     postTypeId: plan?.postTypeId ?? null,
     accountIds: plan ? (plan.postTypeId != null ? plan.accounts.map((a) => a.id) : plan.accountIds) : [],
     prototypeAccountId: plan?.prototypeAccountId ?? null,
+    chunkIds: plan?.chunkIds ?? [],
     // A new plan has no topic yet: nothing is marked until one is chosen.
     formats: plan?.formats ?? [],
     // A saved plan keeps exactly what was marked.
@@ -300,6 +303,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       topicId: draft.topicId,
       ...platformInput(draft, choices.postTypes, choices.accounts),
       prototypeAccountId: prototypeInput(draft.prototypeAccountId, draft.accountIds, choices.accounts),
+      chunkIds: draft.chunkIds,
       formats: draft.formats,
       variantFormats: channelFormats(choices.accounts, draft.accountIds, topicFormats, draft.formatPicks),
       ...(schedule ? { schedule } : { cron: draft.cron.trim() }),
@@ -540,6 +544,20 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                   selected={draft.accountIds}
                   value={channelFormats(choices.accounts, draft.accountIds, topicFormats, draft.formatPicks)}
                   onPick={(id, format) => setDraft((d) => ({ ...d, formatPicks: { ...d.formatPicks, [id]: format } }))}
+                />
+              </Field>
+              <Field label="Чанки" hint="Заготовки проекта для каждого запуска: логотипы, ссылки, шаблоны, промпты. Чанки с привязками подключаются сами.">
+                <ChunkPicker
+                  projectId={projectId}
+                  value={draft.chunkIds}
+                  onChange={(v) => set("chunkIds", v)}
+                  target={{
+                    accountIds: draft.accountIds.length ? [(draft.prototypeAccountId != null && draft.accountIds.includes(draft.prototypeAccountId) ? draft.prototypeAccountId : draft.accountIds[0])] : [],
+                    topicId: draft.topicId,
+                    postTypeId: draft.postTypeId,
+                  }}
+                  accountNames={Object.fromEntries(choices.accounts.map((a) => [a.id, a.name]))}
+                  note={draft.accountIds.length > 1 ? "Для прототипа; следующие площадки получат и свои чанки." : undefined}
                 />
               </Field>
               <Field label="Состав">

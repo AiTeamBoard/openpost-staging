@@ -16,6 +16,7 @@ import {
 import type { VariantDTO, VariantStatus } from "@/v2/types";
 import { formatLongDateTime, isPast } from "@/v2/format";
 import { VariantStatusBadge } from "../status/StatusBadges";
+import { ChunkRequestEditor, chunkRequestsInput, type ChunkRequestDraft } from "@/v2/chunks";
 
 type MaybePromise = void | Promise<unknown>;
 
@@ -37,7 +38,9 @@ export interface ApprovalBarProps {
   /** Approve the CURRENT revision; `expectedRevisionId` = variant.currentRevisionId at render time. */
   onApprove?: (p: { variantId: number; expectedRevisionId: number }) => MaybePromise;
   /** Comment is required (non-empty, trimmed) unless there are open video notes (then it may be ""). */
-  onRequestChanges?: (p: { variantId: number; comment: string }) => MaybePromise;
+  onRequestChanges?: (p: { variantId: number; comment: string; chunks?: Array<{ chunkId: number; note: string | null }> }) => MaybePromise;
+  /** With it, «На доработку» can attach the project's chunks with what to do with each. */
+  projectId?: number;
   /** Video review: open timecoded notes. They go to the agent with «На доработку»; approving asks first. */
   openNotes?: number;
   /** redo = «Сделать заново»: a new generate task for this platform. */
@@ -90,8 +93,10 @@ export function ApprovalBar({
   onSaveAndApprove,
   onSubmitForReview,
   openNotes = 0,
+  projectId,
   className,
 }: ApprovalBarProps) {
+  const [chunks, setChunks] = React.useState<ChunkRequestDraft[]>([]);
   const [pending, setPending] = React.useState<Action | null>(null);
   const [dialog, setDialog] = React.useState<DialogKind>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -123,6 +128,7 @@ export function ApprovalBar({
   const openDialog = (kind: DialogKind) => {
     setError(null);
     setComment("");
+    setChunks([]);
     setRedo(false);
     setCommentTouched(false);
     setDialog(kind);
@@ -192,7 +198,7 @@ export function ApprovalBar({
   }, [hotkeys, dialog, onApprove, onRequestChanges, canRequestChanges, busy]);
 
   const spinner = (a: Action) => (pending === a ? <Loader2 className="animate-spin" aria-hidden /> : null);
-  const commentMissing = comment.trim().length === 0 && openNotes === 0;
+  const commentMissing = comment.trim().length === 0 && openNotes === 0 && chunks.length === 0;
   const notesWord = plural(openNotes, "правка", "правки", "правок");
   const scheduleText = formatLongDateTime(variant.scheduledAt);
 
@@ -304,7 +310,9 @@ export function ApprovalBar({
               e.preventDefault();
               setCommentTouched(true);
               if (commentMissing || !onRequestChanges) return;
-              void run("changes", () => onRequestChanges({ variantId: variant.id, comment: comment.trim() }));
+              void run("changes", () =>
+                onRequestChanges({ variantId: variant.id, comment: comment.trim(), ...(chunks.length ? { chunks: chunkRequestsInput(chunks) } : {}) }),
+              );
             }}
           >
             <DialogHeader>
@@ -316,13 +324,13 @@ export function ApprovalBar({
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-1.5">
-              <Label htmlFor={`changes-comment-${variant.id}`}>Комментарий {openNotes > 0 ? "(необязательно)" : "(обязательно)"}</Label>
+              <Label htmlFor={`changes-comment-${variant.id}`}>Комментарий {openNotes > 0 || chunks.length > 0 ? "(необязательно)" : "(обязательно)"}</Label>
               <Textarea
                 id={`changes-comment-${variant.id}`}
                 autoFocus
                 rows={4}
                 value={comment}
-                required={openNotes === 0}
+                required={openNotes === 0 && chunks.length === 0}
                 aria-invalid={commentTouched && commentMissing}
                 aria-describedby={commentTouched && commentMissing ? `changes-err-${variant.id}` : undefined}
                 placeholder="Например: короче, без эмодзи, добавить цену"
@@ -335,6 +343,7 @@ export function ApprovalBar({
                 </p>
               )}
             </div>
+            {projectId != null && <ChunkRequestEditor projectId={projectId} value={chunks} onChange={setChunks} />}
             {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>

@@ -13,6 +13,7 @@ export type ShellSection =
   | "plans"
   | "accounts"
   | "topics"
+  | "chunks"
   | "agents"
   | "settings";
 
@@ -33,6 +34,7 @@ export const routes = {
   plans: (projectId: Id) => `/p/${projectId}/plans`,
   accounts: (projectId: Id) => `/p/${projectId}/accounts`,
   topics: (projectId: Id) => `/p/${projectId}/topics`,
+  chunks: (projectId: Id) => `/p/${projectId}/chunks`,
   settings: (projectId: Id) => `/p/${projectId}/settings`,
   agents: () => "/agents",
   profile: () => "/profile",

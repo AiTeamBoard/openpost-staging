@@ -7,6 +7,7 @@ import { ProjectModel } from "../../models/Project.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { CONTENT_FORMATS } from "../../models/enums.js";
 import { findPostType } from "../../services/postTypes.js";
+import { chunkIdsInput } from "../../services/chunks.js";
 import { toIdArray } from "../../services/workerKeys.js";
 import { WorkflowError, notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
@@ -36,7 +37,7 @@ import {
 const GROUP = "openpost.plans";
 const GROUP_DESCRIPTION =
   "Content plans: recurring briefs. A cron in the project's timezone creates a `generate` task with the brief, " +
-  "topic and target accounts. runNow creates one immediately.";
+  "topic, target accounts and the plan's chunks (openpost.chunks). runNow creates one immediately.";
 
 export function planDTO(row: ContentPlanModel) {
   return {
@@ -52,6 +53,7 @@ export function planDTO(row: ContentPlanModel) {
     variantFormats: variantFormatsOf(row.variantFormats),
     prototypeAccountId: row.prototypeAccountId == null ? null : Number(row.prototypeAccountId),
     accountIds: toIdArray(row.accountIds),
+    chunkIds: toIdArray(row.chunkIds),
     formats: stringArray(row.formats),
     lastRunAt: iso(row.lastRunAt),
     nextRunAt: iso(row.nextRunAt),
@@ -139,6 +141,11 @@ const fieldsSchema = {
     type: "object",
     description: "Account id → format wanted there (post, short, video, story, video_note). Replaces the whole map on update.",
   },
+  chunkIds: {
+    type: "array",
+    items: { type: "integer", minimum: 1 },
+    description: "Chunks (openpost.chunks) every run attaches, on top of the auto chunks that match by their bindings. Replaces the whole list on update.",
+  },
   formats: {
     type: "array",
     items: { type: "string", enum: [...CONTENT_FORMATS] },
@@ -158,6 +165,7 @@ function fieldsOf(p: Params) {
     prototypeAccountId: int(p, "prototypeAccountId", { nullable: true }),
     variantFormats: p.variantFormats == null ? undefined : variantFormatsOf(p.variantFormats),
     accountIds: intList(p, "accountIds"),
+    chunkIds: intList(p, "chunkIds"),
     formats: enumList(p, "formats", CONTENT_FORMATS),
     isActive: bool(p, "isActive"),
   });
@@ -210,6 +218,7 @@ export const plansTools: IMcpTool[] = [
       if (!fields.brief) throw invalid("brief is required");
       const nextRuns = previewCron(fields.cron, await timezoneOf(projectId));
       await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId, fields.prototypeAccountId);
+      await chunkIdsInput(projectId, fields.chunkIds);
 
       const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
       await service("scheduler").reschedule(Number(row.id));
@@ -235,6 +244,7 @@ export const plansTools: IMcpTool[] = [
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       const nextRuns = previewCron(fields.cron ?? row.cron, await timezoneOf(projectId));
       await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId, fields.prototypeAccountId);
+      await chunkIdsInput(projectId, fields.chunkIds);
 
       await row.update(fields);
       await service("scheduler").reschedule(Number(row.id));

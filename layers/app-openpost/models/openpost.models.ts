@@ -4,6 +4,7 @@ import { AgentTaskLogModel } from "./AgentTaskLog.js";
 import { AgentTaskQuestionModel } from "./AgentTaskQuestion.js";
 import { AgentWorkerModel } from "./AgentWorker.js";
 import { AudienceModel } from "./Audience.js";
+import { ChunkModel, ChunkVersionModel } from "./Chunk.js";
 import { ContentPlanModel } from "./ContentPlan.js";
 import { MediaFileModel } from "./MediaFile.js";
 import { PostTypeModel } from "./PostType.js";
@@ -33,6 +34,8 @@ const OPENPOST_INTERNAL_MODELS = [
   ContentPlanModel,
   PostTypeModel,
   AudienceModel,
+  ChunkModel,
+  ChunkVersionModel,
   AgentWorkerModel,
   AgentTaskModel,
   AgentTaskLogModel,

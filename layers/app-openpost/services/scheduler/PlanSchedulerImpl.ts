@@ -5,6 +5,7 @@ import { Cron } from "croner";
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
+import { ChunkModel } from "../../models/Chunk.js";
 import { ProjectModel } from "../../models/Project.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
@@ -286,10 +287,16 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     const postType = plan.postTypeId ? await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } }) : null;
     const timezone = project.timezone || "UTC";
     const formats = (plan.formats ?? []) as ContentFormat[];
+    // The plan's chunks that still exist and are active (a deleted one must not break the run).
+    const wanted = Array.isArray(plan.chunkIds) ? plan.chunkIds.map(Number) : [];
+    const chunkIds = wanted.length
+      ? (await ChunkModel.findAll({ where: { id: { [Op.in]: wanted }, projectId: plan.projectId, isActive: true }, attributes: ["id"] })).map((c) => Number(c.id))
+      : [];
 
     return {
       projectId: plan.projectId,
       type: "generate",
+      chunkIds,
       title: `${plan.name} — ${formatInTz(at, timezone)}`,
       instructions: plan.brief,
       accountIds,

@@ -755,8 +755,9 @@ function VariantWorkspace({
         onApprove={({ variantId, expectedRevisionId }) =>
           act(() => mutations.approve(variantId, expectedRevisionId), { success: `${name}: утверждено`, decided: variantId })
         }
-        onRequestChanges={({ variantId, comment }) =>
-          act(() => mutations.requestChanges(variantId, comment), { success: `${name}: отправлено на доработку`, decided: variantId })
+        projectId={projectId}
+        onRequestChanges={({ variantId, comment, chunks }) =>
+          act(() => mutations.requestChanges(variantId, comment, chunks), { success: `${name}: отправлено на доработку`, decided: variantId })
         }
         onReject={({ variantId, comment, redo }) =>
           act(() => mutations.reject(variantId, comment, redo), {

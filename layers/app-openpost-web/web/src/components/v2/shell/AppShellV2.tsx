@@ -15,6 +15,7 @@ import {
   Send,
   Settings,
   Store,
+  Puzzle,
   Tags,
   User,
   WifiOff,
@@ -128,6 +129,7 @@ export const SHELL_MENU: MenuItem[] = [
   { section: "plans", label: "Контент-планы", icon: CalendarClock },
   { section: "accounts", label: "Площадки", icon: Store },
   { section: "topics", label: "Темы", icon: Tags },
+  { section: "chunks", label: "Чанки", icon: Puzzle },
   { section: "agents", label: "Агенты", icon: Bot },
   { section: "settings", label: "Настройки", icon: Settings },
 ];

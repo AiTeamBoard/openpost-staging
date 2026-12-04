@@ -199,6 +199,112 @@ input AudienceInput {
   language: String
 }
 
+# ---- chunks (чанки: ready pieces the agent gets with its tasks) ----------------------------------
+
+"Where an auto chunk applies: every non-empty list must match; all empty = everywhere."
+type ChunkBindings {
+  topicIds: [Int!]!
+  postTypeIds: [Int!]!
+  audienceIds: [Int!]!
+  accountIds: [Int!]!
+  networks: [String!]!
+}
+
+input ChunkBindingsInput {
+  topicIds: [Int!]
+  postTypeIds: [Int!]
+  audienceIds: [Int!]
+  accountIds: [Int!]
+  networks: [String!]
+}
+
+"One version of a chunk's content (immutable)."
+type ChunkVersion {
+  id: Int!
+  chunkId: Int!
+  number: Int!
+  text: String
+  usage: String
+  mediaIds: [Int!]!
+  media: [Media!]!
+  "What changed."
+  note: String
+  createdByUserId: Int
+  createdByWorkerId: Int
+  createdAt: String!
+}
+
+"A ready piece of the project (prompt, text, links, logo, sticker, audio, video, template…) the agent gets with its tasks."
+type Chunk {
+  id: Int!
+  projectId: Int!
+  name: String!
+  "prompt | text | link | logo | image | sticker | audio | video | template | file"
+  kind: String!
+  "Must be used (else: when it fits)."
+  required: Boolean!
+  "Attached by its bindings (else: only when a plan or task names it)."
+  auto: Boolean!
+  isActive: Boolean!
+  bindings: ChunkBindings!
+  currentVersion: ChunkVersion
+  "All versions, newest first."
+  versions: [ChunkVersion!]!
+  createdAt: String!
+  updatedAt: String!
+}
+
+"name, kind, required, auto, isActive, bindings change the chunk; text, usage, mediaIds (+ note) make a new version."
+input ChunkInput {
+  name: String
+  kind: String
+  required: Boolean
+  auto: Boolean
+  isActive: Boolean
+  bindings: ChunkBindingsInput
+  text: String
+  usage: String
+  mediaIds: [Int!]
+  note: String
+}
+
+"A chunk a human attaches to a task (e.g. «На доработку») and what to do with it there."
+input ChunkRequestInput {
+  chunkId: Int!
+  note: String
+}
+
+type TaskChunkFile {
+  id: Int!
+  name: String!
+  kind: String!
+  mimeType: String!
+  size: Int!
+  url: String!
+}
+
+"A chunk as a task pinned it."
+type TaskChunk {
+  chunkId: Int!
+  versionId: Int!
+  version: Int
+  "Current version of the chunk now (newer than version = changed after the task was made)."
+  latestVersion: Int
+  name: String!
+  kind: String
+  required: Boolean!
+  text: String
+  usage: String
+  media: [TaskChunkFile!]!
+  "Only for these of the task's accounts; null = all."
+  forAccountIds: [Int!]
+  "explicit (named by the plan / task) | auto (matched by bindings)"
+  source: String!
+  "What to do with it in this task (a human's instruction)."
+  note: String
+  deleted: Boolean!
+}
+
 # ---- post types (типы постов: preset platform sets) -----------------------------------------
 
 "A named set of the project's platforms, e.g. «Анонс». Fills the platforms of new posts, tasks and plans. Each platform writes in its audience's language."
@@ -263,6 +369,9 @@ type ContentPlan {
   "Account id → variant format the plan asks for there."
   variantFormats: JSON!
   accountIds: [Int!]!
+  "Chunks every run attaches, on top of the auto ones that match."
+  chunkIds: [Int!]!
+  chunks: [Chunk!]!
   "Effective platforms (from the post type when bound)."
   accounts: [Account!]!
   formats: [String!]!
@@ -290,6 +399,7 @@ input ContentPlanInput {
   prototypeAccountId: Int
   variantFormats: JSON
   accountIds: [Int!]
+  chunkIds: [Int!]
   formats: [String!]
 }
 
@@ -462,6 +572,8 @@ type TaskContext {
   events: [ReviewEvent!]!
   "Questions the agent asked on this task, with answers."
   questions: [TaskQuestion!]!
+  "Chunks pinned to the task (the versions the agent gets)."
+  chunks: [TaskChunk!]!
   "The task's work log (lifecycle + the agent's progress), oldest first."
   log(limit: Int = 500): [TaskLogEntry!]!
 }
@@ -492,6 +604,10 @@ input CreateTaskInput {
   references: [String!]
   "Reference media (uploaded via POST /api/media/upload); stored in payload.referenceMediaIds."
   referenceMediaIds: [Int!]
+  "Chunks to attach on top of the auto ones (generate / update_listing); the task pins their current versions."
+  chunkIds: [Int!]
+  "chunkId → what to do with that chunk in this task."
+  chunkNotes: JSON
 }
 
 # ---- content: publications, variants, revisions, journal --------------------------------------
@@ -902,6 +1018,10 @@ extend type Query {
   topics(projectId: Int!): [Topic!]!
   audiences(projectId: Int!): [Audience!]!
   postTypes(projectId: Int!): [PostType!]!
+  chunks(projectId: Int!, includeInactive: Boolean): [Chunk!]!
+  chunk(id: Int!): Chunk
+  "Which chunks a new task with these settings would get."
+  chunkPreview(projectId: Int!, accountIds: [Int!], topicId: Int, postTypeId: Int, chunkIds: [Int!]): [TaskChunk!]!
 
   contentPlans(projectId: Int!): [ContentPlan!]!
   contentPlan(id: Int!): ContentPlan
@@ -965,6 +1085,15 @@ extend type Mutation {
   "Its accounts stay, without an audience and without a language."
   deleteAudience(id: Int!): Boolean!
 
+  "Needs text or mediaIds (version 1)."
+  createChunk(projectId: Int!, input: ChunkInput!): Chunk!
+  "Content fields given → a new version (becomes current); the rest changes the chunk itself."
+  updateChunk(id: Int!, input: ChunkInput!): Chunk!
+  "Make an existing version current again."
+  setChunkVersion(id: Int!, version: Int!): Chunk!
+  "Deletes the chunk and its versions (files stay in Медиа)."
+  deleteChunk(id: Int!): Boolean!
+
   createPostType(projectId: Int!, input: PostTypeInput!): PostType!
   updatePostType(id: Int!, input: PostTypeInput!): PostType!
   "Plans bound to the type keep their current platforms (copied into accountIds)."
@@ -986,8 +1115,8 @@ extend type Mutation {
   answerTaskQuestion(id: Int!, selected: [String!], text: String): TaskQuestion!
 
   approveVariant(variantId: Int!, expectedRevisionId: Int!, comment: String): Variant!
-  "comment is optional when the variant has open video notes: they go to the agent with the task."
-  requestChanges(variantId: Int!, comment: String): Variant!
+  "comment is optional when the variant has open video notes or chunks: they go to the agent with the task. chunks: chunks to use in the rework, each with what to do with it."
+  requestChanges(variantId: Int!, comment: String, chunks: [ChunkRequestInput!]): Variant!
   "redo=true → a new generate task for this platform («Сделать заново»)."
   rejectVariant(variantId: Int!, comment: String, redo: Boolean): Variant!
   revokeApproval(variantId: Int!, comment: String): Variant!

@@ -56,6 +56,11 @@ export class ContentPlanModel extends Model {
   @Column({ type: DataType.BIGINT, allowNull: true, field: "prototype_account_id" })
   declare prototypeAccountId: number | null;
 
+  /** Chunks (models/Chunk.ts) every run attaches, on top of the ones that match by their bindings. */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "chunk_ids" })
+  declare chunkIds: number[];
+
   /** Account id → VariantFormat the plan asks for there. */
   @Default({})
   @Column({ type: DataType.JSON, allowNull: false, field: "variant_formats" })

@@ -98,6 +98,7 @@ export function planDTO(row: ContentPlanModel) {
     variantFormats: variantFormatsOf(row.variantFormats),
     prototypeAccountId: row.prototypeAccountId == null ? null : Number(row.prototypeAccountId),
     accountIds: jsonArray(row.accountIds),
+    chunkIds: jsonArray(row.chunkIds),
     formats: stringList(row.formats),
     lastRunAt: iso(row.lastRunAt),
     nextRunAt: iso(row.nextRunAt),

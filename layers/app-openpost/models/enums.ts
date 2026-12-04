@@ -157,6 +157,17 @@ export const REVIEW_ACTIONS = [
 ] as const;
 export type ReviewAction = (typeof REVIEW_ACTIONS)[number];
 
+/**
+ * What a chunk («Чанк», models/Chunk.ts) is; tells the agent how to treat it:
+ * prompt — instructions to follow; text — a fixed text to insert as is (signature, disclaimer);
+ * link — links / contacts to put in the post; logo, image, sticker — pictures to place;
+ * audio — music, jingle, voice; video — an intro / outro / insert clip;
+ * template — a project archive (zip) to start every piece from (a fresh copy each time);
+ * file — any other reference file.
+ */
+export const CHUNK_KINDS = ["prompt", "text", "link", "logo", "image", "sticker", "audio", "video", "template", "file"] as const;
+export type ChunkKind = (typeof CHUNK_KINDS)[number];
+
 export const MEDIA_KINDS = ["image", "video", "audio", "other"] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 

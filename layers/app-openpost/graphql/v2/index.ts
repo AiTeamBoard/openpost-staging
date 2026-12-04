@@ -1,3 +1,4 @@
+import { chunkMutations, chunkQueries, chunkTypes } from "./chunks.js";
 import { configMutations, configQueries, configTypes } from "./config.js";
 import { contentMutations, contentQueries, contentTypes } from "./content.js";
 import type { Resolver } from "./context.js";
@@ -13,8 +14,8 @@ import { videoMutations, videoQueries, videoTypes } from "./video.js";
  */
 export { OPENPOST_V2_GRAPHQL_TYPES, OPENPOST_V2_SDL } from "./schema.js";
 
-export const OPENPOST_V2_QUERIES: Record<string, Resolver> = { ...configQueries, ...contentQueries, ...videoQueries };
-export const OPENPOST_V2_MUTATIONS: Record<string, Resolver> = { ...configMutations, ...contentMutations, ...videoMutations };
+export const OPENPOST_V2_QUERIES: Record<string, Resolver> = { ...configQueries, ...chunkQueries, ...contentQueries, ...videoQueries };
+export const OPENPOST_V2_MUTATIONS: Record<string, Resolver> = { ...configMutations, ...chunkMutations, ...contentMutations, ...videoMutations };
 
 /** One customResolvers entry: { Query, Mutation, <Type>: field resolvers }. */
 export function buildV2Resolvers(): Record<string, Record<string, Resolver>> {
@@ -26,6 +27,8 @@ export function buildV2Resolvers(): Record<string, Record<string, Resolver>> {
     // field resolvers of the same type are merged, not replaced
     Variant: { ...contentTypes.Variant, ...videoTypes.Variant },
     Media: videoTypes.Media,
+    Chunk: chunkTypes.Chunk,
+    ContentPlan: { ...configTypes.ContentPlan, ...chunkTypes.ContentPlan },
   };
 }
 

@@ -236,6 +236,8 @@ export interface PlanRow {
   prototypeAccountId: number | null;
   variantFormats: Record<string, string>;
   accountIds: number[];
+  /** Chunks every run attaches (on top of the auto ones). */
+  chunkIds: number[];
   /** Effective platforms (from the post type when bound). */
   accounts: Array<{ id: number; name: string; socialNetwork: string }>;
   formats: string[];
@@ -245,7 +247,7 @@ export interface PlanRow {
 }
 
 export const PLAN_FIELDS = `id projectId name isActive cron schedule { frequency time weekdays monthDay } brief topicId
-  topic { id name color } postTypeId postType { id name } excludedAccountIds prototypeAccountId variantFormats accountIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
+  topic { id name color } postTypeId postType { id name } excludedAccountIds prototypeAccountId variantFormats accountIds chunkIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
 
 export interface WorkerRow {
   id: number;

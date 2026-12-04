@@ -349,11 +349,11 @@ export const mutations = {
       variantId,
       rev: expectedRevisionId,
     }),
-  requestChanges: (variantId: number, comment: string) =>
-    graphqlRequest(`mutation G2Changes($variantId: Int!, $comment: String) { requestChanges(variantId: $variantId, comment: $comment) { id status } }`, {
-      variantId,
-      comment,
-    }),
+  requestChanges: (variantId: number, comment: string, chunks?: Array<{ chunkId: number; note: string | null }>) =>
+    graphqlRequest(
+      `mutation G2Changes($variantId: Int!, $comment: String, $chunks: [ChunkRequestInput!]) { requestChanges(variantId: $variantId, comment: $comment, chunks: $chunks) { id status } }`,
+      { variantId, comment, chunks: chunks?.length ? chunks : null },
+    ),
   reject: (variantId: number, comment: string | undefined, redo: boolean) =>
     graphqlRequest(
       `mutation G2Reject($variantId: Int!, $comment: String, $redo: Boolean) { rejectVariant(variantId: $variantId, comment: $comment, redo: $redo) { id status } }`,

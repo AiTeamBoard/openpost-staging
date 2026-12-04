@@ -66,6 +66,7 @@ describe("OpenPost MCP config tools", () => {
         "openpost.audiences",
         "openpost.topics",
         "openpost.postTypes",
+        "openpost.chunks",
         "openpost.plans",
         "openpost.workers",
         // wave 2 (E)
