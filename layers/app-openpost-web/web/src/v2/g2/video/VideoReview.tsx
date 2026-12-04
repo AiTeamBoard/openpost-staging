@@ -3,7 +3,7 @@
  * notes and text / image / audio inserts drawn over the picture. «На доработку» (ApprovalBar) hands the
  * open notes to the agent; its answers come back on the same notes.
  */
-import { setUrlParams, urlId } from "@/v2/url";
+import { setUrlModels, urlId } from "@/v2/url";
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Link2, Loader2, Maximize, Minimize, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -83,7 +83,7 @@ export function VideoReview({
   const revisions = React.useMemo(() => variant.revisions.filter((r) => videosOf(r).length > 0), [variant.revisions]);
   const currentId = variant.currentRevisionId;
   const [viewRevId, setViewRevId] = React.useState<number | null>(() => {
-    const linked = urlId("rev");
+    const linked = urlId("revision");
     if (revisions.some((r) => r.id === linked)) return linked;
     return revisions.some((r) => r.id === currentId) ? currentId : (revisions.at(-1)?.id ?? null);
   });
@@ -474,7 +474,7 @@ export function VideoReview({
     return () => el?.removeEventListener("loadedmetadata", go);
   }, [noteRestored, video?.id, notes, pickNote]);
   React.useEffect(() => {
-    if (noteRestored) setUrlParams({ note: selectedId, rev: viewRevId === currentId ? null : viewRevId });
+    if (noteRestored) setUrlModels({ note: selectedId, revision: viewRevId ?? currentId });
   }, [noteRestored, selectedId, viewRevId, currentId]);
 
   const panelHandlers = {

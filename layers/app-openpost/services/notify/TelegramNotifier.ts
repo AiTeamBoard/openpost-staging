@@ -51,7 +51,7 @@ export interface Notifier {
 }
 
 /** Web path of the review screen for a publication (UI-v2 screen 8). */
-export const REVIEW_PATH = (projectId: number, publicationId: number) => `/p/${projectId}/publications/${publicationId}`;
+export const REVIEW_PATH = (projectId: number, publicationId: number) => `/project/${projectId}/publication/${publicationId}`;
 
 const NOTIFY_ACTIONS: ReviewAction[] = ["submitted", "publish_failed", "published", "changes_requested"];
 const DEFAULT_TICK_SECONDS = 30;

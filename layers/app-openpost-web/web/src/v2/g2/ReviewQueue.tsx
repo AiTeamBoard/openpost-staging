@@ -13,7 +13,7 @@ import { FORMAT_META } from "@/v2/formats";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
-import { setUrlParams } from "@/v2/url";
+import { setUrlModels, setUrlParams, urlId } from "@/v2/url";
 import { toPreviewMedia, type PreviewMode } from "@/v2/types";
 import type { V2ServerProps } from "@/v2/V2Page";
 import {
@@ -33,6 +33,7 @@ import {
   type GVariantFull, fetchPublication } from "./api";
 import { VideoReview } from "./video/VideoReview";
 import { G2Page, useReloadShell } from "./G2Page";
+import { OutdatedLink } from "./OutdatedLink";
 import { EmptyState, ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
 
 type Panel = "video" | "post";
@@ -68,6 +69,8 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   const [selectedId, setSelectedId] = React.useState<number | null>(numParam(server.query.variant));
   /** `?variant=` of the link, until the first load has looked for it. */
   const linkedId = React.useRef(numParam(server.query.variant));
+  /** The version the link names: kept in the address and pointed out when it is no longer the current one. */
+  const [linked] = React.useState(() => ({ variant: numParam(server.query.variant), revision: numParam(server.query.revision) }));
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
   /** Video variants: timeline review (default) or the post preview. */
   const [panel, setPanel] = React.useState<Panel>(server.query.panel === "post" ? "post" : "video");
@@ -87,13 +90,14 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
         setTotal(q.total);
         setError(null);
         const flat = q.groups.flatMap((g) => g.variants);
-        const linked = linkedId.current;
+        const wanted = linkedId.current;
         linkedId.current = null;
-        if (linked !== null && !flat.some((v) => v.id === linked)) {
+        if (wanted !== null && !flat.some((v) => v.id === wanted)) {
           // The link is about a variant that is no longer waiting (decided, or filtered out): show it itself.
-          const found = await fetchVariantFull(linked).catch(() => null);
+          const found = await fetchVariantFull(wanted).catch(() => null);
           if (found) {
-            window.location.replace(`${routes.publication(projectId, found.publicationId, linked)}&from=review`);
+            const revision = urlId("revision");
+            window.location.replace(`${routes.publication(projectId, found.publicationId, wanted)}${revision ? `/revision/${revision}` : ""}?from=review`);
             return;
           }
         }
@@ -115,15 +119,26 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   // Edit, revision and picture ids belong to one variant.
   const paramsOf = React.useRef(selectedId);
   React.useEffect(() => {
-    if (paramsOf.current !== null && paramsOf.current !== selectedId) setUrlParams({ note: null, rev: null, base: null, image: null });
+    if (paramsOf.current !== null && paramsOf.current !== selectedId) {
+      setUrlModels({ note: null });
+      setUrlParams({ base: null, image: null });
+    }
     paramsOf.current = selectedId;
   }, [selectedId]);
 
   // The address always names what is on screen, so it can be sent to someone.
+  const shown = (groups ?? []).flatMap((g) => g.variants).find((v) => v.id === selectedId);
+  const outdated = shown && shown.id === linked.variant && linked.revision !== null && linked.revision !== shown.currentRevisionId ? linked.revision : null;
   React.useEffect(() => {
     if (!groups) return;
-    setUrlParams({ account: accountId, topic: topicId, variant: selectedId, panel: panel === "post" ? "post" : null });
-  }, [groups, accountId, topicId, selectedId, panel]);
+    setUrlParams({ account: accountId, topic: topicId, panel: panel === "post" ? "post" : null });
+    setUrlModels({
+      publication: shown?.publicationId,
+      account: shown?.accountId,
+      variant: shown?.id,
+      revision: outdated ?? shown?.currentRevisionId,
+    });
+  }, [groups, accountId, topicId, panel, shown?.id, shown?.currentRevisionId, outdated]);
 
   // New submissions / decisions from elsewhere: refresh the queue (selection is kept if it's still there).
   useLiveRefresh(() => void load());
@@ -289,6 +304,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
             <div className={videoMode ? "min-w-0" : "lg:sticky lg:top-0 lg:self-start"}>
               <QuickReview
                 key={selected.variant.id}
+                outdated={outdated !== null}
                 row={selected}
                 projectId={projectId}
                 mode={mode}
@@ -311,7 +327,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
 /** Shorts, videos and video notes open on their video review (the post is the video). */
 function editorHref(projectId: number, v: GVariant): string {
   const video = FORMAT_META[v.format]?.videoFirst && hasVideoNow(v);
-  return `${routes.publication(projectId, v.publicationId, v.id)}&from=review${video ? "&video=1" : ""}`;
+  return `${routes.publication(projectId, v.publicationId, v.id)}?from=review${video ? "&video=1" : ""}`;
 }
 
 function QueueRow({
@@ -424,6 +440,7 @@ function QueueRow({
 }
 
 function QuickReview({
+  outdated,
   row,
   projectId,
   mode,
@@ -435,6 +452,8 @@ function QuickReview({
   userNames,
   workerNames,
 }: {
+  /** The link names an older version than the one shown. */
+  outdated: boolean;
   row: Row;
   projectId: number;
   mode: PreviewMode;
@@ -506,6 +525,7 @@ function QuickReview({
           Открыть в редакторе <ExternalLink className="h-3 w-3" aria-hidden />
         </a>
       </div>
+      {outdated && <OutdatedLink href={routes.history(projectId, v.publicationId, v.id)} number={v.currentRevisionNumber} />}
       {showVideo ? (
         full ? (
           <VideoReview

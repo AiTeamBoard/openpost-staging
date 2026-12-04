@@ -12,6 +12,22 @@ export interface V2PageDef {
   props: (req: Request) => Promise<InertiaPageProps>;
 }
 
+/** Path param → the name the screen reads it under. `account` is absent: in `query` it is the list filter. */
+const PATH_MODELS: Record<string, string> = { variantId: "variant", revisionId: "revision", contentPlanId: "plan" };
+
+function modelsOf(params: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(PATH_MODELS).flatMap(([param, name]) => (params[param] ? [[name, params[param]]] : [])));
+}
+
+/**
+ * One screen under every address that names it: each `<model>/<id>` pair is optional, their order is fixed
+ * (the client's v2/url.ts writes the same order).
+ */
+export function v2ModelPages(base: string, models: Array<[string, string]>, component: string, title: string, tail = ""): V2PageDef[] {
+  const paths = models.reduce((acc, [model, param]) => [...acc, ...acc.map((p) => `${p}/${model}/:${param}`)], [base]);
+  return paths.map((p) => v2Page(`${p}${tail}`, component, title));
+}
+
 /**
  * A v2 screen: signed-in user, route params and query, server time. Data itself is loaded by the
  * page through GraphQL v2 (layers/app-openpost/graphql/v2/schema.ts); keep server props light.
@@ -29,7 +45,8 @@ export function v2Page(route: string, component: string, title: string): V2PageD
         user: { id: user.id, email: user.email, name: user.name },
         projectId,
         params: { ...req.params },
-        query: { ...(req.query as Record<string, unknown>) },
+        // Screens read what to open from `query`; ids named in the path win over former `?variant=` links.
+        query: { ...(req.query as Record<string, unknown>), ...modelsOf(req.params) },
         now: new Date().toISOString(),
         build: buildInfo(),
       };

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { setUrlParams, urlId } from "@/v2/url";
+import { setUrlModels, setUrlParams, urlId } from "@/v2/url";
 import { Bot, Check, History as HistoryIcon, Loader2, RotateCcw, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -25,8 +25,8 @@ export interface HistoryPanelProps {
 export function HistoryPanel({ variant, account, mediaById, userNames, workerNames, onRestore, wide }: HistoryPanelProps) {
   const revisions = React.useMemo(() => [...variant.revisions].sort((a, b) => a.number - b.number), [variant.revisions]);
   const currentId = variant.currentRevisionId ?? revisions[revisions.length - 1]?.id ?? null;
-  const [afterId, setAfterId] = React.useState<number | null>(() => urlId("rev") ?? currentId);
-  const [beforeId, setBeforeId] = React.useState<number | null>(() => urlId("base"));
+  const [afterId, setAfterId] = React.useState<number | null>(() => urlId("revision") ?? currentId);
+  const [beforeId, setBeforeId] = React.useState<number | null>(() => Number(new URLSearchParams(window.location.search).get("base")) || null);
   const [restoring, setRestoring] = React.useState(false);
   const [restoreError, setRestoreError] = React.useState<string | null>(null);
 
@@ -41,7 +41,8 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
   }, [currentId, variant.id]);
   // The compared pair is part of the link.
   React.useEffect(() => {
-    setUrlParams({ rev: afterId === currentId ? null : afterId, base: beforeId });
+    setUrlModels({ revision: afterId ?? currentId });
+    setUrlParams({ base: beforeId });
   }, [afterId, beforeId, currentId]);
 
   const after = revisions.find((r) => r.id === afterId) ?? revisions[revisions.length - 1] ?? null;

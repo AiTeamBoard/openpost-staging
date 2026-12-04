@@ -1,5 +1,5 @@
 /* 11. Публикации — реестр результатов «публикация × площадка» (UI-v2 §11). Route /p/:projectId/published */
-import { urlId, useUrlEntity } from "@/v2/url";
+import { useUrlEntity } from "@/v2/url";
 import * as React from "react";
 import { AlertTriangle, Download, ExternalLink, Hand } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -59,9 +59,9 @@ export default function PublishedPage(props: V2ServerProps) {
   }, [projectId, preset, account]);
   const state = useGql<{ variants: { items: GVariant[]; total: number } }>(VARIANTS, { filter: { ...filter, limit: PAGE, offset } });
 
-  React.useEffect(() => syncQuery({ status: preset === "results" ? null : preset, account, shot: urlId("shot") }), [preset, account]);
+  React.useEffect(() => syncQuery({ status: preset === "results" ? null : preset, account }), [preset, account]);
 
-  useUrlEntity<GVariant>("shot", state.data?.variants.items, shot?.id ?? null, setShot, async (id) =>
+  useUrlEntity<GVariant>("variant", state.data?.variants.items, shot?.id ?? null, setShot, async (id) =>
     (await gql<{ variant: GVariant }>(`query G3PublishedShot($id: Int!) { variant(id: $id) { ${VARIANT_FIELDS} } }`, { id })).variant,
   );
 

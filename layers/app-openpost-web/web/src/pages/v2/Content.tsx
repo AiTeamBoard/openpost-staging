@@ -123,7 +123,7 @@ export default function ContentPage(props: V2ServerProps) {
             </a>
           </Button>
           <Button size="sm" asChild>
-            <a href={`/p/${projectId}/publications/new`}>
+            <a href={routes.newPublication(projectId)}>
               <Plus aria-hidden /> Пост
             </a>
           </Button>

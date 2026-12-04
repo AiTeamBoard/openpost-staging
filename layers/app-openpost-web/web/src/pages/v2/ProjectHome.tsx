@@ -316,7 +316,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
             )}
           </Section>
 
-          <Section title="Последние события" actions={<SeeAll href={`/p/${projectId}/notifications`} />}>
+          <Section title="Последние события" actions={<SeeAll href={`/project/${projectId}/notifications`} />}>
             {d.notifications.length === 0 ? (
               <p className="text-sm text-muted-foreground">Событий пока нет.</p>
             ) : (

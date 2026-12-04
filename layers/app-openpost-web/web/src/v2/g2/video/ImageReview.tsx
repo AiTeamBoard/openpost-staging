@@ -4,7 +4,7 @@
  * style), a file to put here — and sends the open marks to the agent (= На доработку). The same notes
  * as the video review (openpost.video.notes.*), without a timeline.
  */
-import { setUrlParams, urlId } from "@/v2/url";
+import { setUrlModels, setUrlParams, urlId } from "@/v2/url";
 import * as React from "react";
 import { ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -46,14 +46,15 @@ export function ImageReview({ variant, projectId, userNames, workerNames, reload
   const notes = React.useMemo(() => imageNotesOf(variant), [variant]);
   const [imageId, setImageId] = React.useState<number | null>(() => {
     const note = notes.find((n) => n.id === urlId("note"));
-    const linked = note?.mediaId ?? urlId("image");
+    const linked = note?.mediaId ?? Number(new URLSearchParams(window.location.search).get("image"));
     return images.find((m) => m.id === linked)?.id ?? images[0]?.id ?? null;
   });
   const image = images.find((m) => m.id === imageId) ?? images[0] ?? null;
   const [draft, setDraft] = React.useState<NoteDraft | null>(null);
   const [selectedId, setSelectedId] = React.useState<number | null>(() => notes.find((n) => n.id === urlId("note"))?.id ?? null);
   React.useEffect(() => {
-    setUrlParams({ note: selectedId, image: image && image.id !== images[0]?.id ? image.id : null });
+    setUrlModels({ note: selectedId });
+    setUrlParams({ image: image && image.id !== images[0]?.id ? image.id : null });
   }, [selectedId, image?.id, images[0]?.id]);
   const canEdit = REVIEWABLE.has(variant.status) && !!image;
   const readOnlyReason = !REVIEWABLE.has(variant.status) ? "Вариант уже утверждён к публикации или закрыт: правки не ставятся." : null;

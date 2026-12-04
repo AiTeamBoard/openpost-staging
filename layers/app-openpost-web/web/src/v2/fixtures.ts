@@ -276,7 +276,7 @@ export const FIXTURE_NOTIFICATIONS: ShellNotification[] = [
     kind: "review_pending",
     title: "VK · Анонс летнего меню ждёт согласования",
     description: "Ревизия 3 от agent-01",
-    href: "/p/1/publications/182?variant=501",
+    href: "/project/1/publication/182/variant/501",
     createdAt: "2026-11-30T10:00:00.000Z",
   },
   {
@@ -284,7 +284,7 @@ export const FIXTURE_NOTIFICATIONS: ShellNotification[] = [
     kind: "publish_failed",
     title: "Дзен: публикация не удалась",
     description: "Капча при входе",
-    href: "/p/1/published",
+    href: "/project/1/published",
     createdAt: "2026-11-30T09:00:00.000Z",
   },
   {
@@ -299,7 +299,7 @@ export const FIXTURE_NOTIFICATIONS: ShellNotification[] = [
     id: 4,
     kind: "plan_failed",
     title: "План «Блог: экспертная» не запустился",
-    href: "/p/1/plans",
+    href: "/project/1/plans",
     createdAt: "2026-11-29T08:00:00.000Z",
     read: true,
   },

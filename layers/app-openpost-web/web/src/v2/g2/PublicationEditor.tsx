@@ -20,7 +20,8 @@ import { navigate } from "@/lib/navigation";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
 import { networkMeta, languageLabel } from "@/v2/networks";
 import { routes } from "@/v2/routes";
-import { setUrlParams } from "@/v2/url";
+import { setUrlModels, setUrlParams } from "@/v2/url";
+import { OutdatedLink } from "./OutdatedLink";
 import { ACTOR_LABELS } from "@/v2/statuses";
 import type { PreviewMode } from "@/v2/types";
 import type { V2ServerProps } from "@/v2/V2Page";
@@ -102,7 +103,8 @@ function collectMedia(pub: GPublication): Record<number, GMedia> {
 /** `tab` is null while nobody picked one (the editor chooses by itself). */
 function setUrlVariant(variantId: number, tab: RightTab | null) {
   const video = tab === "video";
-  setUrlParams({ variant: variantId, video: video ? 1 : null, tab: video ? null : tab, ...(video ? {} : { t: null }) });
+  setUrlModels({ variant: variantId });
+  setUrlParams({ video: video ? 1 : null, tab: video ? null : tab, ...(video ? {} : { t: null }) });
 }
 
 // ---- page --------------------------------------------------------------------------------
@@ -198,13 +200,28 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   // Edit, revision and picture ids belong to one variant.
   const paramsOf = React.useRef(activeId);
   React.useEffect(() => {
-    if (paramsOf.current !== null && paramsOf.current !== activeId) setUrlParams({ note: null, rev: null, base: null, image: null });
+    if (paramsOf.current !== null && paramsOf.current !== activeId) {
+      setUrlModels({ note: null });
+      setUrlParams({ base: null, image: null });
+    }
     paramsOf.current = activeId;
   }, [activeId]);
 
   React.useEffect(() => {
     if (activeId !== null) setUrlVariant(activeId, rightTab === "video" || tabChosen.current ? rightTab : null);
   }, [activeId, rightTab]);
+
+  // The address names the platform and the version too. «Видео» and «История» put the version they show there themselves.
+  const [linked] = React.useState(() => ({ variant: numParam(server.query.variant), revision: numParam(server.query.revision) }));
+  const shown = pub?.variants.find((v) => v.id === activeId);
+  const outdated = shown && shown.id === linked.variant && linked.revision !== null && linked.revision !== shown.currentRevisionId ? linked.revision : null;
+  React.useEffect(() => {
+    if (!shown) return;
+    setUrlModels({ publication: publicationId, account: shown.accountId, variant: shown.id });
+  }, [publicationId, shown?.id]);
+  React.useEffect(() => {
+    if (shown && rightTab !== "video" && rightTab !== "history") setUrlModels({ revision: outdated ?? shown.currentRevisionId });
+  }, [shown?.id, shown?.currentRevisionId, outdated, rightTab]);
 
   // Warn before leaving with unsaved edits.
   const anyDirty = Object.values(drafts).some(isDirty);
@@ -238,7 +255,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         setActiveId(next.id);
         setRightTab("preview");
       } else if (!anyDirtyExcept(decidedId)) {
-        navigate(`${routes.publication(projectId, next.publicationId, next.id)}&from=review`);
+        navigate(`${routes.publication(projectId, next.publicationId, next.id)}?from=review`);
       }
     } catch {
       // the queue is a convenience; the decision itself succeeded
@@ -298,7 +315,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         {reloading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Обновляем" />}
         {variant && (
           <a
-            href={`/p/${projectId}/publications/${pub.id}/history?variant=${variant.id}`}
+            href={routes.history(projectId, pub.id, variant.id)}
             className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             <HistoryIcon className="h-3.5 w-3.5" aria-hidden />
@@ -306,6 +323,8 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           </a>
         )}
       </div>
+
+      {variant && outdated !== null && <OutdatedLink href={routes.history(projectId, pub.id, variant.id)} number={variant.currentRevisionNumber} />}
 
       {/* variant tabs */}
       <div role="tablist" aria-label="Площадки" className="flex flex-wrap items-center gap-1.5 border-b bg-card px-4 py-2">

@@ -7,7 +7,7 @@ import { toast } from "@/components/ui/sonner";
 import { NetworkIcon, VariantStatusBadge } from "@/components/v2";
 import { networkMeta } from "@/v2/networks";
 import { routes } from "@/v2/routes";
-import { setUrlParams } from "@/v2/url";
+import { setUrlModels, setUrlParams } from "@/v2/url";
 import type { V2ServerProps } from "@/v2/V2Page";
 import { errorMessage, fetchPublication, fetchWorkers, mutations, numParam, type GMedia, type GPublication, type GRevision } from "./api";
 import { G2Page, useReloadShell } from "./G2Page";
@@ -55,8 +55,9 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
   }, [load]);
 
   React.useEffect(() => {
-    if (activeId !== null) setUrlParams({ variant: activeId });
-  }, [activeId]);
+    const shown = pub?.variants.find((v) => v.id === activeId) ?? pub?.variants[0];
+    if (shown) setUrlModels({ publication: publicationId, account: shown.accountId, variant: shown.id });
+  }, [activeId, pub, publicationId]);
 
   const userNames = React.useMemo<Record<number, string>>(() => {
     const id = Number(server.user.id);
@@ -109,7 +110,8 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
             role="tab"
             aria-selected={v.id === variant.id}
             onClick={() => {
-              setUrlParams({ rev: null, base: null });
+              setUrlModels({ revision: null });
+              setUrlParams({ base: null });
               setActiveId(v.id);
             }}
             className={cn(

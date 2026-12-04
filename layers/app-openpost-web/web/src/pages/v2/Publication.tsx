@@ -1,4 +1,4 @@
-// Screen 8 «Редактор публикации» (/p/:projectId/publications/:publicationId?variant=). Implementation: src/v2/g2/PublicationEditor.tsx.
+// Screen 8 «Редактор публикации» (/project/:projectId/publication/:publicationId/variant/:variantId). Implementation: src/v2/g2/PublicationEditor.tsx.
 import type { V2ServerProps } from "@/v2/V2Page";
 import { PublicationEditorPage } from "@/v2/g2/PublicationEditor";
 

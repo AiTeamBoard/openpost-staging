@@ -1,4 +1,4 @@
-// «Чанки»: ready pieces of the project the agent gets with its tasks. Route /p/:projectId/chunks[?chunk=ID]
+// «Чанки»: ready pieces of the project the agent gets with its tasks. Route /project/:projectId/chunks[/chunk/:id]
 import { useUrlEntity } from "@/v2/url";
 import * as React from "react";
 import { Archive, History, Loader2, Paperclip, Pencil, Plus, Puzzle, Trash2, Upload, X } from "lucide-react";
@@ -473,7 +473,7 @@ export default function ChunksPage(props: V2ServerProps) {
   const chunks = all.filter((c) => showArchive || c.isActive);
   const archived = all.length - all.filter((c) => c.isActive).length;
 
-  // ?chunk=ID: the open chunk is addressable (links from task cards and from people).
+  // …/chunk/ID: the open chunk is addressable (links from task cards and from people).
   const openChunk = React.useCallback((chunk: ChunkRow) => {
     if (!chunk.isActive) setShowArchive(true);
     setDialog({ chunk });

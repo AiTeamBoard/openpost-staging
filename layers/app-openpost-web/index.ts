@@ -129,12 +129,14 @@ export default class AppOpenPostFrontend extends AppInertiajs {
   /** v1 pages are replaced by v2: old links (bookmarks, notifications) land on the new screens. */
   private registerLegacyRedirects(): void {
     const app = this.appManager.app;
+    // Links sent before the paths named their models: /p/1/publications/12?variant=4 and the like.
+    app.get(/^\/p\/[^/]+(\/.*)?$/, (req: Request, res: Response) => res.redirect(302, currentPath(req.originalUrl)));
     app.get("/v2", (_req: Request, res: Response) => res.redirect(301, "/"));
     app.get("/projects/:id/calendar", (req: Request, res: Response) =>
-      res.redirect(301, `/p/${encodeURIComponent(String(req.params.id))}/content/month`),
+      res.redirect(301, `/project/${encodeURIComponent(String(req.params.id))}/content/month`),
     );
     app.get("/projects/:id/settings", (req: Request, res: Response) =>
-      res.redirect(301, `/p/${encodeURIComponent(String(req.params.id))}/settings`),
+      res.redirect(301, `/project/${encodeURIComponent(String(req.params.id))}/settings`),
     );
   }
 
@@ -151,6 +153,32 @@ export default class AppOpenPostFrontend extends AppInertiajs {
       });
     }
   }
+}
+
+/** Former `?key=<id>` of a screen → the model it is named by in the path now. */
+const FORMER_PARAMS: Record<string, [key: string, model: string]> = {
+  accounts: ["account", "account"],
+  topics: ["topic", "topic"],
+  chunks: ["chunk", "chunk"],
+  media: ["media", "media-file"],
+  published: ["shot", "variant"],
+  plans: ["plan", "content-plan"],
+};
+
+/** `/p/1/publications/12` → `/project/1/publication/12`, `/p/1/topics?topic=3` → `/project/1/topics/topic/3`. */
+export function currentPath(url: string): string {
+  const parsed = new URL(url, "http://local");
+  let path = parsed.pathname
+    .replace(/^\/p\//, "/project/")
+    .replace(/^(\/project\/[^/]+)\/publications\//, "$1/publication/")
+    .replace(/^(\/project\/[^/]+)\/tasks\/(?!new\b)/, "$1/task/");
+  const [key, model] = FORMER_PARAMS[/^\/project\/[^/]+\/([^/]+)$/.exec(path)?.[1] ?? ""] ?? [];
+  const id = key ? parsed.searchParams.get(key) : null;
+  if (id && /^\d+$/.test(id)) {
+    path += `/${model}/${id}`;
+    parsed.searchParams.delete(key);
+  }
+  return `${path}${parsed.search}`;
 }
 
 /** Where to go after signing in: only a path on this site, never another host. */
@@ -174,7 +202,7 @@ function loginUrl(next: string | null, error = false): string {
 // visitors are handled here, before the page routes run.
 function createAuthGuard() {
   const protectedExact = new Set(["/", "/agents", "/profile"]);
-  const protectedPrefixes = ["/projects/", "/p/"];
+  const protectedPrefixes = ["/projects/", "/project/", "/p/"];
   return function authGuard(req: Request, res: Response, next: express.NextFunction): void {
     if (req.method !== "GET") {
       next();

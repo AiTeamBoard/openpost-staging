@@ -1,5 +1,6 @@
 // Screen 13 «Контент-планы» (UI-v2 §13): list + form (no canvas). Agent G1.
-// The form opens in place: /p/:projectId/plans?plan=new | ?plan=<id> [&tab=runs].
+// The form opens in place: /project/:projectId/plans?plan=new | /plans/content-plan/<id> [?tab=runs].
+import { urlId } from "@/v2/url";
 import * as React from "react";
 import { CalendarClock, Loader2, MoreHorizontal, Pencil, Play, Plus, Trash2, History } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -61,7 +62,7 @@ function selectionFromQuery(query: Record<string, unknown>): Selection {
 function urlFor(projectId: number, s: Selection): string {
   const base = routes.plans(projectId);
   if (s.kind === "new") return `${base}?plan=new`;
-  if (s.kind === "plan") return `${base}?plan=${s.id}${s.tab === "runs" ? "&tab=runs" : ""}`;
+  if (s.kind === "plan") return `${base}/content-plan/${s.id}${s.tab === "runs" ? "?tab=runs" : ""}`;
   return base;
 }
 
@@ -198,7 +199,8 @@ export default function PlansPage(props: V2ServerProps) {
   React.useEffect(() => {
     const onPop = () => {
       const params = new URLSearchParams(window.location.search);
-      setSelection(selectionFromQuery(Object.fromEntries(params.entries())));
+      const id = urlId("content-plan");
+      setSelection(selectionFromQuery({ ...Object.fromEntries(params.entries()), ...(id ? { plan: String(id) } : {}) }));
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);

@@ -246,7 +246,7 @@ export function TaskChunkList({ projectId, chunks, accounts }: { projectId: numb
         <li key={c.chunkId} className="rounded-md border px-3 py-2 text-sm">
           <div className="flex flex-wrap items-center gap-1.5">
             <KindIcon kind={c.kind} className="text-muted-foreground" />
-            <a href={`${routes.chunks(projectId)}?chunk=${c.chunkId}`} className="font-medium hover:underline">
+            <a href={`${routes.chunks(projectId)}/chunk/${c.chunkId}`} className="font-medium hover:underline">
               {c.name}
             </a>
             <span className="text-xs text-muted-foreground">{chunkKind(c.kind).label}</span>
