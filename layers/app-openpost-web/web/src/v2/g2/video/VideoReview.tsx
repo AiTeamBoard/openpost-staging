@@ -4,7 +4,7 @@
  * open notes to the agent; its answers come back on the same notes.
  */
 import * as React from "react";
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Link2, Loader2, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Link2, Loader2, Maximize, Minimize, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -254,6 +254,27 @@ export function VideoReview({
     if (!playing && !c.paused) c.pause();
   }, [time, playing, compareVideo?.id]);
 
+  // ---- full screen ---------------------------------------------------------------------------
+
+  // The whole player column goes full screen (not the <video>), so inserts and zones stay on the picture.
+  const stageRef = React.useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = React.useState(false);
+  React.useEffect(() => {
+    const onChange = () => setFullscreen(!!stageRef.current && document.fullscreenElement === stageRef.current);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  const toggleFullscreen = React.useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    } else if (stageRef.current?.requestFullscreen) {
+      void stageRef.current.requestFullscreen().catch(() => toast.error("Не удалось открыть на весь экран"));
+    } else {
+      // iPhone Safari: only the video itself can go full screen.
+      (videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null)?.webkitEnterFullscreen?.();
+    }
+  }, []);
+
   // ---- notes on screen ----------------------------------------------------------------------
 
   // Marks on pictures live on the «Картинки» tab.
@@ -442,20 +463,27 @@ export function VideoReview({
 
   // ---- hotkeys -----------------------------------------------------------------------------
 
-  const keyState = { togglePlay, seek, startNote, selection, duration, fps, notes, timeOf, pickNote, draft };
+  const keyState = { fullscreen, toggleFullscreen, togglePlay, seek, startNote, selection, duration, fps, notes, timeOf, pickNote, draft };
   const keyRef = React.useRef(keyState);
   keyRef.current = keyState;
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      // The full-screen seek slider keeps the player's hotkeys.
+      const slider = t instanceof HTMLInputElement && t.type === "range";
+      if (t && !slider && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
       if (document.querySelector("[role=dialog]")) return;
       const k = keyRef.current;
       const now = timeRef.current;
       const v = videoRef.current;
       const handled = (() => {
+        // The edits panel is off screen in full screen: no new notes from there.
+        if (k.fullscreen && (e.code === "KeyM" || e.code === "KeyT")) return false;
         switch (e.code) {
+          case "KeyF":
+            k.toggleFullscreen();
+            return true;
           case "Space":
             k.togglePlay();
             return true;
@@ -624,10 +652,10 @@ export function VideoReview({
         <PanelResizer width={panelWidth} onChange={setPanelWidth} />
 
         {/* player column */}
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <div className={cn("grid gap-2", compareVideo && "grid-cols-2")}>
+        <div ref={stageRef} className={cn("flex min-w-0 flex-1 flex-col gap-2", fullscreen && "bg-black p-2")}>
+          <div className={cn("grid gap-2", compareVideo && "grid-cols-2", fullscreen && "min-h-0 flex-1 grid-rows-1")}>
             {compareVideo && compareRev && (
-              <figure className="min-w-0">
+              <figure className={cn("min-w-0", fullscreen && "flex min-h-0 flex-col")}>
                 <figcaption className="mb-1 text-center text-xs text-muted-foreground">v{compareRev.number} · было</figcaption>
                 <Player
                   src={playUrlOf(compareVideo)}
@@ -642,10 +670,11 @@ export function VideoReview({
                   onMove={() => undefined}
                   onCommit={() => undefined}
                   maxHeightRatio={compact ? 0.3 : 0.4}
+                  fill={fullscreen}
                 />
               </figure>
             )}
-            <figure className="min-w-0">
+            <figure className={cn("min-w-0", fullscreen && "flex min-h-0 flex-col")}>
               {compareVideo && <figcaption className="mb-1 text-center text-xs text-muted-foreground">v{viewRev.number} · стало</figcaption>}
               <Player
                 key={video.id}
@@ -665,6 +694,7 @@ export function VideoReview({
                   else togglePlay();
                 }}
                 maxHeightRatio={compact ? (compareVideo ? 0.3 : 0.36) : compareVideo ? 0.4 : 0.45}
+                fill={fullscreen}
               >
                 {!playing && time === 0 && !draft && (
                   <button
@@ -679,6 +709,19 @@ export function VideoReview({
               </Player>
             </figure>
           </div>
+
+          {fullscreen && (
+            <input
+              type="range"
+              aria-label="Позиция в ролике"
+              className="w-full accent-sky-500"
+              min={0}
+              max={duration || 0}
+              step={0.01}
+              value={Math.min(time, duration || 0)}
+              onChange={(e) => seek(Number(e.target.value))}
+            />
+          )}
 
           {/* transport */}
           <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5">
@@ -731,10 +774,21 @@ export function VideoReview({
               <Link2 className="h-3.5 w-3.5" />
               {!compact && `Ссылка на ${formatTime(time, { tenths: false })}`}
             </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              aria-label={fullscreen ? "Выйти из полноэкранного режима" : "На весь экран"}
+              title={fullscreen ? "Выйти из полноэкранного режима (Esc, F)" : "На весь экран (F)"}
+              onClick={toggleFullscreen}
+            >
+              {fullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+            </Button>
           </div>
 
           {/* parameters and platform checks */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground", fullscreen && "hidden")}>
             {av?.status === "done" && (
               <span>
                 {av.width}×{av.height} · {av.fps ? `${av.fps} fps · ` : ""}
@@ -772,7 +826,7 @@ export function VideoReview({
               </span>
             ))}
             <span className={cn("ml-auto", compact ? "hidden" : "hidden 2xl:inline")}>
-              Пробел · J/L ±5 с · ←/→ кадр · I/O отрезок · M замечание · T текст · [ ] правки
+              Пробел · J/L ±5 с · ←/→ кадр · I/O отрезок · M замечание · T текст · [ ] правки · F весь экран
             </span>
           </div>
         </div>

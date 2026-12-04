@@ -38,6 +38,8 @@ export interface PlayerProps {
   onPictureClick?: (x: number, y: number) => void;
   /** Share of the window height the picture may take. */
   maxHeightRatio?: number;
+  /** Take the whole height of the parent instead (full screen). */
+  fill?: boolean;
   className?: string;
   children?: React.ReactNode;
 }
@@ -60,6 +62,7 @@ export function Player({
   onCommit,
   onPictureClick,
   maxHeightRatio = 0.6,
+  fill = false,
   className,
   children,
 }: PlayerProps) {
@@ -73,7 +76,7 @@ export function Player({
     if (!el) return;
     const measure = () => {
       setOuterW(el.clientWidth);
-      setMaxH(Math.max(200, window.innerHeight * maxHeightRatio));
+      setMaxH(Math.max(200, fill ? el.clientHeight : window.innerHeight * maxHeightRatio));
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -83,7 +86,7 @@ export function Player({
       ro.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [maxHeightRatio]);
+  }, [maxHeightRatio, fill]);
 
   const w0 = width ?? natural?.w ?? 1080;
   const h0 = height ?? natural?.h ?? 1920;
@@ -92,7 +95,7 @@ export function Player({
   const boxW = boxH * aspect;
 
   return (
-    <div ref={outerRef} className={cn("flex w-full justify-center", className)}>
+    <div ref={outerRef} className={cn("flex w-full justify-center", fill && "min-h-0 flex-1 items-center overflow-hidden", className)}>
       <div className="relative overflow-hidden rounded-lg bg-black" style={{ width: boxW, height: boxH }}>
         <video
           ref={videoRef}
