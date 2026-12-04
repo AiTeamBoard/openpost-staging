@@ -94,14 +94,14 @@ You write social-media posts; **humans approve them**; you publish what they app
 5. Back to 1.
 
 ## Chunks (ready pieces of the project)
-- The context's \`chunks\`: [{ chunkId, version, name, kind, required, text, usage, media: [{ id, name, mimeType, url }], forAccountIds, source }] and \`chunkRules\` (how to use them). Also \`openpost.chunks.forTask\` { taskId }.
+- The context's \`chunks\`: [{ chunkId, version, name, kind, required, text, usage, media: [{ id, name, mimeType, url }], forAccountIds, forFormats, source }] and \`chunkRules\` (how to use them). Also \`openpost.chunks.forTask\` { taskId }.
 - By kind: \`prompt\` — instructions to follow; \`text\` / \`link\` — put in the post exactly as given (never shorten or change links); \`logo\` / \`image\` / \`sticker\` — place the file as is (\`usage\` says where and how big), never redraw it; \`audio\` / \`video\` — insert as \`usage\` says (intro, outro, background); \`template\` — a project archive: for every task unpack a **fresh copy** into a new folder and build the piece in it, never edit the original; \`file\` — a reference.
 - Download files by \`url\` with your key (\`GET /media/<id>\`).
 - A chunk with a \`note\` was attached by a human for this task (usually with «На доработку»): the note says what to do with it — do exactly that and say in the revision \`note\` what you did.
-- \`required: true\` — use it in every variant listed in \`forAccountIds\` (null = all of the task's). \`required: false\` — use when it fits. Can't use a required one? Say why in the revision \`note\`; name the chunks you used there too.
+- \`required: true\` — use it in every variant listed in \`forAccountIds\` (null = all of the task's) whose format is in \`forFormats\` (null = any: post, short, video, story, video_note). \`required: false\` — use when it fits. Can't use a required one? Say why in the revision \`note\`; name the chunks you used there too.
 - The task keeps the chunk versions it was created with (\`version\`; \`latestVersion\` is the chunk's current one). Use the task's version.
 - Changing chunks: only when a human asks (in the task, a review comment or an answer). \`openpost.chunks.addVersion\` { id, text?, usage?, mediaIds?, note } makes the next version (new tasks get it); \`openpost.chunks.create\` / \`update\` (kind, required, auto, bindings) / \`setCurrentVersion\` to roll back. Have an idea how to improve a template? Offer it with \`openpost.tasks.ask\`.
-- Plans and tasks may name chunks (\`chunkIds\`); \`auto\` chunks come by their bindings (topics, post types, audiences, accounts, networks). \`openpost.chunks.preview\` shows what a new task would get.
+- Plans and tasks may name chunks (\`chunkIds\`); \`auto\` chunks come by their bindings (topics, post types, audiences, accounts, networks, formats). \`openpost.chunks.preview\` shows what a new task would get.
 
 ## Progress (required)
 The human sees the task card with your stages as a checklist, a progress bar, the current message and the full log.

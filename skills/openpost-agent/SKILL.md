@@ -35,7 +35,8 @@ Never put the key in a URL, a file or the log. Full guide: `openpost.help.workfl
 
 `generate` and `update_listing` tasks carry `chunks`: prompts, fixed texts, links, logos, stickers, music, intro/outro clips,
 project templates (zip). Each is pinned to a `version`; follow `chunkRules`.
-- `required: true` → use it in every variant it is for (`forAccountIds`; null = all of the task's). `false` → when it fits.
+- `required: true` → use it in every variant it is for (`forAccountIds`; null = all of the task's) whose format is in
+  `forFormats` (null = any; post, short = Reels/Shorts, video, story, video_note = кружок). `false` → when it fits.
 - `prompt` → follow it. `text` / `link` → insert exactly as given, never shorten links. `logo` / `image` / `sticker` → place the file
   as `usage` says, never redraw it. `audio` / `video` → insert as `usage` says (intro, outro, background).
 - `template` → download the zip (`media[].url`, your key), unpack a **fresh copy** into a new folder for every task, work there,

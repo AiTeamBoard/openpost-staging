@@ -2,7 +2,7 @@ import { Op, type Transaction } from "sequelize";
 import { AccountModel } from "../models/Account.js";
 import { AudienceModel } from "../models/Audience.js";
 import { ChunkModel, ChunkVersionModel } from "../models/Chunk.js";
-import { CHUNK_KINDS, SOCIAL_NETWORKS, type ChunkKind, type SocialNetwork, type TaskType } from "../models/enums.js";
+import { CHUNK_KINDS, SOCIAL_NETWORKS, VARIANT_FORMATS, type ChunkKind, type SocialNetwork, type TaskType, type VariantFormat } from "../models/enums.js";
 import { MediaFileModel } from "../models/MediaFile.js";
 import { PostTypeModel } from "../models/PostType.js";
 import { RubricModel } from "../models/Rubric.js";
@@ -40,9 +40,14 @@ export interface ChunkBindings {
   audienceIds: number[];
   accountIds: number[];
   networks: SocialNetwork[];
+  /**
+   * Formats of the variant: post, short (Reels / Shorts / Клипы), video, story, video_note (кружок).
+   * A platform whose format isn't chosen yet still gets the chunk; `forFormats` tells the agent when to use it.
+   */
+  formats: VariantFormat[];
 }
 
-const EMPTY_BINDINGS: ChunkBindings = { topicIds: [], postTypeIds: [], audienceIds: [], accountIds: [], networks: [] };
+const EMPTY_BINDINGS: ChunkBindings = { topicIds: [], postTypeIds: [], audienceIds: [], accountIds: [], networks: [], formats: [] };
 
 function idArray(value: unknown): number[] {
   return Array.isArray(value) ? [...new Set(value.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))] : [];
@@ -68,6 +73,7 @@ export function bindingsOf(value: unknown): ChunkBindings {
     networks: Array.isArray(o.networks)
       ? [...new Set(o.networks.filter((n): n is SocialNetwork => SOCIAL_NETWORKS.includes(n as SocialNetwork)))]
       : [],
+    formats: Array.isArray(o.formats) ? [...new Set(o.formats.filter((f): f is VariantFormat => VARIANT_FORMATS.includes(f as VariantFormat)))] : [],
   };
 }
 
@@ -98,7 +104,14 @@ export async function bindingsInput(projectId: number, value: unknown): Promise<
     audienceIds: idListInput(o.audienceIds, "bindings.audienceIds"),
     accountIds: idListInput(o.accountIds, "bindings.accountIds"),
     networks: [],
+    formats: [],
   };
+  if (o.formats != null) {
+    if (!Array.isArray(o.formats) || o.formats.some((f) => !VARIANT_FORMATS.includes(f as VariantFormat))) {
+      throw invalid(`bindings.formats must be a list of: ${VARIANT_FORMATS.join(", ")}`, { field: "bindings.formats" });
+    }
+    out.formats = [...new Set(o.formats as VariantFormat[])];
+  }
   if (o.networks != null) {
     if (!Array.isArray(o.networks) || o.networks.some((n) => !SOCIAL_NETWORKS.includes(n as SocialNetwork))) {
       throw invalid(`bindings.networks must be a list of: ${SOCIAL_NETWORKS.join(", ")}`, { field: "bindings.networks" });
@@ -112,30 +125,33 @@ export async function bindingsInput(projectId: number, value: unknown): Promise<
   return out;
 }
 
-const accountLevel = (b: ChunkBindings) => b.audienceIds.length + b.accountIds.length + b.networks.length > 0;
+const accountLevel = (b: ChunkBindings) => b.audienceIds.length + b.accountIds.length + b.networks.length + b.formats.length > 0;
 
 export interface ChunkTarget {
   topicId: number | null;
   postTypeId: number | null;
-  accounts: Array<{ id: number; socialNetwork: string; audienceId: number | null }>;
+  /** format: the one the human chose for this platform; null = not chosen yet (the agent picks). */
+  accounts: Array<{ id: number; socialNetwork: string; audienceId: number | null; format?: VariantFormat | null }>;
 }
 
 /**
  * Does an auto chunk apply? null = no; otherwise the accounts it is for (null = the whole task).
  * Exported for tests.
  */
-export function matchBindings(b: ChunkBindings, target: ChunkTarget): { forAccountIds: number[] | null } | null {
+export function matchBindings(b: ChunkBindings, target: ChunkTarget): { forAccountIds: number[] | null; forFormats: VariantFormat[] | null } | null {
+  const forFormats = b.formats.length ? [...b.formats] : null;
   if (b.topicIds.length && (target.topicId == null || !b.topicIds.includes(target.topicId))) return null;
   if (b.postTypeIds.length && (target.postTypeId == null || !b.postTypeIds.includes(target.postTypeId))) return null;
-  if (!accountLevel(b)) return { forAccountIds: null };
+  if (!accountLevel(b)) return { forAccountIds: null, forFormats };
   const matched = target.accounts.filter(
     (a) =>
       (!b.accountIds.length || b.accountIds.includes(a.id)) &&
       (!b.audienceIds.length || (a.audienceId != null && b.audienceIds.includes(a.audienceId))) &&
-      (!b.networks.length || b.networks.includes(a.socialNetwork as SocialNetwork)),
+      (!b.networks.length || b.networks.includes(a.socialNetwork as SocialNetwork)) &&
+      (!b.formats.length || a.format == null || b.formats.includes(a.format)),
   );
   if (!matched.length) return null;
-  return { forAccountIds: matched.map((a) => a.id) };
+  return { forAccountIds: matched.map((a) => a.id), forFormats };
 }
 
 // ---- fields ------------------------------------------------------------------------------------
@@ -441,6 +457,8 @@ export interface ChunkPin {
   versionId: number;
   /** The task's accounts it is for; null = all of them. */
   forAccountIds: number[] | null;
+  /** Only for variants of these formats (bindings.formats); null = any format. */
+  forFormats?: VariantFormat[] | null;
   /** explicit = named by the plan / the task; auto = matched by its bindings. */
   source: "explicit" | "auto";
   /** What to do with it in this task (a human wrote it, e.g. with «На доработку»). */
@@ -460,6 +478,7 @@ export function pinsOf(value: unknown): ChunkPin[] {
         chunkId,
         versionId,
         forAccountIds: Array.isArray(o.forAccountIds) ? idArray(o.forAccountIds) : null,
+        forFormats: Array.isArray(o.forFormats) ? o.forFormats.filter((f): f is VariantFormat => VARIANT_FORMATS.includes(f as VariantFormat)) : null,
         source: o.source === "explicit" ? "explicit" : "auto",
         note: typeof o.note === "string" && o.note.trim() ? o.note : null,
       } satisfies ChunkPin,
@@ -479,6 +498,8 @@ export async function pickChunks(
     postTypeId: number | null;
     accountIds: number[];
     explicitIds?: number[];
+    /** accountId → the format the human chose there (payload.variantFormats). */
+    formats?: Record<string, VariantFormat>;
     keep?: ChunkPin[];
     /** chunkId → what to do with it in this task. */
     notes?: Record<string, string>;
@@ -505,7 +526,12 @@ export async function pickChunks(
   const target: ChunkTarget = {
     topicId: input.topicId,
     postTypeId: input.postTypeId,
-    accounts: accounts.map((a) => ({ id: Number(a.id), socialNetwork: a.socialNetwork, audienceId: a.audienceId == null ? null : Number(a.audienceId) })),
+    accounts: accounts.map((a) => ({
+      id: Number(a.id),
+      socialNetwork: a.socialNetwork,
+      audienceId: a.audienceId == null ? null : Number(a.audienceId),
+      format: input.formats?.[String(a.id)] ?? null,
+    })),
   };
   const kept = new Map((input.keep ?? []).map((p) => [p.chunkId, p.versionId]));
   const pins: ChunkPin[] = [];
@@ -513,10 +539,10 @@ export async function pickChunks(
     if (c.currentVersionId == null) continue;
     const id = Number(c.id);
     let pin: Omit<ChunkPin, "versionId"> | null = null;
-    if (explicit.has(id)) pin = { chunkId: id, forAccountIds: null, source: "explicit" };
+    if (explicit.has(id)) pin = { chunkId: id, forAccountIds: null, forFormats: null, source: "explicit" };
     else if (c.auto) {
       const m = matchBindings(bindingsOf(c.bindings), target);
-      if (m) pin = { chunkId: id, forAccountIds: m.forAccountIds, source: "auto" };
+      if (m) pin = { chunkId: id, forAccountIds: m.forAccountIds, forFormats: m.forFormats, source: "auto" };
     }
     if (pin) pins.push({ ...pin, versionId: kept.get(id) ?? Number(c.currentVersionId), note: input.notes?.[String(id)] ?? null });
   }
@@ -541,6 +567,8 @@ export interface TaskChunk {
   media: Array<{ id: number; name: string; kind: string; mimeType: string; size: number; url: string }>;
   /** Only for these of the task's accounts; null = all of them. */
   forAccountIds: number[] | null;
+  /** Only for variants of these formats (post, short, video, story, video_note); null = any. */
+  forFormats: VariantFormat[] | null;
   source: "explicit" | "auto";
   /** What to do with it in this task — a human's instruction (e.g. added with «На доработку»): do exactly this. */
   note: string | null;
@@ -574,6 +602,7 @@ export async function resolvePins(pins: ChunkPin[]): Promise<TaskChunk[]> {
       usage: version?.usage ?? null,
       media: (await mediaOf(mediaIds)).map((m) => ({ id: m.id, name: m.name, kind: m.kind, mimeType: m.mimeType, size: m.size, url: m.url })),
       forAccountIds: pin.forAccountIds,
+      forFormats: pin.forFormats ?? null,
       source: pin.source,
       note: pin.note ?? null,
       deleted: !chunk || !version,
@@ -585,7 +614,7 @@ export async function resolvePins(pins: ChunkPin[]): Promise<TaskChunk[]> {
 /** How the agent must treat `TaskContext.chunks` (sent with every context that has them). */
 export const CHUNK_RULES = [
   "chunks — заготовки проекта для этого задания (тексты, промпты, ссылки, логотипы, стикеры, звук, видео, шаблоны).",
-  "1. required: true — использовать обязательно, в каждом варианте, к которому чанк относится (forAccountIds; null — ко всем площадкам задания). required: false — по желанию, если подходит.",
+  "1. required: true — использовать обязательно, в каждом варианте, к которому чанк относится (forAccountIds; null — ко всем площадкам задания) и только в вариантах форматов из forFormats (post — пост, short — Reels/Shorts/клип, video — видео, story — сторис, video_note — кружок; null — любой формат). required: false — по желанию, если подходит.",
   "2. usage — как и где использовать; следуй ему буквально. text — по kind: prompt — указания, которые надо выполнить; text и link — вставить как есть (ссылки не менять и не сокращать); для файлов — описание.",
   "3. Файлы (media[].url) скачивай с тем же ключом. logo / sticker / image — накладывай или прикладывай, не перерисовывая; audio / video — вставляй, как сказано в usage (заставка, перебивка в конце, фон).",
   "3a. note — указание человека, что сделать с этим чанком именно в этом задании (например, чанк добавлен на правках). Это обязательная правка: выполни её и в ответе на правки / в note ревизии напиши, что сделано. Правка вида chunk (в правках видео / картинки) — то же самое с местом: в этот момент / в эту точку кадра; ответь на неё через openpost.video.notes.resolve.",

@@ -548,6 +548,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           postTypeId: numOrNull(postType.id),
           accountIds: fields.accountIds ?? [],
           explicitIds: explicitChunkIds,
+          formats: variantFormatsOf(payload.variantFormats),
           keep: pinsOf(payload.chunks),
           notes: chunkNotesOf(payload.chunkNotes),
           explicitOnly: !CHUNK_TASK_TYPES.includes(fields.type),

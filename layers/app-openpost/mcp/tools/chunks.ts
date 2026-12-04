@@ -1,6 +1,6 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { ChunkModel, ChunkVersionModel } from "../../models/Chunk.js";
-import { CHUNK_KINDS, SOCIAL_NETWORKS } from "../../models/enums.js";
+import { CHUNK_KINDS, SOCIAL_NETWORKS, VARIANT_FORMATS } from "../../models/enums.js";
 import { ProjectModel } from "../../models/Project.js";
 import {
   CHUNK_RULES,
@@ -44,7 +44,7 @@ const bindingsSchema = {
   type: "object",
   description:
     "Where an `auto` chunk applies. Every non-empty list must match; all empty = every task of the project. " +
-    "topicIds / postTypeIds match the task; audienceIds / accountIds / networks match its platforms (the chunk is then " +
+    "topicIds / postTypeIds match the task; audienceIds / accountIds / networks / formats match its platforms (the chunk is then " +
     "for those platforms only). Replaces all bindings on update.",
   properties: {
     topicIds: idList("Topics (openpost.topics), e.g. only announcements."),
@@ -52,6 +52,13 @@ const bindingsSchema = {
     audienceIds: idList("Audiences (openpost.audiences)."),
     accountIds: idList("Accounts (platforms)."),
     networks: { type: "array", items: { type: "string", enum: [...SOCIAL_NETWORKS] }, description: "Networks, e.g. [\"vk\"]." },
+    formats: {
+      type: "array",
+      items: { type: "string", enum: [...VARIANT_FORMATS] },
+      description:
+        "Variant formats: post, short (Reels / Shorts / Клипы), video, story, video_note (Telegram кружок). A platform whose format " +
+        "isn't chosen yet still gets the chunk with `forFormats` — use it only in variants of those formats.",
+    },
   },
   additionalProperties: false,
 };

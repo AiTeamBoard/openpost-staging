@@ -33,6 +33,8 @@ export interface ChunkBindingsRow {
   audienceIds: number[];
   accountIds: number[];
   networks: string[];
+  /** post | short | video | story | video_note */
+  formats: string[];
 }
 
 export interface ChunkFile {
@@ -74,7 +76,7 @@ export interface ChunkRow {
 
 const VERSION_FIELDS = `id number text usage mediaIds media { id name kind mimeType size url previewUrl } note createdByUserId createdByWorkerId createdAt`;
 export const CHUNK_VERSION_FIELDS = VERSION_FIELDS;
-export const CHUNK_FIELDS = `id projectId name kind required auto isActive bindings { topicIds postTypeIds audienceIds accountIds networks }
+export const CHUNK_FIELDS = `id projectId name kind required auto isActive bindings { topicIds postTypeIds audienceIds accountIds networks formats }
   currentVersion { ${VERSION_FIELDS} } createdAt updatedAt`;
 
 export interface TaskChunkRow {
@@ -89,15 +91,31 @@ export interface TaskChunkRow {
   usage: string | null;
   media: ChunkFile[];
   forAccountIds: number[] | null;
+  /** Only for variants of these formats; null = any. */
+  forFormats: string[] | null;
   source: "explicit" | "auto";
   note: string | null;
   deleted: boolean;
 }
 
-export const TASK_CHUNK_FIELDS = `chunkId versionId version latestVersion name kind required text usage media { id name kind mimeType size url } forAccountIds source note deleted`;
+export const TASK_CHUNK_FIELDS = `chunkId versionId version latestVersion name kind required text usage media { id name kind mimeType size url } forAccountIds forFormats source note deleted`;
 
 const hasBindings = (b: ChunkBindingsRow) =>
-  b.topicIds.length + b.postTypeIds.length + b.audienceIds.length + b.accountIds.length + b.networks.length > 0;
+  b.topicIds.length + b.postTypeIds.length + b.audienceIds.length + b.accountIds.length + b.networks.length + (b.formats?.length ?? 0) > 0;
+
+/** Format names in chunk pickers (across platforms). */
+export const CHUNK_FORMAT_LABELS: Record<string, string> = {
+  post: "Пост",
+  short: "Шортс / Reels / Клип",
+  video: "Видео",
+  story: "Сторис",
+  video_note: "Кружок",
+};
+export const CHUNK_FORMATS = ["post", "short", "video", "story", "video_note"] as const;
+/** «только: Кружок, Шортс / Reels / Клип» */
+export function formatsText(formats: string[]): string {
+  return `только: ${formats.map((f) => CHUNK_FORMAT_LABELS[f] ?? f).join(", ")}`;
+}
 
 /** «везде» / «по привязкам» / «вручную» for a chunk row. */
 export function chunkScopeLabel(c: Pick<ChunkRow, "auto" | "bindings">): string {
@@ -112,7 +130,7 @@ function KindIcon({ kind, className }: { kind: string | null; className?: string
 
 // ---- picker for plans and new tasks ------------------------------------------------------------
 
-const LIST = `query ChunkList($projectId: Int!) { chunks(projectId: $projectId) { id name kind required auto bindings { topicIds postTypeIds audienceIds accountIds networks } } }`;
+const LIST = `query ChunkList($projectId: Int!) { chunks(projectId: $projectId) { id name kind required auto bindings { topicIds postTypeIds audienceIds accountIds networks formats } } }`;
 const PREVIEW = `query ChunkPreview($projectId: Int!, $accountIds: [Int!], $topicId: Int, $postTypeId: Int, $chunkIds: [Int!]) {
   chunkPreview(projectId: $projectId, accountIds: $accountIds, topicId: $topicId, postTypeId: $postTypeId, chunkIds: $chunkIds) { ${TASK_CHUNK_FIELDS} }
 }`;
@@ -200,6 +218,7 @@ export function ChunkPicker({
                   {c.forAccountIds && (
                     <span className="text-muted-foreground">· для {c.forAccountIds.map((id) => accountNames?.[id] ?? `#${id}`).join(", ")}</span>
                   )}
+                  {c.forFormats && <span className="text-muted-foreground">· {formatsText(c.forFormats)}</span>}
                 </li>
               ))}
             </ul>
@@ -239,6 +258,7 @@ export function TaskChunkList({ projectId, chunks, accounts }: { projectId: numb
               {c.required ? "обязательно" : "по желанию"}
             </span>
             {c.forAccountIds && <span className="text-xs text-muted-foreground">· для {c.forAccountIds.map((id) => names[id] ?? `#${id}`).join(", ")}</span>}
+            {c.forFormats && <span className="text-xs text-muted-foreground">· {formatsText(c.forFormats)}</span>}
             {c.deleted && <span className="text-xs text-red-700 dark:text-red-300">удалён</span>}
           </div>
           {c.note && (

@@ -58,15 +58,29 @@ describe("chunks: bindings", () => {
       { id: 11, socialNetwork: "telegram", audienceId: null },
     ],
   };
-  const empty = { topicIds: [], postTypeIds: [], audienceIds: [], accountIds: [], networks: [] };
+  const empty = { topicIds: [], postTypeIds: [], audienceIds: [], accountIds: [], networks: [], formats: [] };
 
   it("all empty = everywhere; task-level lists filter the task; account-level lists pick platforms", () => {
-    expect(matchBindings(empty, target)).toEqual({ forAccountIds: null });
+    expect(matchBindings(empty, target)).toEqual({ forAccountIds: null, forFormats: null });
     expect(matchBindings({ ...empty, topicIds: [2] }, target)).toBeNull();
-    expect(matchBindings({ ...empty, topicIds: [1] }, target)).toEqual({ forAccountIds: null });
-    expect(matchBindings({ ...empty, networks: ["vk"] }, target)).toEqual({ forAccountIds: [10] });
+    expect(matchBindings({ ...empty, topicIds: [1] }, target)).toEqual({ forAccountIds: null, forFormats: null });
+    expect(matchBindings({ ...empty, networks: ["vk"] }, target)).toEqual({ forAccountIds: [10], forFormats: null });
     expect(matchBindings({ ...empty, audienceIds: [5], networks: ["telegram"] }, target)).toBeNull();
     expect(matchBindings({ ...empty, postTypeIds: [3] }, target)).toBeNull();
+  });
+
+  it("formats: several at once; a platform with another chosen format is out, one not chosen yet gets it with forFormats", () => {
+    const withFormats = {
+      ...target,
+      accounts: [
+        { id: 10, socialNetwork: "vk", audienceId: 5, format: "post" as const },
+        { id: 11, socialNetwork: "telegram", audienceId: null, format: "video_note" as const },
+        { id: 12, socialNetwork: "instagram", audienceId: null, format: null },
+      ],
+    };
+    expect(matchBindings({ ...empty, formats: ["video_note", "short"] }, withFormats)).toEqual({ forAccountIds: [11, 12], forFormats: ["video_note", "short"] });
+    expect(matchBindings({ ...empty, formats: ["story"], networks: ["vk"] }, withFormats)).toBeNull();
+    expect(matchBindings({ ...empty, formats: ["post", "story"] }, withFormats)).toEqual({ forAccountIds: [10, 12], forFormats: ["post", "story"] });
   });
 });
 
@@ -121,6 +135,16 @@ describe("chunks: tasks", () => {
       ["Логотип", 1, null],
     ]);
     expect(nextCtx.chunks.find((c) => c.chunkId === Number(vkLinks.id))?.text).toBe("vk.com/club1");
+  });
+
+  it("a format-bound chunk follows the formats the human chose for the task's platforms", async () => {
+    const { svc, projectId, vk, tg, user, agent } = await world();
+    await expect(createChunk(projectId, { name: "x", text: "…", bindings: { formats: ["reels"] } }, user)).rejects.toThrow(/bindings.formats/);
+    const circle = await createChunk(projectId, { name: "Кружок-концовка", kind: "prompt", text: "В конце — «подписывайтесь»", bindings: { formats: ["video_note", "short"] } }, user);
+    await svc.createTask(user, { projectId, type: "generate", title: "Пост", accountIds: [vk, tg], prototypeAccountId: tg, variantFormats: { [tg]: "video_note" } });
+    const ctx = (await svc.claimTask(agent, { projectId }))!;
+    expect(ctx.chunks).toMatchObject([{ chunkId: Number(circle.id), forAccountIds: [tg], forFormats: ["video_note", "short"] }]);
+    expect(ctx.chunkRules).toMatch(/forFormats/);
   });
 
   it("revise tasks get no chunks; a deleted chunk stays as a name; chunkIds must be of the project", async () => {

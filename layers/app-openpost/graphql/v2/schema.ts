@@ -208,6 +208,8 @@ type ChunkBindings {
   audienceIds: [Int!]!
   accountIds: [Int!]!
   networks: [String!]!
+  "post | short | video | story | video_note (кружок)"
+  formats: [String!]!
 }
 
 input ChunkBindingsInput {
@@ -216,6 +218,8 @@ input ChunkBindingsInput {
   audienceIds: [Int!]
   accountIds: [Int!]
   networks: [String!]
+  "post | short | video | story | video_note"
+  formats: [String!]
 }
 
 "One version of a chunk's content (immutable)."
@@ -298,6 +302,8 @@ type TaskChunk {
   media: [TaskChunkFile!]!
   "Only for these of the task's accounts; null = all."
   forAccountIds: [Int!]
+  "Only for variants of these formats; null = any."
+  forFormats: [String!]
   "explicit (named by the plan / task) | auto (matched by bindings)"
   source: String!
   "What to do with it in this task (a human's instruction)."

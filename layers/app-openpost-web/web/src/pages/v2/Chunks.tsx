@@ -26,7 +26,10 @@ import {
   type ChunkFile,
   type ChunkRow,
   type ChunkVersionRow,
+  CHUNK_FORMAT_LABELS,
+  CHUNK_FORMATS,
 } from "@/v2/chunks";
+import { FORMAT_META } from "@/v2/formats";
 
 const QUERY = `query Chunks($projectId: Int!) {
   chunks(projectId: $projectId, includeInactive: true) { ${CHUNK_FIELDS} }
@@ -63,7 +66,7 @@ interface Draft {
   note: string;
 }
 
-const EMPTY_BINDINGS: ChunkBindingsRow = { topicIds: [], postTypeIds: [], audienceIds: [], accountIds: [], networks: [] };
+const EMPTY_BINDINGS: ChunkBindingsRow = { topicIds: [], postTypeIds: [], audienceIds: [], accountIds: [], networks: [], formats: [] };
 
 function draftOf(c: ChunkRow | null): Draft {
   return {
@@ -72,12 +75,17 @@ function draftOf(c: ChunkRow | null): Draft {
     required: c?.required ?? true,
     auto: c?.auto ?? true,
     isActive: c?.isActive ?? true,
-    bindings: c?.bindings ?? EMPTY_BINDINGS,
+    bindings: c?.bindings ? { ...EMPTY_BINDINGS, ...c.bindings, formats: c.bindings.formats ?? [] } : EMPTY_BINDINGS,
     text: c?.currentVersion?.text ?? "",
     usage: c?.currentVersion?.usage ?? "",
     media: c?.currentVersion?.media ?? [],
     note: "",
   };
+}
+
+function FormatIcon({ format }: { format: (typeof CHUNK_FORMATS)[number] }) {
+  const Icon = FORMAT_META[format].icon;
+  return <Icon className="h-3 w-3" aria-hidden />;
 }
 
 function Chips<T extends string | number>({
@@ -374,7 +382,7 @@ function ChunkDialog({
               <div className="text-sm font-medium">Куда подключать</div>
               <p className="text-xs text-muted-foreground">
                 Ничего не выбрано — во все задания проекта. Выбранные условия должны совпасть все. Темы и типы постов — для задания целиком;
-                аудитории, площадки и сети — только для этих площадок задания.
+                аудитории, площадки, сети и форматы — только для этих площадок задания. В каждой строке можно выбрать несколько.
               </p>
               <Chips label="Темы" items={refs.topics} value={draft.bindings.topicIds} onChange={(v) => setBinding("topicIds", v)} />
               <Chips label="Типы постов" items={refs.postTypes} value={draft.bindings.postTypeIds} onChange={(v) => setBinding("postTypeIds", v)} />
@@ -384,6 +392,12 @@ function ChunkDialog({
                 items={networks.map((n) => ({ id: n, name: networkMeta(n).label, icon: <NetworkIcon network={n} size="sm" decorative /> }))}
                 value={draft.bindings.networks}
                 onChange={(v) => setBinding("networks", v)}
+              />
+              <Chips
+                label="Форматы"
+                items={CHUNK_FORMATS.map((f) => ({ id: f as string, name: CHUNK_FORMAT_LABELS[f], icon: <FormatIcon format={f} /> }))}
+                value={draft.bindings.formats}
+                onChange={(v) => setBinding("formats", v)}
               />
               <Chips
                 label="Площадки"
@@ -434,6 +448,7 @@ function scopeText(c: ChunkRow, refs: Refs): string {
     ...name(refs.postTypes, b.postTypeIds).map((n) => `тип «${n}»`),
     ...name(refs.audiences, b.audienceIds).map((n) => `аудитория «${n}»`),
     ...b.networks.map((n) => networkMeta(n).label),
+    ...(b.formats ?? []).map((f) => CHUNK_FORMAT_LABELS[f] ?? f),
     ...name(refs.accounts, b.accountIds),
   ];
   return parts.length ? parts.join(", ") : chunkScopeLabel(c);

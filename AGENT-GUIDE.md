@@ -188,9 +188,11 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 
 Как чанк попадает в задание:
 
-- **автоматически** (`auto: true`) — по привязкам `bindings`: темы, типы постов, аудитории, площадки, сети. Все
+- **автоматически** (`auto: true`) — по привязкам `bindings`: темы, типы постов, аудитории, площадки, сети, форматы. Все
   заполненные условия должны совпасть, пустые привязки — во все задания проекта. Темы и типы постов относятся к
-  заданию целиком; аудитории, площадки и сети — только к своим площадкам (`forAccountIds`);
+  заданию целиком; аудитории, площадки и сети — только к своим площадкам (`forAccountIds`); форматы (`post`, `short` —
+  Reels / Shorts / клип, `video`, `story`, `video_note` — кружок) — только к вариантам этих форматов (`forFormats`). Если
+  формат площадки ещё не выбран, чанк всё равно приходит: применяй его, только если делаешь вариант такого формата;
 - **явно** — контент-план или задание называет его в `chunkIds` (тогда для всех площадок задания).
 
 Чанки получают задания `generate` и `update_listing`. Кроме того, человек может приложить чанк на правках
@@ -208,7 +210,7 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 "chunks": [{ "chunkId": 3, "version": 2, "latestVersion": 2, "name": "Логотип", "kind": "logo", "required": true,
              "text": "Логотип RestoApp, PNG", "usage": "Правый верхний угол, 8% ширины",
              "media": [{ "id": 42, "name": "logo.png", "mimeType": "image/png", "url": "/media/42" }],
-             "forAccountIds": [7], "source": "auto" }],
+             "forAccountIds": [7], "forFormats": ["short"], "source": "auto" }],
 "chunkRules": "…как использовать…"
 ```
 
