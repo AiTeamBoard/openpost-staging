@@ -1,4 +1,5 @@
 // «Чанки»: ready pieces of the project the agent gets with its tasks. Route /p/:projectId/chunks[?chunk=ID]
+import { useUrlEntity } from "@/v2/url";
 import * as React from "react";
 import { Archive, History, Loader2, Paperclip, Pencil, Plus, Puzzle, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -457,18 +458,12 @@ export default function ChunksPage(props: V2ServerProps) {
   const chunks = all.filter((c) => showArchive || c.isActive);
   const archived = all.length - all.filter((c) => c.isActive).length;
 
-  // ?chunk=ID (a link from a task card) opens that chunk once.
-  const opened = React.useRef(false);
-  React.useEffect(() => {
-    if (opened.current || !data) return;
-    opened.current = true;
-    const id = Number(new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("chunk"));
-    const found = all.find((c) => c.id === id);
-    if (found) {
-      if (!found.isActive) setShowArchive(true);
-      setDialog({ chunk: found });
-    }
-  }, [data, all]);
+  // ?chunk=ID: the open chunk is addressable (links from task cards and from people).
+  const openChunk = React.useCallback((chunk: ChunkRow) => {
+    if (!chunk.isActive) setShowArchive(true);
+    setDialog({ chunk });
+  }, []);
+  useUrlEntity("chunk", data?.chunks, dialog?.chunk?.id ?? null, openChunk);
 
   return (
     <V2Page

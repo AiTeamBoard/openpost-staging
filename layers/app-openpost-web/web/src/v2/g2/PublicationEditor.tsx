@@ -20,6 +20,7 @@ import { navigate } from "@/lib/navigation";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
 import { networkMeta, languageLabel } from "@/v2/networks";
 import { routes } from "@/v2/routes";
+import { setUrlParams } from "@/v2/url";
 import { ACTOR_LABELS } from "@/v2/statuses";
 import type { PreviewMode } from "@/v2/types";
 import type { V2ServerProps } from "@/v2/V2Page";
@@ -98,16 +99,10 @@ function collectMedia(pub: GPublication): Record<number, GMedia> {
   return map;
 }
 
-function setUrlVariant(variantId: number, video: boolean) {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  url.searchParams.set("variant", String(variantId));
-  if (video) url.searchParams.set("video", "1");
-  else {
-    url.searchParams.delete("video");
-    url.searchParams.delete("t");
-  }
-  window.history.replaceState(window.history.state, "", url.toString());
+/** `tab` is null while nobody picked one (the editor chooses by itself). */
+function setUrlVariant(variantId: number, tab: RightTab | null) {
+  const video = tab === "video";
+  setUrlParams({ variant: variantId, video: video ? 1 : null, tab: video ? null : tab, ...(video ? {} : { t: null }) });
 }
 
 // ---- page --------------------------------------------------------------------------------
@@ -126,7 +121,8 @@ export function PublicationEditorPage({ server }: { server: V2ServerProps }) {
   );
 }
 
-type RightTab = "preview" | "discussion" | "history" | "video" | "images";
+const RIGHT_TABS = ["preview", "discussion", "history", "video", "images"] as const;
+type RightTab = (typeof RIGHT_TABS)[number];
 
 function PublicationEditor({ server, projectId, publicationId }: { server: V2ServerProps; projectId: number; publicationId: number }) {
   const reloadShell = useReloadShell();
@@ -140,7 +136,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   const [drafts, setDrafts] = React.useState<Record<number, Draft>>({});
   const [knownMedia, setKnownMedia] = React.useState<Record<number, GMedia>>({});
   const [rightTab, setRightTabState] = React.useState<RightTab>(
-    server.query.video === "1" ? "video" : server.query.tab === "history" ? "history" : server.query.tab === "images" ? "images" : "preview",
+    server.query.video === "1" ? "video" : (RIGHT_TABS.find((t) => t === server.query.tab) ?? "preview"),
   );
   /** The human picked a tab (or the link did): don't switch to «Видео» on their behalf. */
   const tabChosen = React.useRef(server.query.video != null || server.query.tab != null);
@@ -199,8 +195,15 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
       .catch(() => undefined);
   }, [load, projectId]);
 
+  // Edit, revision and picture ids belong to one variant.
+  const paramsOf = React.useRef(activeId);
   React.useEffect(() => {
-    if (activeId !== null) setUrlVariant(activeId, rightTab === "video");
+    if (paramsOf.current !== null && paramsOf.current !== activeId) setUrlParams({ note: null, rev: null, base: null, image: null });
+    paramsOf.current = activeId;
+  }, [activeId]);
+
+  React.useEffect(() => {
+    if (activeId !== null) setUrlVariant(activeId, rightTab === "video" || tabChosen.current ? rightTab : null);
   }, [activeId, rightTab]);
 
   // Warn before leaving with unsaved edits.

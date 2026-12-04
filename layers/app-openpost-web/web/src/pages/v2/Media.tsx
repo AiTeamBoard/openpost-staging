@@ -1,4 +1,5 @@
 /* 12. Медиатека (UI-v2 §12). Route /p/:projectId/media */
+import { urlId, useUrlEntity } from "@/v2/url";
 import * as React from "react";
 import { Bot, FileIcon, Play, Trash2, Upload, User } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -48,7 +49,10 @@ export default function MediaPage(props: V2ServerProps) {
 
   const info = useGql<{ mediaUploadInfo: GMediaUploadInfo }>(INFO, { projectId });
   const state = useGql<{ media: { items: GMedia[]; total: number } }>(QUERY, { projectId, kind: kind || null, limit: PAGE, offset });
-  React.useEffect(() => syncQuery({ kind }), [kind]);
+  React.useEffect(() => syncQuery({ kind, media: urlId("media") }), [kind]);
+  useUrlEntity<GMedia>("media", state.data?.media.items, open?.id ?? null, setOpen, async (id) =>
+    (await gql<{ mediaItem: GMedia }>(`query G3MediaItem($id: Int!) { mediaItem(id: $id) { ${MEDIA_FIELDS} } }`, { id })).mediaItem,
+  );
 
   const limits = info.data?.mediaUploadInfo ?? null;
 

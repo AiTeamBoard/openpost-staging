@@ -6,12 +6,14 @@ import { Send } from "lucide-react";
 
 interface LoginPageProps {
   error?: string | null;
+  /** The page the visitor was sent here from; the form returns them to it. */
+  next?: string | null;
 }
 
 // Login is a classic server-handled form: it POSTs to /auth/login, which sets
 // the httpOnly auth cookie and redirects. On failure the controller re-renders
 // this page with an `error` prop.
-const Login = ({ error }: LoginPageProps) => {
+const Login = ({ error, next }: LoginPageProps) => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -34,6 +36,7 @@ const Login = ({ error }: LoginPageProps) => {
           className="space-y-5"
           onSubmit={() => setLoading(true)}
         >
+          {next && <input type="hidden" name="next" value={next} />}
           <div className="space-y-2">
             <Label htmlFor="email">Email</Label>
             <Input

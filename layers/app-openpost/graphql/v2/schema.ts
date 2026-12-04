@@ -1045,6 +1045,8 @@ extend type Query {
   calendar(projectId: Int!, from: String!, to: String!, accountId: Int, status: [String!]): [Variant!]!
 
   media(projectId: Int!, kind: String, limit: Int, offset: Int): MediaPage!
+  "One file by id (a link to it may point past the first page of the library)."
+  mediaItem(id: Int!): Media!
   mediaUploadInfo(projectId: Int!): MediaUploadInfo!
   videoNotes(variantId: Int!): [VideoNote!]!
 

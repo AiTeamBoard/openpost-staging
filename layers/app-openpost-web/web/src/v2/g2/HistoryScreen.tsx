@@ -7,6 +7,7 @@ import { toast } from "@/components/ui/sonner";
 import { NetworkIcon, VariantStatusBadge } from "@/components/v2";
 import { networkMeta } from "@/v2/networks";
 import { routes } from "@/v2/routes";
+import { setUrlParams } from "@/v2/url";
 import type { V2ServerProps } from "@/v2/V2Page";
 import { errorMessage, fetchPublication, fetchWorkers, mutations, numParam, type GMedia, type GPublication, type GRevision } from "./api";
 import { G2Page, useReloadShell } from "./G2Page";
@@ -54,10 +55,7 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
   }, [load]);
 
   React.useEffect(() => {
-    if (activeId === null || typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("variant", String(activeId));
-    window.history.replaceState(window.history.state, "", url.toString());
+    if (activeId !== null) setUrlParams({ variant: activeId });
   }, [activeId]);
 
   const userNames = React.useMemo<Record<number, string>>(() => {
@@ -110,7 +108,10 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
             type="button"
             role="tab"
             aria-selected={v.id === variant.id}
-            onClick={() => setActiveId(v.id)}
+            onClick={() => {
+              setUrlParams({ rev: null, base: null });
+              setActiveId(v.id);
+            }}
             className={cn(
               "inline-flex h-8 items-center gap-1.5 rounded-full border px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               v.id === variant.id ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",

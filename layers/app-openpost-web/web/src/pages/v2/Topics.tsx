@@ -1,4 +1,5 @@
 // Screen 15 «Темы» (UI-v2 §15). Agent G1.
+import { useUrlEntity } from "@/v2/url";
 import * as React from "react";
 import { Loader2, Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -155,6 +156,8 @@ export default function TopicsPage(props: V2ServerProps) {
   const [dialog, setDialog] = React.useState<{ topic: TopicRow | null } | null>(null);
   const [deleting, setDeleting] = React.useState<TopicRow | null>(null);
   const topics = data?.topics ?? [];
+  const openTopic = React.useCallback((topic: TopicRow) => setDialog({ topic }), []);
+  useUrlEntity("topic", data?.topics, dialog?.topic?.id ?? null, openTopic);
 
   return (
     <V2Page

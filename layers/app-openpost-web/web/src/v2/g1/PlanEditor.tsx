@@ -2,6 +2,7 @@
  * Content plan form (UI-v2 §13): a form, never a node canvas. Frequency + time + weekday ticks turn
  * into a cron on the server (PlanScheduleInput); «Свой cron» sends the cron itself.
  */
+import { setUrlParams } from "@/v2/url";
 import * as React from "react";
 import { ChunkPicker } from "@/v2/chunks";
 import { ArrowLeft, CalendarClock, ExternalLink, Loader2, Play, Trash2 } from "lucide-react";
@@ -370,7 +371,13 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
         )}
       </div>
 
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs
+        value={tab}
+        onValueChange={(v) => {
+          setTab(v);
+          if (plan) setUrlParams({ tab: v === "runs" ? "runs" : null });
+        }}
+      >
         <TabsList>
           <TabsTrigger value="form">Настройки</TabsTrigger>
           <TabsTrigger value="runs" disabled={!plan}>

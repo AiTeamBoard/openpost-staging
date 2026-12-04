@@ -1,4 +1,5 @@
 // Screen 14 «Площадки» (UI-v2 §14). Agent G1. Credentials are never shown or edited here.
+import { useUrlEntity } from "@/v2/url";
 import * as React from "react";
 import { AlertTriangle, ExternalLink, Loader2, MoreHorizontal, Pencil, Plus, Store, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -456,6 +457,9 @@ export default function AccountsPage(props: V2ServerProps) {
 
   const groups = data?.accountGroups ?? [];
   const total = groups.reduce((n, g) => n + g.accounts.length, 0);
+  const allAccounts = React.useMemo(() => data?.accountGroups.flatMap((g) => g.accounts), [data]);
+  const openAccount = React.useCallback((account: AccountRow) => setDialog({ account }), []);
+  useUrlEntity("account", allAccounts, dialog?.account?.id ?? null, openAccount);
 
   const patch = (id: number, p: Partial<AccountRow>) =>
     setData((d) => (d ? { accountGroups: d.accountGroups.map((g) => ({ ...g, accounts: g.accounts.map((a) => (a.id === id ? { ...a, ...p } : a)) })) } : d));

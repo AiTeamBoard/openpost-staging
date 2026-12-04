@@ -13,6 +13,7 @@ import { FORMAT_META } from "@/v2/formats";
 import { formatAgo, formatLongDateTime } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
+import { setUrlParams } from "@/v2/url";
 import { toPreviewMedia, type PreviewMode } from "@/v2/types";
 import type { V2ServerProps } from "@/v2/V2Page";
 import {
@@ -54,16 +55,6 @@ export function ReviewQueuePage({ server }: { server: V2ServerProps }) {
   );
 }
 
-function setUrlFilters(accountId: number | null, topicId: number | null) {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  if (accountId) url.searchParams.set("account", String(accountId));
-  else url.searchParams.delete("account");
-  if (topicId) url.searchParams.set("topic", String(topicId));
-  else url.searchParams.delete("topic");
-  window.history.replaceState(window.history.state, "", url.toString());
-}
-
 function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: number }) {
   const reloadShell = useReloadShell();
   const [accountId, setAccountId] = React.useState<number | null>(numParam(server.query.account));
@@ -74,10 +65,12 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   const [accounts, setAccounts] = React.useState<GAccount[]>([]);
   const [topics, setTopics] = React.useState<GTopic[]>([]);
   const [workerNames, setWorkerNames] = React.useState<Record<number, string>>({});
-  const [selectedId, setSelectedId] = React.useState<number | null>(null);
+  const [selectedId, setSelectedId] = React.useState<number | null>(numParam(server.query.variant));
+  /** `?variant=` of the link, until the first load has looked for it. */
+  const linkedId = React.useRef(numParam(server.query.variant));
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
   /** Video variants: timeline review (default) or the post preview. */
-  const [panel, setPanel] = React.useState<Panel>("video");
+  const [panel, setPanel] = React.useState<Panel>(server.query.panel === "post" ? "post" : "video");
   const [userNames] = React.useState<Record<number, string>>(() => {
     const id = Number(server.user.id);
     return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
@@ -94,6 +87,16 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
         setTotal(q.total);
         setError(null);
         const flat = q.groups.flatMap((g) => g.variants);
+        const linked = linkedId.current;
+        linkedId.current = null;
+        if (linked !== null && !flat.some((v) => v.id === linked)) {
+          // The link is about a variant that is no longer waiting (decided, or filtered out): show it itself.
+          const found = await fetchVariantFull(linked).catch(() => null);
+          if (found) {
+            window.location.replace(`${routes.publication(projectId, found.publicationId, linked)}&from=review`);
+            return;
+          }
+        }
         setSelectedId((cur) => {
           if (keepIndex !== undefined) return flat[Math.min(keepIndex, flat.length - 1)]?.id ?? null;
           return flat.some((v) => v.id === cur) ? cur : flat[0]?.id ?? null;
@@ -106,9 +109,21 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   );
 
   React.useEffect(() => {
-    setUrlFilters(accountId, topicId);
     void load();
-  }, [load, accountId, topicId]);
+  }, [load]);
+
+  // Edit, revision and picture ids belong to one variant.
+  const paramsOf = React.useRef(selectedId);
+  React.useEffect(() => {
+    if (paramsOf.current !== null && paramsOf.current !== selectedId) setUrlParams({ note: null, rev: null, base: null, image: null });
+    paramsOf.current = selectedId;
+  }, [selectedId]);
+
+  // The address always names what is on screen, so it can be sent to someone.
+  React.useEffect(() => {
+    if (!groups) return;
+    setUrlParams({ account: accountId, topic: topicId, variant: selectedId, panel: panel === "post" ? "post" : null });
+  }, [groups, accountId, topicId, selectedId, panel]);
 
   // New submissions / decisions from elsewhere: refresh the queue (selection is kept if it's still there).
   useLiveRefresh(() => void load());
@@ -124,6 +139,13 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
       .then((ws) => setWorkerNames(Object.fromEntries(ws.map((w) => [w.id, w.name]))))
       .catch(() => undefined);
   }, [projectId]);
+
+  const scrolled = React.useRef(false);
+  React.useEffect(() => {
+    if (scrolled.current || !rows.length) return;
+    scrolled.current = true;
+    listRef.current?.querySelector<HTMLElement>(`[data-variant="${selectedId}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [rows, selectedId]);
 
   const index = rows.findIndex((r) => r.variant.id === selectedId);
   const selected = index >= 0 ? rows[index] : null;

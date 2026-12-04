@@ -370,6 +370,8 @@ export const configQueries: Record<string, Resolver> = {
     });
   }),
 
+  mediaItem: authed(async (actor, args) => services().media.get(actor, id(args.id))),
+
   mediaUploadInfo: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     await assertProject(actor, projectId);

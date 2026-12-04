@@ -3,6 +3,7 @@
  * notes and text / image / audio inserts drawn over the picture. «На доработку» (ApprovalBar) hands the
  * open notes to the agent; its answers come back on the same notes.
  */
+import { setUrlParams, urlId } from "@/v2/url";
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Link2, Loader2, Maximize, Minimize, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -81,7 +82,11 @@ export function VideoReview({
 }: VideoReviewProps) {
   const revisions = React.useMemo(() => variant.revisions.filter((r) => videosOf(r).length > 0), [variant.revisions]);
   const currentId = variant.currentRevisionId;
-  const [viewRevId, setViewRevId] = React.useState<number | null>(() => (revisions.some((r) => r.id === currentId) ? currentId : (revisions.at(-1)?.id ?? null)));
+  const [viewRevId, setViewRevId] = React.useState<number | null>(() => {
+    const linked = urlId("rev");
+    if (revisions.some((r) => r.id === linked)) return linked;
+    return revisions.some((r) => r.id === currentId) ? currentId : (revisions.at(-1)?.id ?? null);
+  });
   const [compareRevId, setCompareRevId] = React.useState<number | null>(null);
   const [videoIdx, setVideoIdx] = React.useState(0);
 
@@ -453,6 +458,24 @@ export function VideoReview({
     if (!n) return;
     void guard(() => videoNoteMutations.update(n.id, n.kind === "audio" ? { startSec: start } : { startSec: start, endSec: end })).catch(() => undefined);
   };
+
+  // `?note=` opens that edit once the video is ready; afterwards the address follows the selection.
+  const [noteRestored, setNoteRestored] = React.useState(() => urlId("note") === null);
+  React.useEffect(() => {
+    if (noteRestored || !video) return;
+    const note = notes.find((n) => n.id === urlId("note"));
+    const el = videoRef.current;
+    const go = () => {
+      if (note) pickNote(note);
+      setNoteRestored(true);
+    };
+    if (!note || !el || el.readyState >= 1) go();
+    else el.addEventListener("loadedmetadata", go, { once: true });
+    return () => el?.removeEventListener("loadedmetadata", go);
+  }, [noteRestored, video?.id, notes, pickNote]);
+  React.useEffect(() => {
+    if (noteRestored) setUrlParams({ note: selectedId, rev: viewRevId === currentId ? null : viewRevId });
+  }, [noteRestored, selectedId, viewRevId, currentId]);
 
   const panelHandlers = {
     onDelete: (n: GVideoNote) => guard(() => videoNoteMutations.remove(n.id), "Правка удалена"),

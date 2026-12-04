@@ -46,6 +46,7 @@ export default class AppOpenPostFrontend extends AppInertiajs {
       title: "Вход — OpenPost",
       props: (req: Request): InertiaPageProps => ({
         error: req.query.error ? "Неверный email или пароль" : null,
+        next: safeNext(req.query.next),
       }),
     },
     // v2 screens (v2pages/g1..g3.ts; one file per screen agent).
@@ -84,6 +85,7 @@ export default class AppOpenPostFrontend extends AppInertiajs {
     const parseForm = express.urlencoded({ extended: false });
 
     this.appManager.app.post("/auth/login", parseForm, async (req: Request, res: Response) => {
+      const next = safeNext((req.body as Record<string, unknown>)?.next);
       try {
         const email = String((req.body as Record<string, unknown>)?.email ?? "");
         const password = String((req.body as Record<string, unknown>)?.password ?? "");
@@ -91,14 +93,14 @@ export default class AppOpenPostFrontend extends AppInertiajs {
 
         if (result.success && result.token) {
           this.setAuthCookie(res, result.token);
-          res.redirect(302, "/");
+          res.redirect(302, next ?? "/");
           return;
         }
       } catch (error) {
         console.error("Login failed", error);
       }
 
-      res.redirect(302, "/login?error=1");
+      res.redirect(302, loginUrl(next, true));
     });
 
     this.appManager.app.post("/auth/logout", (_req: Request, res: Response) => {
@@ -151,6 +153,22 @@ export default class AppOpenPostFrontend extends AppInertiajs {
   }
 }
 
+/** Where to go after signing in: only a path on this site, never another host. */
+export function safeNext(value: unknown): string | null {
+  if (typeof value !== "string" || !value.startsWith("/") || value === "/") return null;
+  // Browsers read "//host" and "/\\host" as another site, and drop tabs and newlines first.
+  if (/^\/[/\\]/.test(value) || /[\u0000-\u001f]/.test(value)) return null;
+  return value;
+}
+
+function loginUrl(next: string | null, error = false): string {
+  const params = new URLSearchParams();
+  if (error) params.set("error", "1");
+  if (next) params.set("next", next);
+  const query = params.toString();
+  return query ? `/login?${query}` : "/login";
+}
+
 // Express middleware that protects the authenticated pages. The Inertia adapter
 // resolves props without access to `res`, so redirects for unauthenticated
 // visitors are handled here, before the page routes run.
@@ -175,9 +193,9 @@ function createAuthGuard() {
           (req as Request & { user?: AuthUser | null }).user = user;
           next();
         } else {
-          res.redirect(302, "/login");
+          res.redirect(302, loginUrl(safeNext(req.originalUrl)));
         }
       })
-      .catch(() => res.redirect(302, "/login"));
+      .catch(() => res.redirect(302, loginUrl(safeNext(req.originalUrl))));
   };
 }

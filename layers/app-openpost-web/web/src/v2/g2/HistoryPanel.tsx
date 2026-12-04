@@ -1,4 +1,5 @@
 import * as React from "react";
+import { setUrlParams, urlId } from "@/v2/url";
 import { Bot, Check, History as HistoryIcon, Loader2, RotateCcw, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -24,16 +25,24 @@ export interface HistoryPanelProps {
 export function HistoryPanel({ variant, account, mediaById, userNames, workerNames, onRestore, wide }: HistoryPanelProps) {
   const revisions = React.useMemo(() => [...variant.revisions].sort((a, b) => a.number - b.number), [variant.revisions]);
   const currentId = variant.currentRevisionId ?? revisions[revisions.length - 1]?.id ?? null;
-  const [afterId, setAfterId] = React.useState<number | null>(currentId);
-  const [beforeId, setBeforeId] = React.useState<number | null>(null);
+  const [afterId, setAfterId] = React.useState<number | null>(() => urlId("rev") ?? currentId);
+  const [beforeId, setBeforeId] = React.useState<number | null>(() => urlId("base"));
   const [restoring, setRestoring] = React.useState(false);
   const [restoreError, setRestoreError] = React.useState<string | null>(null);
 
   // Follow the current revision when it changes (new revision from the agent / a save).
+  const followed = React.useRef(`${variant.id}:${currentId}`);
   React.useEffect(() => {
+    const key = `${variant.id}:${currentId}`;
+    if (followed.current === key) return;
+    followed.current = key;
     setAfterId(currentId);
     setBeforeId(null);
   }, [currentId, variant.id]);
+  // The compared pair is part of the link.
+  React.useEffect(() => {
+    setUrlParams({ rev: afterId === currentId ? null : afterId, base: beforeId });
+  }, [afterId, beforeId, currentId]);
 
   const after = revisions.find((r) => r.id === afterId) ?? revisions[revisions.length - 1] ?? null;
   const afterIdx = after ? revisions.indexOf(after) : -1;
