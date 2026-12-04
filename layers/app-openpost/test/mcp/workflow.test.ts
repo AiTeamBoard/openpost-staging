@@ -191,6 +191,20 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
   });
 
   it("generate: claim → upload via slot → publications.create with 2 accounts → complete", async () => {
+    // The agent sets up an audience; VK takes its language, the context gives it per account.
+    const audience = (await call(server, agent, "openpost.audiences.create", {
+      projectId,
+      name: "Coffee lovers",
+      description: "Regulars of the café",
+      language: "EN",
+    })) as { id: number; language: string; accountIds: number[] };
+    expect(audience).toMatchObject({ language: "en", accountIds: [] });
+    expect(await call(server, agent, "openpost.accounts.update", { id: vkId, audienceId: audience.id })).toMatchObject({
+      audienceId: audience.id,
+      language: "en",
+    });
+    expect((await callError(server, agent, "openpost.accounts.update", { id: tgId, language: "de" })).status).toBe(400);
+
     const task = await workflow.createTask(user, {
       projectId,
       type: "generate",
@@ -205,6 +219,8 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
     expect(ctx.project.agentPrompt).toBe("Friendly tone");
     expect(ctx.topic?.id).toBe(topicId);
     expect(ctx.accounts.map((a) => a.id)).toEqual([vkId, tgId]);
+    expect(ctx.accounts[0]).toMatchObject({ audience: { id: audience.id, name: "Coffee lovers", description: "Regulars of the café" }, language: "en" });
+    expect(ctx.accounts[1]).toMatchObject({ audience: null, language: null });
 
     const beat = (await call(server, agent, "openpost.tasks.heartbeat", { taskId: task.id })) as { lockedUntil: string };
     expect(new Date(beat.lockedUntil).getTime()).toBeGreaterThan(Date.now());

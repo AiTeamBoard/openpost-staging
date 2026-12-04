@@ -63,6 +63,7 @@ describe("OpenPost MCP config tools", () => {
       new Set([
         "openpost.projects",
         "openpost.accounts",
+        "openpost.audiences",
         "openpost.topics",
         "openpost.postTypes",
         "openpost.plans",

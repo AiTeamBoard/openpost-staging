@@ -27,6 +27,15 @@ import {
   type PostTypeDTO,
 } from "../../services/postTypes.js";
 import { PostTypeModel } from "../../models/PostType.js";
+import { AudienceModel } from "../../models/Audience.js";
+import {
+  accountAudienceInput,
+  audienceDTO,
+  createAudience,
+  deleteAudience,
+  updateAudience,
+  type AudienceDTO,
+} from "../../services/audiences.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { MEDIA_MIME_TYPES, maxBytesFor } from "../../services/media/MediaServiceImpl.js";
 import { hasSender, senderFor, telegramSender } from "../../services/publisher/Publisher.js";
@@ -85,6 +94,7 @@ async function loadScoped<T extends { projectId: number }>(
 const loadAccount = (actor: UserActor, accountId: number) => loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
 const loadTopic = (actor: UserActor, topicId: number) => loadScoped(actor, "Topic", () => RubricModel.findByPk(topicId));
 const loadPostType = (actor: UserActor, postTypeId: number) => loadScoped(actor, "Post type", () => PostTypeModel.findByPk(postTypeId));
+const loadAudience = (actor: UserActor, audienceId: number) => loadScoped(actor, "Audience", () => AudienceModel.findByPk(audienceId));
 const loadPlan = (actor: UserActor, planId: number) => loadScoped(actor, "Content plan", () => ContentPlanModel.findByPk(planId));
 
 async function timezoneOf(projectId: number): Promise<string> {
@@ -330,6 +340,13 @@ export const configQueries: Record<string, Resolver> = {
     return rows.map(topicDTO);
   }),
 
+  audiences: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    const rows = await AudienceModel.findAll({ where: { projectId }, order: [["id", "ASC"]] });
+    return rows.map(audienceDTO);
+  }),
+
   postTypes: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     await assertProject(actor, projectId);
@@ -445,7 +462,7 @@ export const configMutations: Record<string, Resolver> = {
   createAccount: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     await assertProject(actor, projectId);
-    const fields = accountFields(args.input);
+    const fields = { ...accountFields(args.input), ...(await accountAudienceInput(projectId, (args.input ?? {}).audienceId)) };
     if (!fields.name) throw invalid("name is required", { field: "name" });
     if (!fields.socialNetwork) throw invalid("socialNetwork is required", { field: "socialNetwork" });
     assertPublishMode(fields.socialNetwork, fields.publishMode);
@@ -465,7 +482,7 @@ export const configMutations: Record<string, Resolver> = {
 
   updateAccount: authed(async (actor, args) => {
     const row = await loadAccount(actor, id(args.id));
-    const fields = accountFields(args.input);
+    const fields = { ...accountFields(args.input), ...(await accountAudienceInput(Number(row.projectId), (args.input ?? {}).audienceId)) };
     if (fields.publishMode !== undefined || fields.socialNetwork !== undefined) {
       assertPublishMode(fields.socialNetwork ?? row.socialNetwork, fields.publishMode ?? row.publishMode);
     }
@@ -558,6 +575,22 @@ export const configMutations: Record<string, Resolver> = {
   deleteTopic: authed(async (actor, args) => {
     const row = await loadTopic(actor, id(args.id));
     await row.destroy();
+    return true;
+  }),
+
+  createAudience: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await assertProject(actor, projectId);
+    return audienceDTO(await createAudience(projectId, (args.input ?? {}) as Record<string, unknown>));
+  }),
+
+  updateAudience: authed(async (actor, args) => {
+    const row = await loadAudience(actor, id(args.id));
+    return audienceDTO(await updateAudience(row, (args.input ?? {}) as Record<string, unknown>));
+  }),
+
+  deleteAudience: authed(async (actor, args) => {
+    await deleteAudience(await loadAudience(actor, id(args.id)));
     return true;
   }),
 
@@ -687,6 +720,22 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
       return !!row && row.socialNetwork === "telegram" && !!telegramCredentialsOf(credentialsOf(row))?.businessConnectionId;
     }),
     formats: (a: { socialNetwork: string }) => formatsOf(a.socialNetwork),
+    audience: authed(async (_actor, _args, a: { projectId: number; audienceId: number | null }) => {
+      if (a.audienceId == null) return null;
+      const row = await AudienceModel.findOne({ where: { id: a.audienceId, projectId: a.projectId } });
+      return row ? audienceDTO(row) : null;
+    }),
+  },
+
+  Audience: {
+    accounts: authed(async (_actor, _args, au: AudienceDTO) => {
+      const rows = await AccountModel.findAll({
+        where: { projectId: au.projectId, audienceId: au.id },
+        attributes: { exclude: ["credentials"] },
+        order: [["id", "ASC"]],
+      });
+      return rows.map(accountDTO);
+    }),
   },
 
   ContentPlan: {

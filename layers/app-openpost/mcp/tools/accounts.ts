@@ -4,6 +4,7 @@ import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { ProjectModel } from "../../models/Project.js";
 import { ACCOUNT_CATEGORIES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, normalizePublishMode } from "../../models/enums.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
+import { accountAudienceInput, rejectAccountLanguage } from "../../services/audiences.js";
 import { toIdArray } from "../../services/workerKeys.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
@@ -37,6 +38,9 @@ export function accountDTO(row: AccountModel) {
      * You never get publish tasks for either. Set by a human.
      */
     publishMode: normalizePublishMode(row.publishMode),
+    /** The audience (openpost.audiences) the account speaks to; null = none chosen. */
+    audienceId: row.audienceId == null ? null : Number(row.audienceId),
+    /** The audience's language — read-only here; change the audience or its language. */
     language: row.language ?? null,
     timezone: row.timezone ?? null,
     postTime: row.postTime ?? null,
@@ -71,7 +75,11 @@ const fieldsSchema = {
   postingDescription: { type: ["string", "null"], description: "What is posted on this platform and how (format, length, rules)." },
   cadence: { type: ["string", "null"], maxLength: 255, description: "Free text, e.g. `daily`, `once, update on changes`, `per content plan`." },
   isActive: { type: "boolean", description: "Inactive accounts get no new content." },
-  language: { type: ["string", "null"], description: "Language of the posts: `ru`, `en`, `es`, `pt-br`… null clears." },
+  audienceId: {
+    type: ["integer", "null"],
+    minimum: 1,
+    description: "Audience (openpost.audiences) of the same project; the account posts in its language. null = none.",
+  },
   timezone: { type: ["string", "null"], description: "IANA timezone of the audience, e.g. `Europe/Madrid`. null = the project's." },
   postTime: { type: ["string", "null"], description: "Best posting time `HH:MM` in the account's timezone. null = any time." },
   feedbackCheck: {
@@ -82,6 +90,7 @@ const fieldsSchema = {
 };
 
 function fieldsOf(p: Params) {
+  rejectAccountLanguage(p);
   return defined({
     name: str(p, "name", { max: 255 }) ?? undefined,
     socialNetwork: oneOf(p, "socialNetwork", SOCIAL_NETWORKS),
@@ -138,7 +147,7 @@ export const accountsTools: IMcpTool[] = [
       const projectId = int(p, "projectId", { required: true });
       await assertProject(actor, projectId);
       if (!(await ProjectModel.findByPk(projectId, { attributes: ["id"] }))) throw notFound("Project");
-      const fields = fieldsOf(p);
+      const fields = { ...fieldsOf(p), ...(await accountAudienceInput(projectId, p.audienceId)) };
       if (!fields.name) throw invalid("name is required");
       if (!fields.socialNetwork) throw invalid("socialNetwork is required");
       const row = await AccountModel.create({ category: "social", ...fields, projectId, credentials: {} } as never);
@@ -162,7 +171,7 @@ export const accountsTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const row = await loadAccount(actor, int(p, "id", { required: true }));
-      const fields = fieldsOf(p);
+      const fields = { ...fieldsOf(p), ...(await accountAudienceInput(Number(row.projectId), p.audienceId)) };
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
       await row.update(fields);

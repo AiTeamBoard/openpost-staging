@@ -7,12 +7,12 @@ import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
 import { defineTool, idSchema, int, invalid, paging, pagingSchema, type Params } from "../util.js";
 
-/** Post types («Типы постов»): named platform sets of a project, e.g. «Анонс · RU». */
+/** Post types («Типы постов»): named platform sets of a project, e.g. «Анонс». */
 
 const GROUP = "openpost.postTypes";
 const GROUP_DESCRIPTION =
-  "Post types of a project: a named set of platforms (accounts) with a language and a description of the kind of post, " +
-  "e.g. «Анонс · RU». Tasks and plans may name one (TaskContext.postType): write every variant in its language and kind.";
+  "Post types of a project: a named set of platforms (accounts) and a description of the kind of post, e.g. «Анонс». " +
+  "Tasks and plans may name one (TaskContext.postType): write every variant in its kind, in the language of the variant's account (its audience).";
 
 async function loadPostType(actor: Actor, id: number): Promise<PostTypeModel> {
   const row = await PostTypeModel.findByPk(id);
@@ -22,9 +22,8 @@ async function loadPostType(actor: Actor, id: number): Promise<PostTypeModel> {
 }
 
 const fieldsSchema = {
-  name: { type: "string", maxLength: 255, description: "e.g. `Анонс · RU`, `Статья · EN`." },
+  name: { type: "string", maxLength: 255, description: "e.g. `Анонс`, `Статья`." },
   description: { type: ["string", "null"], description: "What kind of post this is (tone, length, purpose)." },
-  language: { type: ["string", "null"], description: "Language code: ru, en, es, pt-br… null = any." },
   accountIds: {
     type: "array",
     items: { type: "integer", minimum: 1 },

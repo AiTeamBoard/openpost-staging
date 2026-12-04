@@ -20,8 +20,10 @@ export interface GAccount {
   /** Formats the platform has (first = default): post | short | video | story | video_note. */
   formats?: string[];
   publishMode?: AccountPublishMode;
-  /** Language of the account's posts (ru, en, es…); null = not set. */
+  /** Language of the account's posts — its audience's (ru, en, es…); null = not set. */
   language?: string | null;
+  /** Who the account speaks to; null = no audience. */
+  audience?: { id: number; name: string; language: string | null } | null;
 }
 
 export interface GTopic {
@@ -238,7 +240,7 @@ const AUDIENCE = `variantId accountId accountName socialNetwork`;
 export const VIDEO_NOTE = `id mediaKind variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
   props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
   authorType authorUserId authorWorkerId frameUrl endFrameUrl createdAt updatedAt`;
-const ACCOUNT = `id name socialNetwork category url isActive formats publishMode language`;
+const ACCOUNT = `id name socialNetwork category url isActive formats publishMode language audience { id name language }`;
 const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status content mediaIds media { ${MEDIA} }
   scheduledAt effectiveScheduledAt currentRevisionId currentRevisionNumber currentRevision { ${REVISION} }
   approvedRevisionId approvedAt approvedByUserId externalUrl screenshotUrl publishedAt platformScheduledAt publishMode format

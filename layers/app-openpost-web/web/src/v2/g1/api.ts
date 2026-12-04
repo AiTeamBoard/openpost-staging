@@ -157,9 +157,12 @@ export interface AccountRow {
   failedCount: number;
   /** v3: "agent" | "openpost" (OpenPost's own sender); v4: "human" (only a person writes and posts). */
   publishMode: string;
-  /** v4: language of the posts (ru, en, es…). */
+  /** The audience the account speaks to; null = none chosen. */
+  audienceId?: number | null;
+  audience?: { id: number; name: string; language: string | null } | null;
+  /** v4: language of the posts — the audience's (ru, en, es…); read-only. */
   language: string | null;
-  /** v4: the audience's timezone; null = the project's. */
+  /** v4: the readers' timezone; null = the project's. */
   timezone: string | null;
   /** v4: best posting time HH:MM in the account's timezone. */
   postTime: string | null;
@@ -176,7 +179,7 @@ export interface AccountRow {
 }
 
 export const ACCOUNT_FIELDS = `id projectId name socialNetwork category url postingDescription cadence isActive lastPublishedAt failedCount
-  publishMode senderConfigured storiesConfigured formats language timezone postTime feedbackCheck feedbackNextAt feedbackLastAt`;
+  publishMode senderConfigured storiesConfigured formats audienceId audience { id name language } language timezone postTime feedbackCheck feedbackNextAt feedbackLastAt`;
 
 export interface AccountGroupRow {
   category: string;
@@ -228,7 +231,7 @@ export interface PlanRow {
   topic: { id: number; name: string; color: string | null } | null;
   /** Bound post type: the plan posts to its platforms minus excludedAccountIds. */
   postTypeId: number | null;
-  postType: { id: number; name: string; language: string | null } | null;
+  postType: { id: number; name: string } | null;
   excludedAccountIds: number[];
   accountIds: number[];
   /** Effective platforms (from the post type when bound). */
@@ -240,7 +243,7 @@ export interface PlanRow {
 }
 
 export const PLAN_FIELDS = `id projectId name isActive cron schedule { frequency time weekdays monthDay } brief topicId
-  topic { id name color } postTypeId postType { id name language } excludedAccountIds accountIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
+  topic { id name color } postTypeId postType { id name } excludedAccountIds accountIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
 
 export interface WorkerRow {
   id: number;

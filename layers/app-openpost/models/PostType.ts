@@ -2,7 +2,8 @@ import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Au
 import { ProjectModel } from "./Project.js";
 
 /**
- * «Тип поста»: a named, pre-configured set of the project's platforms (e.g. «Анонс · RU»).
+ * «Тип поста»: a named, pre-configured set of the project's platforms (e.g. «Анонс»). It has no
+ * language: each platform writes in its audience's language (models/Audience.ts).
  * Choosing it in a new publication, task or content plan fills the platforms; a single post
  * may then switch some of them off. A plan bound to a type follows later edits of the type.
  */
@@ -24,9 +25,6 @@ export class PostTypeModel extends Model {
   @Column({ type: DataType.TEXT, allowNull: true })
   declare description: string | null;
 
-  /** Lowercase language code (ru, en, pt-br); null = any. */
-  @Column({ type: DataType.STRING(16), allowNull: true })
-  declare language: string | null;
 
   /** The platforms (account ids of this project) the type publishes to. */
   @Default([])

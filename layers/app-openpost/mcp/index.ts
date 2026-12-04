@@ -1,5 +1,6 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { accountsTools } from "./tools/accounts.js";
+import { audiencesTools } from "./tools/audiences.js";
 import { plansTools } from "./tools/plans.js";
 import { projectsTools } from "./tools/projects.js";
 import { topicsTools } from "./tools/topics.js";
@@ -22,6 +23,7 @@ import { videoTools } from "./tools/video.js";
 export const OPENPOST_MCP_TOOLS: IMcpTool[] = [
   ...projectsTools,
   ...accountsTools,
+  ...audiencesTools,
   ...topicsTools,
   ...postTypesTools,
   ...plansTools,

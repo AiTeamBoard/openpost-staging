@@ -12,6 +12,7 @@ import {
   Table,
 } from "sequelize-typescript";
 import { SOCIAL_NETWORKS, type SocialNetwork, type AccountCategory, type AccountPublishMode, type FeedbackCheck } from "./enums.js";
+import { AudienceModel } from "./Audience.js";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
 
@@ -88,8 +89,16 @@ export class AccountModel extends Model {
   @Column({ type: DataType.STRING(255), allowNull: true })
   declare cadence: string | null;
 
-  /** Language of the account's posts: lowercase code (`ru`, `en`, `es`, `pt-br`). Null = not set. */
-  @AdminizerField({ title: "Language", type: "string" })
+  /** The audience the account speaks to (models/Audience.ts); null = none chosen. */
+  @ForeignKey(() => AudienceModel)
+  @Column({ type: DataType.BIGINT, allowNull: true, field: "audience_id" })
+  declare audienceId: number | null;
+
+  /**
+   * Language of the account's posts — a copy of its audience's language, written only by
+   * services/audiences.ts (null without an audience). Never set it directly.
+   */
+  @AdminizerField({ title: "Language", type: "string", views: { add: false, edit: false } })
   @Column({ type: DataType.STRING(16), allowNull: true })
   declare language: string | null;
 
@@ -119,6 +128,9 @@ export class AccountModel extends Model {
 
   @BelongsTo(() => ProjectModel, { foreignKey: "projectId", as: "project" })
   declare project?: ProjectModel;
+
+  @BelongsTo(() => AudienceModel, { foreignKey: "audienceId", as: "audience" })
+  declare audience?: AudienceModel;
 
   @HasMany(() => PostVariantModel, { foreignKey: "accountId", as: "postVariants" })
   declare postVariants?: PostVariantModel[];

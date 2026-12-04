@@ -1,5 +1,7 @@
 import { Op, literal, type Transaction, type WhereOptions } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
+import { AudienceModel } from "../../models/Audience.js";
+import { audienceSnapshot } from "../audiences.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentTaskLogModel, type TaskLogKind, type TaskLogLevel } from "../../models/AgentTaskLog.js";
 import { AgentTaskQuestionModel, type QuestionOption } from "../../models/AgentTaskQuestion.js";
@@ -960,7 +962,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     const id = numOrNull(v.id);
     if (id == null || typeof v.name !== "string") return null;
     const opt = (x: unknown) => (typeof x === "string" && x ? x : null);
-    return { id, name: v.name, description: opt(v.description), language: opt(v.language) };
+    return { id, name: v.name, description: opt(v.description) };
   }
 
   async function buildContext(task: AgentTaskModel): Promise<TaskContext> {
@@ -983,6 +985,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     const accounts = accountIds.length
       ? await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId: project.id }, order: [["id", "ASC"]] })
       : [];
+    const audienceIds = [...new Set(accounts.map((a) => a.audienceId).filter((x): x is number => x != null).map(Number))];
+    const audiences = new Map(
+      (audienceIds.length ? await AudienceModel.findAll({ where: { id: { [Op.in]: audienceIds } } }) : []).map((r) => [num(r.id), r]),
+    );
 
     const currentRevision = variant?.currentRevisionId != null
       ? await VariantRevisionModel.findOne({ where: { id: variant.currentRevisionId, variantId: variant.id } })
@@ -1018,6 +1024,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         category: a.category,
         url: a.url ?? null,
         postingDescription: a.postingDescription ?? null,
+        audience: audienceSnapshot(a.audienceId != null ? audiences.get(num(a.audienceId)) : null),
         language: a.language ?? null,
         timezone: a.timezone || project.timezone || "UTC",
         postTime: a.postTime ?? null,

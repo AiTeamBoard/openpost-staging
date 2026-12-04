@@ -73,9 +73,12 @@ type Account {
   storiesConfigured: Boolean!
   "Formats this platform has: post | short | video | story | video_note. The first is the default."
   formats: [String!]!
-  "Language of the posts: ru, en, es… (null = not set)."
+  "The audience the account speaks to; null = none chosen."
+  audienceId: Int
+  audience: Audience
+  "Language of the posts — the audience's (null without an audience). Read-only: change the audience."
   language: String
-  "IANA timezone of the audience; null = the project's."
+  "IANA timezone of the readers; null = the project's."
   timezone: String
   "Best posting time HH:MM in the account's timezone; null = any time."
   postTime: String
@@ -106,8 +109,8 @@ input AccountInput {
   isActive: Boolean
   "agent | openpost | human. openpost only for networks OpenPost can post to itself (telegram); else VALIDATION."
   publishMode: String
-  "ru, en, es, pt-br…; null or an empty string clears."
-  language: String
+  "Audience of the same project; the account takes its language. null clears."
+  audienceId: Int
   "IANA timezone; null or an empty string = the project timezone."
   timezone: String
   "HH:MM; null or an empty string clears."
@@ -172,17 +175,39 @@ input TopicInput {
   formats: [String!]
 }
 
+# ---- audiences (аудитории: who platforms speak to, with the language) ----------------------
+
+"Who a group of the project's platforms speaks to, e.g. «Англоговорящие рестораторы». Owns the language of its accounts."
+type Audience {
+  id: Int!
+  projectId: Int!
+  name: String!
+  "Who they are and how to talk to them; passed to the agent."
+  description: String
+  "Lowercase language code; every account of the audience posts in it."
+  language: String
+  "The audience's accounts, by id."
+  accounts: [Account!]!
+  createdAt: String!
+  updatedAt: String!
+}
+
+input AudienceInput {
+  name: String
+  description: String
+  "ru, en, es, pt-br…; null or an empty string clears (for all its accounts too)."
+  language: String
+}
+
 # ---- post types (типы постов: preset platform sets) -----------------------------------------
 
-"A named set of the project's platforms, e.g. «Анонс · RU». Fills the platforms of new posts, tasks and plans."
+"A named set of the project's platforms, e.g. «Анонс». Fills the platforms of new posts, tasks and plans. Each platform writes in its audience's language."
 type PostType {
   id: Int!
   projectId: Int!
   name: String!
   "What kind of post this is; passed to the agent."
   description: String
-  "Lowercase language code; null = any."
-  language: String
   accountIds: [Int!]!
   "The type's accounts in its order (deleted accounts dropped)."
   accounts: [Account!]!
@@ -195,7 +220,6 @@ type PostType {
 input PostTypeInput {
   name: String
   description: String
-  language: String
   accountIds: [Int!]
   isDefault: Boolean
 }
@@ -857,6 +881,7 @@ extend type Query {
   account(id: Int!): Account
 
   topics(projectId: Int!): [Topic!]!
+  audiences(projectId: Int!): [Audience!]!
   postTypes(projectId: Int!): [PostType!]!
 
   contentPlans(projectId: Int!): [ContentPlan!]!
@@ -915,6 +940,11 @@ extend type Mutation {
   createTopic(projectId: Int!, input: TopicInput!): Topic!
   updateTopic(id: Int!, input: TopicInput!): Topic!
   deleteTopic(id: Int!): Boolean!
+
+  createAudience(projectId: Int!, input: AudienceInput!): Audience!
+  updateAudience(id: Int!, input: AudienceInput!): Audience!
+  "Its accounts stay, without an audience and without a language."
+  deleteAudience(id: Int!): Boolean!
 
   createPostType(projectId: Int!, input: PostTypeInput!): PostType!
   updatePostType(id: Int!, input: PostTypeInput!): PostType!

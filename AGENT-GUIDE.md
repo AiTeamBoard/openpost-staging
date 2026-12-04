@@ -90,7 +90,9 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
   - `task`: `id`, `type`, `instructions`, `accountIds`, `payload`, `lockedUntil`;
   - `project.agentPrompt`: общие указания проекта, **их нужно выполнять**;
   - `topic`: `prompt`, `expectedOutput`, `formats`;
-  - `accounts[]`: платформа, `url`, `postingDescription`, `language`, `timezone`, `postTime`, `publishMode`;
+  - `postType`: вид поста (`name`, `description`), если площадки выбраны типом поста;
+  - `accounts[]`: платформа, `url`, `postingDescription`, `audience` (для кого пишем: `name`, `description`),
+    `language`, `timezone`, `postTime`, `publishMode`;
   - для revise и publish: `variant`, `currentRevision`, `lastFeedback` (комментарий проверяющего);
   - `reporting`: как отчитываться (`howTo`), инструменты и `suggestedStages` — заготовка этапов для этого
     типа задания (для видео: сценарий, озвучка, видеоряд, монтаж, рендер, загрузка, отправка).
@@ -126,7 +128,10 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 - `openpost`: публикует сам OpenPost (Telegram-бот), задания `publish` и `verify` для них не приходят;
 - `human`: пишет и публикует только человек, пост для такого аккаунта отклоняется с ошибкой `VALIDATION`.
 
-Каждый пост пишется на языке аккаунта (`language`). `scheduledAt` ставится на `postTime` аккаунта в его `timezone`.
+Каждый пост пишется для аудитории аккаунта (`audience`) и на её языке (`language`): у «Англоговорящих
+рестораторов» и у «Интеграторов» язык может быть один, а текст — разный. Аудитории проекта —
+`openpost.audiences.*`; аккаунт привязывается к аудитории через `openpost.accounts.update { audienceId }`,
+язык аккаунту напрямую не задаётся. `scheduledAt` ставится на `postTime` аккаунта в его `timezone`.
 
 ### 5.3. Отправить на проверку (generate)
 
@@ -361,7 +366,7 @@ export OPENPOST_KEY=opw_xxxxxxxx
 
 1. Один раз: openpost.workers.me и openpost.help.workflow. Выполняй гайд из help.workflow.
 2. Цикл: openpost.tasks.claim → result null? подожди 2 минуты и повтори.
-3. Выполняй project.agentPrompt, topic.prompt и accounts[].postingDescription; пиши на языке аккаунта.
+3. Выполняй project.agentPrompt, topic.prompt и accounts[].postingDescription; пиши для аудитории аккаунта и на её языке.
 4. Вопросы человеку — только через openpost.tasks.ask, ответ ждать через openpost.tasks.question
    { questionId, waitSeconds: 55 }. Никогда не спрашивай в своём чате или терминале.
 5. Сразу после claim — openpost.tasks.plan (свои этапы, см. reporting.suggestedStages), затем
@@ -375,6 +380,6 @@ export OPENPOST_KEY=opw_xxxxxxxx
 
 - [ ] На сервере `MCP_ENABLED=true`, `GET $OP/mcp` отвечает.
 - [ ] Ключ выдан на нужные проекты, `openpost.workers.me` их показывает.
-- [ ] В проекте заполнен `agentPrompt`, у аккаунтов заданы `postingDescription`, язык, часовой пояс и `publishMode`.
+- [ ] В проекте заполнен `agentPrompt`, у аккаунтов заданы `postingDescription`, аудитория (с языком), часовой пояс и `publishMode`.
 - [ ] Есть задания: от контент-плана по cron, созданные вручную в интерфейсе или через `openpost.tasks.create`.
 - [ ] Агент присылает план (`tasks.plan`) и отчёты (`tasks.progress`) по каждому заданию и закрывает его.

@@ -56,6 +56,7 @@ export function accountDTO(row: AccountModel) {
     cadence: row.cadence ?? null,
     isActive: Boolean(row.isActive),
     publishMode: normalizePublishMode(row.publishMode),
+    audienceId: numOrNull(row.audienceId),
     language: row.language ?? null,
     timezone: row.timezone ?? null,
     postTime: row.postTime ?? null,

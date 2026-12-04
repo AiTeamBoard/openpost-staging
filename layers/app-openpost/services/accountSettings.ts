@@ -2,7 +2,7 @@ import { FEEDBACK_CHECKS, type FeedbackCheck } from "../models/enums.js";
 import { WorkflowError } from "./workflow/contracts.js";
 
 /**
- * Validation of the v4 account settings (language, timezone, best posting time, feedback checks),
+ * Validation of the v4 account settings (language codes, timezone, best posting time, feedback checks),
  * shared by GraphQL (UI) and MCP (agent). `undefined` = not given; `null`/"" = clear.
  */
 
@@ -54,14 +54,15 @@ export function feedbackCheckInput(value: unknown): FeedbackCheck | undefined {
   return value as FeedbackCheck;
 }
 
-/** The v4 settings from an input object; only given keys are present. */
+/**
+ * The v4 settings from an input object; only given keys are present. The language is not one of
+ * them: it comes from the account's audience (services/audiences.ts).
+ */
 export function accountSettingsInput(input: Record<string, unknown>) {
-  const out: { language?: string | null; timezone?: string | null; postTime?: string | null; feedbackCheck?: FeedbackCheck } = {};
-  const language = languageInput(input.language);
+  const out: { timezone?: string | null; postTime?: string | null; feedbackCheck?: FeedbackCheck } = {};
   const timezone = timezoneInput(input.timezone);
   const postTime = postTimeInput(input.postTime);
   const feedbackCheck = feedbackCheckInput(input.feedbackCheck);
-  if (language !== undefined) out.language = language;
   if (timezone !== undefined) out.timezone = timezone;
   if (postTime !== undefined) out.postTime = postTime;
   if (feedbackCheck !== undefined) out.feedbackCheck = feedbackCheck;

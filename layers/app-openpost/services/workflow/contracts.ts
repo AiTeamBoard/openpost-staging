@@ -304,8 +304,8 @@ export interface TaskContext {
   task: TaskDTO;
   project: { id: number; name: string; description: string | null; agentPrompt: string | null; timezone: string };
   topic: { id: number; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
-  /** The post type the platforms were chosen by (e.g. «Анонс · RU»): its kind and language apply to every variant. */
-  postType: { id: number; name: string; description: string | null; language: string | null } | null;
+  /** The post type the platforms were chosen by (e.g. «Анонс»): its kind applies to every variant. */
+  postType: { id: number; name: string; description: string | null } | null;
   accounts: Array<{
     id: number;
     name: string;
@@ -313,7 +313,9 @@ export interface TaskContext {
     category: string;
     url: string | null;
     postingDescription: string | null;
-    /** Write the account's posts in this language (`ru`, `en`, `es`…); null = the project's usual one. */
+    /** Who the account speaks to (e.g. «Англоговорящие рестораторы»): write for them. null = no audience set. */
+    audience: { id: number; name: string; description: string | null } | null;
+    /** Write the account's posts in this language — its audience's (`ru`, `en`, `es`…); null = the project's usual one. */
     language: string | null;
     /** The audience's timezone: the account's own, else the project's. */
     timezone: string;

@@ -3,6 +3,7 @@ import { AgentTaskModel } from "./AgentTask.js";
 import { AgentTaskLogModel } from "./AgentTaskLog.js";
 import { AgentTaskQuestionModel } from "./AgentTaskQuestion.js";
 import { AgentWorkerModel } from "./AgentWorker.js";
+import { AudienceModel } from "./Audience.js";
 import { ContentPlanModel } from "./ContentPlan.js";
 import { MediaFileModel } from "./MediaFile.js";
 import { PostTypeModel } from "./PostType.js";
@@ -31,6 +32,7 @@ export const OPENPOST_ADMIN_MODELS = [
 const OPENPOST_INTERNAL_MODELS = [
   ContentPlanModel,
   PostTypeModel,
+  AudienceModel,
   AgentWorkerModel,
   AgentTaskModel,
   AgentTaskLogModel,

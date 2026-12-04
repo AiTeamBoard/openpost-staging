@@ -11,8 +11,8 @@ Never put the key in a URL, a file or the log. Full guide: `openpost.help.workfl
 ## The loop
 
 1. `openpost.tasks.claim` → `null`? Wait 1–5 minutes and claim again.
-2. Read the context: `task`, `project.agentPrompt`, `topic`, `accounts[]` (language, timezone, postTime,
-   publishMode), `variant` / `currentRevision` / `lastFeedback` / `videoNotes`, and **`reporting`**.
+2. Read the context: `task`, `project.agentPrompt`, `topic`, `postType`, `accounts[]` (audience — who reads it, write
+   for them; language — the audience's; timezone, postTime, publishMode), `variant` / `currentRevision` / `lastFeedback` / `videoNotes`, and **`reporting`**.
 3. **Plan, at once** — `openpost.tasks.plan { taskId, message, stages: [{ key, title }] }`.
    Start from `reporting.suggestedStages` and fit it to the real job. Titles in the user's language.
    - video: Разобрать задание → Сценарий → Озвучка → Видеоряд → Монтаж → Рендер → Загрузка → На проверку

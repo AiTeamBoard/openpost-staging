@@ -47,7 +47,8 @@ You write social-media posts; **humans approve them**; you publish what they app
 - **Variant** — the post for one platform. Each edit is a new immutable **revision** (#1, #2…).
 - **Task** — a unit of your work: \`generate\`, \`revise\`, \`publish\`, \`update_listing\`, \`verify\`, \`unschedule\`, \`check_feedback\`. (\`manual\` tasks are a human's reminders; you never get them.)
 - **Publish mode** of an account: \`agent\` — you publish; \`openpost\` — OpenPost posts itself (a Telegram bot in the channel); \`human\` — only a person writes and posts there (e.g. Hacker News). You never get publish/verify tasks for \`openpost\` or \`human\` accounts, and you may not write posts for \`human\` accounts (VALIDATION).
-- **Account language / timezone / postTime**: write each account's posts in its \`language\`; set each variant's \`scheduledAt\` to the account's \`postTime\` in its \`timezone\` (the context gives the effective timezone).
+- **Audience** — who a group of accounts speaks to (e.g. «Англоговорящие рестораторы», «Интеграторы»), with its language (\`openpost.audiences\`). An account belongs to one audience; the context gives \`accounts[].audience\` {name, description}: write for those people.
+- **Account language / timezone / postTime**: write each account's posts in its \`language\` (its audience's); set each variant's \`scheduledAt\` to the account's \`postTime\` in its \`timezone\` (the context gives the effective timezone).
 
 ## Variant statuses
 | status | meaning | your move |

@@ -57,8 +57,8 @@ export const tasksTools: IMcpTool[] = [
     description:
       "Take the next due task from the queue (a lease; returns null when there is nothing to do — wait and retry later). " +
       "Returns the TaskContext: `task` (type, instructions, accountIds, payload, lockedUntil), `project` (agentPrompt — " +
-      "follow it), `topic` (prompt, expectedOutput, formats), `postType` (the kind of post and its language — write every " +
-      "variant in that language unless an account says otherwise), `accounts` (platform, url, postingDescription), and for " +
+      "follow it), `topic` (prompt, expectedOutput, formats), `postType` (the kind of post — write every variant as that kind), " +
+      "`accounts` (platform, url, postingDescription, audience, language), and for " +
       "revise/publish tasks the `variant`, its `currentRevision` and the reviewer's `lastFeedback`. What to do per type:\n" +
       "- generate: write one post per account → `openpost.content.publications.create` (taskId, submit defaults to true) " +
       "→ `openpost.tasks.complete`. If task.publicationId is set, add the posts to that publication with " +
@@ -81,7 +81,8 @@ export const tasksTools: IMcpTool[] = [
       "Accounts with publishMode `openpost` (OpenPost's own Telegram bot) are published by OpenPost: you never get " +
       "publish or verify tasks for them. Accounts with publishMode `human` are written and posted only by a person: " +
       "skip them (writing a post for one is VALIDATION). `manual` tasks are a human's and are never handed out.\n" +
-      "Each account in the context has `language` (write in it), `timezone` and `postTime` (set the variant's scheduledAt " +
+      "Each account in the context has `audience` (who reads it: name + description — write for them), `language` (the " +
+      "audience's — write in it), `timezone` and `postTime` (set the variant's scheduledAt " +
       "to postTime in that timezone).\n" +
       "The lease lasts TASK_LEASE_SECONDS (15 min by default): report progress (or call `openpost.tasks.heartbeat`) " +
       "before `task.lockedUntil`.\n" +
@@ -378,7 +379,7 @@ export const tasksTools: IMcpTool[] = [
         accountIds: { type: "array", items: { type: "integer", minimum: 1 }, description: "Target accounts (platforms) of the project." },
         postTypeId: {
           ...idSchema("Post type"),
-          description: "Post type (openpost.postTypes) whose kind and language apply; its accounts are used when accountIds is omitted.",
+          description: "Post type (openpost.postTypes) whose kind applies; its accounts are used when accountIds is omitted.",
         },
         topicId: { ...idSchema("Topic"), description: "Topic whose prompt applies." },
         formats: { type: "array", items: { type: "string", enum: [...CONTENT_FORMATS] }, description: "Content formats wanted." },

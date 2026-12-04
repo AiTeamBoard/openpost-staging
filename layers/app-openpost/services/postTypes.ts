@@ -2,7 +2,6 @@ import { Op } from "sequelize";
 import { AccountModel } from "../models/Account.js";
 import type { ContentPlanModel } from "../models/ContentPlan.js";
 import { PostTypeModel } from "../models/PostType.js";
-import { languageInput } from "./accountSettings.js";
 import { WorkflowError } from "./workflow/contracts.js";
 
 /**
@@ -38,7 +37,6 @@ function text(value: unknown, field: string, max?: number): string | null | unde
 export type PostTypeFields = Partial<{
   name: string;
   description: string | null;
-  language: string | null;
   accountIds: number[];
   isDefault: boolean;
 }>;
@@ -53,8 +51,6 @@ export function postTypeFields(input: Record<string, unknown> = {}): PostTypeFie
   }
   const description = text(input.description, "description");
   if (description !== undefined) out.description = description?.trim() || null;
-  const language = languageInput(input.language);
-  if (language !== undefined) out.language = language;
   const accountIds = idList(input.accountIds, "accountIds");
   if (accountIds !== undefined) out.accountIds = accountIds;
   if (input.isDefault !== undefined && input.isDefault !== null) {
@@ -120,7 +116,7 @@ export async function planAccountIds(
 
 /** What the agent gets in a task payload. */
 export function postTypeSnapshot(row: PostTypeModel) {
-  return { id: Number(row.id), name: row.name, description: row.description ?? null, language: row.language ?? null };
+  return { id: Number(row.id), name: row.name, description: row.description ?? null };
 }
 
 export function postTypeDTO(row: PostTypeModel) {
@@ -129,7 +125,6 @@ export function postTypeDTO(row: PostTypeModel) {
     projectId: Number(row.projectId),
     name: row.name,
     description: row.description ?? null,
-    language: row.language ?? null,
     accountIds: postTypeAccountIds(row),
     isDefault: Boolean(row.isDefault),
     createdAt: new Date(row.createdAt).toISOString(),

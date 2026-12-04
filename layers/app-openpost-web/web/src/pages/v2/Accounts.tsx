@@ -20,13 +20,14 @@ import { CategoryBadge, FormatBadge, NetworkIcon } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { ACCOUNT_CATEGORIES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, type AccountCategory, type FeedbackCheck } from "@/v2/types";
-import { CATEGORY_LABELS, LANGUAGE_OPTIONS, languageLabel, networkMeta } from "@/v2/networks";
+import { CATEGORY_LABELS, languageLabel, networkMeta } from "@/v2/networks";
 import { FEEDBACK_CHECK_LABELS } from "@/v2/statuses";
 import { formatAgo, formatShortDateTime } from "@/v2/format";
 import { ACCOUNT_FIELDS, blankToNull, errorText, gql, readError, useGql, type AccountGroupRow, type AccountRow } from "@/v2/g1/api";
 import { ConfirmDialog, EmptyState, ErrorState, Field, FormError, LoadingState } from "@/v2/g1/ui";
 import { PublishModeSection } from "@/v2/g1/sender";
 import { PostTypesSection } from "@/v2/postTypes";
+import { AudienceSelect, AudiencesSection, audienceLabel, useAudiences } from "@/v2/audiences";
 
 const QUERY = `query G1Accounts($projectId: Int!) { accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } } }`;
 
@@ -47,7 +48,7 @@ interface AccountDraft {
   postingDescription: string;
   cadence: string;
   isActive: boolean;
-  language: string;
+  audienceId: number | null;
   timezone: string;
   postTime: string;
   feedbackCheck: FeedbackCheck;
@@ -59,8 +60,6 @@ const TIMEZONE_SUGGESTIONS = [
   "Asia/Dubai", "America/New_York", "America/Los_Angeles", "America/Mexico_City", "America/Bogota", "America/Sao_Paulo", "UTC",
 ];
 
-const NO_LANGUAGE = "__none";
-
 function draftFrom(account: AccountRow | null, category?: AccountCategory): AccountDraft {
   if (account) {
     return {
@@ -71,7 +70,7 @@ function draftFrom(account: AccountRow | null, category?: AccountCategory): Acco
       postingDescription: account.postingDescription ?? "",
       cadence: account.cadence ?? "",
       isActive: account.isActive,
-      language: account.language ?? "",
+      audienceId: account.audienceId ?? null,
       timezone: account.timezone ?? "",
       postTime: account.postTime ?? "",
       feedbackCheck: (FEEDBACK_CHECKS as readonly string[]).includes(account.feedbackCheck) ? (account.feedbackCheck as FeedbackCheck) : "off",
@@ -86,7 +85,7 @@ function draftFrom(account: AccountRow | null, category?: AccountCategory): Acco
     postingDescription: "",
     cadence: "",
     isActive: true,
-    language: "",
+    audienceId: null,
     timezone: "",
     postTime: "",
     feedbackCheck: "off",
@@ -109,6 +108,7 @@ function AccountDialog({
   onSaved: () => void;
 }) {
   const [draft, setDraft] = React.useState<AccountDraft>(() => draftFrom(account, initialCategory));
+  const audiences = useAudiences(projectId);
   const [categoryTouched, setCategoryTouched] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
@@ -118,12 +118,14 @@ function AccountDialog({
     setDraft(draftFrom(account, initialCategory));
     setCategoryTouched(!!account || !!initialCategory);
     setError(null);
+    void audiences.reload();
     // By id: a live refetch hands in a new `account` object and must not wipe the open form.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, account?.id, initialCategory]);
 
   const set = <K extends keyof AccountDraft>(key: K, value: AccountDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const badField = error ? readError(error).field : null;
+  const chosenLanguage = audiences.audiences.find((a) => a.id === draft.audienceId)?.language ?? null;
 
   const setNetwork = (network: string) =>
     setDraft((d) => ({ ...d, socialNetwork: network, category: categoryTouched ? d.category : networkMeta(network).category }));
@@ -140,7 +142,7 @@ function AccountDialog({
       postingDescription: blankToNull(draft.postingDescription),
       cadence: blankToNull(draft.cadence),
       isActive: draft.isActive,
-      language: blankToNull(draft.language),
+      audienceId: draft.audienceId,
       timezone: blankToNull(draft.timezone),
       postTime: blankToNull(draft.postTime),
       feedbackCheck: draft.feedbackCheck,
@@ -243,25 +245,20 @@ function AccountDialog({
             <Input id="acc-cadence" value={draft.cadence} onChange={(e) => set("cadence", e.target.value)} placeholder="3 раза в неделю" />
           </Field>
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Язык" htmlFor="acc-language" hint="На нём агент пишет посты сюда.">
-              <Select value={draft.language || NO_LANGUAGE} onValueChange={(v) => set("language", v === NO_LANGUAGE ? "" : v)}>
-                <SelectTrigger id="acc-language" aria-invalid={badField === "language" || undefined}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_LANGUAGE}>Не задан</SelectItem>
-                  {LANGUAGE_OPTIONS.map((l) => (
-                    <SelectItem key={l.code} value={l.code}>
-                      {l.label} ({l.code})
-                    </SelectItem>
-                  ))}
-                  {draft.language && !LANGUAGE_OPTIONS.some((l) => l.code === draft.language) && (
-                    <SelectItem value={draft.language}>{draft.language}</SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
+            <Field
+              label="Аудитория"
+              htmlFor="acc-audience"
+              hint={chosenLanguage ? `Посты на языке: ${languageLabel(chosenLanguage)}.` : "Для кого пишем; язык — её."}
+            >
+              <AudienceSelect
+                id="acc-audience"
+                audiences={audiences.audiences}
+                value={draft.audienceId}
+                onChange={(v) => set("audienceId", v)}
+                invalid={badField === "audienceId"}
+              />
             </Field>
-            <Field label="Часовой пояс" htmlFor="acc-timezone" hint="Аудитории. Пусто — как у проекта.">
+            <Field label="Часовой пояс" htmlFor="acc-timezone" hint="Читателей. Пусто — как у проекта.">
               <Input
                 id="acc-timezone"
                 list="acc-timezones"
@@ -355,10 +352,16 @@ function AccountCard({
           </h3>
           <p className="text-xs text-muted-foreground">
             {meta.label}
-            {account.language && (
-              <span className="ml-1.5 rounded border px-1 py-px font-medium uppercase text-foreground" title={languageLabel(account.language)}>
-                {account.language}
+            {account.audience ? (
+              <span className="ml-1.5 rounded border px-1 py-px font-medium text-foreground" title={`Аудитория: ${audienceLabel(account.audience)}`}>
+                {audienceLabel(account.audience)}
               </span>
+            ) : (
+              account.language && (
+                <span className="ml-1.5 rounded border px-1 py-px font-medium uppercase text-foreground" title={languageLabel(account.language)}>
+                  {account.language}
+                </span>
+              )
             )}
           </p>
           {account.url && (
@@ -500,6 +503,7 @@ export default function AccountsPage(props: V2ServerProps) {
               }
             />
           )}
+          {total > 0 && <AudiencesSection projectId={projectId} accounts={groups.flatMap((g) => g.accounts)} onChanged={() => void reload()} />}
           {total > 0 && <PostTypesSection projectId={projectId} version={data} />}
           {total > 0 &&
             ACCOUNT_CATEGORIES.map((category) => {

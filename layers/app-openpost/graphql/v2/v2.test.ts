@@ -325,20 +325,56 @@ describe("content plans", () => {
   });
 });
 
+describe("audiences", () => {
+  it("CRUD; accounts take the audience's language and follow its changes; scoped to the project", async () => {
+    const w = await world();
+    const created = (
+      await ok(
+        w.userId,
+        `mutation($p: Int!) { createAudience(projectId: $p, input: { name: "Англоговорящие рестораторы", description: "Владельцы ресторанов", language: "EN" }) { id name description language } }`,
+        { p: w.projectId },
+      )
+    ).createAudience;
+    expect(created).toMatchObject({ name: "Англоговорящие рестораторы", description: "Владельцы ресторанов", language: "en" });
+
+    await ok(w.userId, `mutation($id: Int!, $au: Int) { updateAccount(id: $id, input: { audienceId: $au }) { id } }`, { id: w.tgId, au: created.id });
+    const withAccounts = await ok(w.userId, `query($p: Int!) { audiences(projectId: $p) { id accounts { id language } } }`, { p: w.projectId });
+    expect(withAccounts.audiences).toEqual([{ id: created.id, accounts: [{ id: w.tgId, language: "en" }] }]);
+
+    await ok(w.userId, `mutation($id: Int!) { updateAudience(id: $id, input: { language: "es" }) { id } }`, { id: created.id });
+    expect((await AccountModel.findByPk(w.tgId))!.language).toBe("es");
+
+    // AccountInput has no language (the audience's only); another project's audience is refused.
+    const other = await world();
+    const foreign = (
+      await ok(other.userId, `mutation($p: Int!) { createAudience(projectId: $p, input: { name: "X" }) { id } }`, { p: other.projectId })
+    ).createAudience;
+    expect(
+      await errCode(w.userId, `mutation($id: Int!, $au: Int) { updateAccount(id: $id, input: { audienceId: $au }) { id } }`, { id: w.vkId, au: foreign.id }),
+    ).toBe("NOT_FOUND");
+    expect(await errCode(other.userId, `query($p: Int!) { audiences(projectId: $p) { id } }`, { p: w.projectId })).toBeTruthy();
+    expect(await errCode(other.userId, `mutation($id: Int!) { deleteAudience(id: $id) }`, { id: created.id })).toBe("NOT_FOUND");
+
+    await ok(w.userId, `mutation($id: Int!) { deleteAudience(id: $id) }`, { id: created.id });
+    const tg = (await AccountModel.findByPk(w.tgId))!;
+    expect([tg.audienceId, tg.language]).toEqual([null, null]);
+  });
+});
+
 describe("post types", () => {
   it("CRUD, default, plan bound to a type follows it, task payload, delete keeps plan platforms", async () => {
     const w = await world();
     const created = await ok(
       w.userId,
       `mutation($p: Int!, $a: [Int!]) {
-        createPostType(projectId: $p, input: { name: "Анонс · RU", language: "RU", description: "Короткий анонс", accountIds: $a }) {
-          id name language isDefault accountIds accounts { id }
+        createPostType(projectId: $p, input: { name: "Анонс", description: "Короткий анонс", accountIds: $a }) {
+          id name description isDefault accountIds accounts { id }
         }
       }`,
       { p: w.projectId, a: [w.tgId, w.vkId] },
     );
     const type = created.createPostType;
-    expect(type).toMatchObject({ name: "Анонс · RU", language: "ru", isDefault: true, accountIds: [w.tgId, w.vkId] });
+    expect(type).toMatchObject({ name: "Анонс", description: "Короткий анонс", isDefault: true, accountIds: [w.tgId, w.vkId] });
     expect(type.accounts).toEqual([{ id: w.tgId }, { id: w.vkId }]); // the type's order
 
     const second = await ok(w.userId, `mutation($p: Int!) { createPostType(projectId: $p, input: { name: "Статья", isDefault: true }) { id isDefault } }`, {
@@ -372,7 +408,7 @@ describe("post types", () => {
 
     const run = await ok(w.userId, `mutation($id: Int!) { runPlanNow(id: $id) { task { accountIds payload } } }`, { id: plan.id });
     expect(run.runPlanNow.task.accountIds).toEqual([w.tgId]);
-    expect(run.runPlanNow.task.payload.postType).toMatchObject({ id: type.id, name: "Анонс · RU", language: "ru" });
+    expect(run.runPlanNow.task.payload.postType).toEqual({ id: type.id, name: "Анонс", description: "Короткий анонс" });
 
     await ok(w.userId, `mutation($id: Int!, $a: [Int!]) { updatePostType(id: $id, input: { accountIds: $a }) { id } }`, { id: type.id, a: [w.vkId] });
     const after = await ok(w.userId, `query($id: Int!) { contentPlan(id: $id) { accounts { id } } }`, { id: plan.id });
@@ -652,27 +688,34 @@ describe("v3: publish modes, OpenPost's Telegram sender, scheduled variants", ()
     ).toBe("VALIDATION");
   });
 
-  it("v4 account settings: language, timezone, postTime, feedbackCheck, human mode, new networks", async () => {
+  it("v4 account settings: audience language, timezone, postTime, feedbackCheck, human mode, new networks", async () => {
     const w = await world();
-    const fields = "id socialNetwork category publishMode language timezone postTime feedbackCheck feedbackNextAt";
+    const audience = (
+      await ok(w.userId, `mutation($p: Int!) { createAudience(projectId: $p, input: { name: "Hackers", language: "EN" }) { id language } }`, {
+        p: w.projectId,
+      })
+    ).createAudience;
+    expect(audience.language).toBe("en");
+    const fields = "id socialNetwork category publishMode audienceId audience { name } language timezone postTime feedbackCheck feedbackNextAt";
     const created = await ok(
       w.userId,
-      `mutation($p: Int!) { createAccount(projectId: $p, input: { name: "HN", socialNetwork: "hackernews", publishMode: "human", language: "EN", postTime: "9:30", feedbackCheck: "daily" }) { ${fields} } }`,
-      { p: w.projectId },
+      `mutation($p: Int!, $au: Int) { createAccount(projectId: $p, input: { name: "HN", socialNetwork: "hackernews", publishMode: "human", audienceId: $au, postTime: "9:30", feedbackCheck: "daily" }) { ${fields} } }`,
+      { p: w.projectId, au: audience.id },
     );
     expect(created.createAccount).toMatchObject({
-      socialNetwork: "hackernews", category: "social", publishMode: "human", language: "en", timezone: null, postTime: "09:30", feedbackCheck: "daily",
+      socialNetwork: "hackernews", category: "social", publishMode: "human", audienceId: audience.id, audience: { name: "Hackers" },
+      language: "en", timezone: null, postTime: "09:30", feedbackCheck: "daily",
     });
     expect(created.createAccount.feedbackNextAt).toEqual(expect.any(String));
     const updated = await ok(
       w.userId,
-      `mutation($id: Int!) { updateAccount(id: $id, input: { timezone: "America/New_York", feedbackCheck: "off", language: "" }) { ${fields} } }`,
+      `mutation($id: Int!) { updateAccount(id: $id, input: { timezone: "America/New_York", feedbackCheck: "off", audienceId: null }) { ${fields} } }`,
       { id: created.createAccount.id },
     );
-    expect(updated.updateAccount).toMatchObject({ timezone: "America/New_York", feedbackCheck: "off", feedbackNextAt: null, language: null });
+    expect(updated.updateAccount).toMatchObject({ timezone: "America/New_York", feedbackCheck: "off", feedbackNextAt: null, audienceId: null, audience: null, language: null });
     const ph = await ok(w.userId, `mutation($p: Int!) { createAccount(projectId: $p, input: { name: "PH", socialNetwork: "producthunt" }) { category } }`, { p: w.projectId });
     expect(ph.createAccount.category).toBe("listing");
-    for (const input of [`timezone: "Mars/Base"`, `postTime: "25:00"`, `feedbackCheck: "hourly"`, `language: "русский"`]) {
+    for (const input of [`timezone: "Mars/Base"`, `postTime: "25:00"`, `feedbackCheck: "hourly"`]) {
       expect(await errCode(w.userId, `mutation($id: Int!) { updateAccount(id: $id, input: { ${input} }) { id } }`, { id: w.vkId })).toBe("VALIDATION");
     }
   });
