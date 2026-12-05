@@ -76,6 +76,21 @@ async function createUsers(users: SeedUser[]): Promise<void> {
 
 // ---- the person: web cookie + GraphQL v2 --------------------------------------------------
 
+/**
+ * The dev database is SQLite, and the server processes videos while we write: now and then a write answers
+ * «database is locked». It did not happen then, so it is asked again.
+ */
+async function retryBusy<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= 8 || !String(error).includes("SQLITE_BUSY")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+    }
+  }
+}
+
 class Person {
   constructor(public readonly label: string, private cookie: string) {}
 
@@ -92,6 +107,10 @@ class Person {
   }
 
   async gql<T = any>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+    return retryBusy(() => this.gqlOnce<T>(query, variables));
+  }
+
+  private async gqlOnce<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     const res = await fetch(`${BASE}/graphql`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: this.cookie },
@@ -188,6 +207,10 @@ class Agent {
   constructor(public readonly label: string, private key: string) {}
 
   async call<T = any>(tool: string, params: Record<string, unknown> = {}): Promise<T> {
+    return retryBusy(() => this.callOnce<T>(tool, params));
+  }
+
+  private async callOnce<T>(tool: string, params: Record<string, unknown>): Promise<T> {
     const res = await fetch(`${BASE}/mcp/call/${encodeURIComponent(tool)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.key}` },
