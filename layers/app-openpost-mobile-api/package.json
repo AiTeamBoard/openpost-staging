@@ -1,0 +1,12 @@
+{
+  "name": "app-openpost-mobile-api",
+  "version": "0.1.0",
+  "description": "Connection layer of the OpenPost mobile / wasm app at /api/mobile: sign-in with a password or a one-time QR code → device token (opm_…), devices and their revocation, signed short-lived media links, CORS for bearer requests. Data goes through the existing GraphQL v2. The appId stays 'app-openpost-mobile-api': umzug records migrations as '<appId>:<name>'.",
+  "type": "module",
+  "main": "index.ts",
+  "appId": "app-openpost-mobile-api",
+  "appName": "OpenPost Mobile API",
+  "appDependencies": {
+    "app-openpost": "*"
+  }
+}

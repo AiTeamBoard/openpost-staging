@@ -128,7 +128,7 @@ const nonEmpty = (value: unknown): string | null =>
  * shape (`AuthUser`) keeps the fields the web app and GraphQL clients already use.
  * Deleted or blocked accounts get no session, the same as on adminizer's login page.
  */
-function normalizeUser(record: ModelRecord | null): AuthUser | null {
+export function normalizeUser(record: ModelRecord | null): AuthUser | null {
   if (!record || record.isDeleted === true || record.isActive === false) {
     return null;
   }
@@ -206,6 +206,39 @@ export function getTokenFromRequest(req: Request): string | null {
   return getCookieTokenFromRequest(req) ?? getBearerTokenFromRequest(req);
 }
 
+/**
+ * Tokens other than the JWT, by prefix: the device tokens of the mobile app (`opm_…`,
+ * layers/app-openpost-mobile-api) sign a request in on par with the JWT. A token with a registered
+ * prefix is answered by its resolver only: unknown or revoked → null (401), never the JWT check.
+ */
+export type TokenResolver = (token: string, req: Request) => Promise<AuthUser | null>;
+const tokenResolvers = new Map<string, TokenResolver>();
+
+/**
+ * Consulted only when the request carries no token at all (no cookie, no bearer): a URL that signs
+ * itself in, such as the short-lived signed media link of the mobile app (a `<video>` cannot send a header).
+ */
+export type RequestAuthenticator = (req: Request) => Promise<AuthUser | null>;
+const requestAuthenticators: RequestAuthenticator[] = [];
+
+/** Registers a token kind by its prefix (e.g. `opm_`). Returns the unregister function. */
+export function registerTokenResolver(prefix: string, resolver: TokenResolver): () => void {
+  if (!prefix || prefix.startsWith("eyJ")) throw new Error(`Bad token prefix: ${prefix}`);
+  tokenResolvers.set(prefix, resolver);
+  return () => {
+    if (tokenResolvers.get(prefix) === resolver) tokenResolvers.delete(prefix);
+  };
+}
+
+/** Registers a tokenless authenticator (signed URLs). Returns the unregister function. */
+export function registerRequestAuthenticator(authenticator: RequestAuthenticator): () => void {
+  requestAuthenticators.push(authenticator);
+  return () => {
+    const index = requestAuthenticators.indexOf(authenticator);
+    if (index >= 0) requestAuthenticators.splice(index, 1);
+  };
+}
+
 export async function getUserFromRequest(req: Request): Promise<AuthUser | null> {
   const request = req as RequestWithAuth;
   if (request.user) {
@@ -214,7 +247,15 @@ export async function getUserFromRequest(req: Request): Promise<AuthUser | null>
 
   const token = getTokenFromRequest(req);
   if (!token) {
+    for (const authenticate of requestAuthenticators) {
+      const user = await authenticate(req);
+      if (user) return user;
+    }
     return null;
+  }
+
+  for (const [prefix, resolve] of tokenResolvers) {
+    if (token.startsWith(prefix)) return resolve(token, req);
   }
 
   return resolveUserByToken(request, token);

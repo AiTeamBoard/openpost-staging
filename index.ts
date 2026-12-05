@@ -13,7 +13,7 @@ import { assertSecrets, requireSecret } from "./layers/app-openpost/services/sec
 // Apps are discovered from layers/ and the dependency graph (node_modules). Those listed in
 // INIT_APPS_TO_ENABLE are started; mount order is derived from appDependencies, not from this list.
 // app-graphql is not in it: it builds its schema in mount(), so it is started below, after the layers.
-process.env.INIT_APPS_TO_ENABLE ??= "app-adminizer;app-mcp;app-openpost;app-openpost-web";
+process.env.INIT_APPS_TO_ENABLE ??= "app-adminizer;app-mcp;app-openpost;app-openpost-web;app-openpost-mobile-api";
 // Agent API at /mcp (layers/app-openpost/mcp). Keys only in a header; see mcp/install.ts.
 process.env.MCP_ENABLED ??= "true";
 // The schema is owned by migrations on every dialect (layers/app-openpost/migrations, and
