@@ -39,7 +39,7 @@ export function EmptyState({ title, children, className }: { title: string; chil
   );
 }
 
-export function previewMediaList(ids: number[], byId: Record<number, GMedia>): PreviewMedia[] {
+export function previewMediaList(ids: string[], byId: Record<string, GMedia>): PreviewMedia[] {
   return ids.map((id) => byId[id]).filter((m): m is GMedia => !!m).map(toPreviewMedia);
 }
 

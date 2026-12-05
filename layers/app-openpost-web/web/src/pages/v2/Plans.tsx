@@ -1,6 +1,6 @@
 // Screen 13 «Контент-планы» (UI-v2 §13): list + form (no canvas). Agent G1.
 // The form opens in place: /project/:projectId/plans?plan=new | /plans/content-plan/<id> [?tab=runs].
-import { urlId } from "@/v2/url";
+import { asId, urlId } from "@/v2/url";
 import * as React from "react";
 import { CalendarClock, Loader2, MoreHorizontal, Pencil, Play, Plus, Trash2, History } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import { NetworkIcon, TaskStatusBadge } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
-import { formatAgo } from "@/v2/format";
+import { formatAgo, shortId } from "@/v2/format";
 import type { TaskStatus } from "@/v2/types";
 import {
   ACCOUNT_FIELDS,
@@ -34,32 +34,32 @@ import { ConfirmDialog, EmptyState, ErrorState, LoadingState } from "@/v2/g1/ui"
 import { PlanEditor } from "@/v2/g1/PlanEditor";
 import { describeSchedule, formatRun } from "@/v2/g1/schedule";
 
-type PlanWithLast = PlanRow & { runs: Array<{ id: number; status: string; createdAt: string }> };
+type PlanWithLast = PlanRow & { runs: Array<{ id: string; status: string; createdAt: string }> };
 
 interface PlansData {
-  project: { id: number; timezone: string } | null;
+  project: { id: string; timezone: string } | null;
   contentPlans: PlanWithLast[];
   accountGroups: AccountGroupRow[];
   topics: TopicRow[];
 }
 
-const QUERY = `query G1Plans($projectId: Int!) {
+const QUERY = `query G1Plans($projectId: ID!) {
   project(id: $projectId) { id timezone }
   contentPlans(projectId: $projectId) { ${PLAN_FIELDS} runs(limit: 1) { id status createdAt } }
   accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } }
   topics(projectId: $projectId) { ${TOPIC_FIELDS} }
 }`;
 
-type Selection = { kind: "list" } | { kind: "new" } | { kind: "plan"; id: number; tab: "form" | "runs" };
+type Selection = { kind: "list" } | { kind: "new" } | { kind: "plan"; id: string; tab: "form" | "runs" };
 
 function selectionFromQuery(query: Record<string, unknown>): Selection {
   const plan = typeof query.plan === "string" ? query.plan : null;
   if (plan === "new") return { kind: "new" };
-  if (plan && /^\d+$/.test(plan)) return { kind: "plan", id: Number(plan), tab: query.tab === "runs" ? "runs" : "form" };
+  if (plan && asId(plan)) return { kind: "plan", id: asId(plan)!, tab: query.tab === "runs" ? "runs" : "form" };
   return { kind: "list" };
 }
 
-function urlFor(projectId: number, s: Selection): string {
+function urlFor(projectId: string, s: Selection): string {
   const base = routes.plans(projectId);
   if (s.kind === "new") return `${base}?plan=new`;
   if (s.kind === "plan") return `${base}/content-plan/${s.id}${s.tab === "runs" ? "?tab=runs" : ""}`;
@@ -77,7 +77,7 @@ function PlanRowView({
   onDelete,
 }: {
   plan: PlanWithLast;
-  projectId: number;
+  projectId: string;
   timezone: string;
   now: string;
   onOpen: (tab: "form" | "runs") => void;
@@ -141,7 +141,7 @@ function PlanRowView({
           <div className="space-y-1">
             <TaskStatusBadge status={last.status as TaskStatus} size="sm" />
             <a href={routes.task(projectId, last.id)} className="block text-xs text-sky-700 dark:text-sky-300 hover:underline">
-              задание #{last.id} · {formatAgo(last.createdAt, now)}
+              задание #{shortId(last.id)} · {formatAgo(last.createdAt, now)}
             </a>
           </div>
         ) : (
@@ -183,7 +183,7 @@ function PlanRowView({
 }
 
 export default function PlansPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId);
+  const projectId = String(props.projectId);
   const { data, error, loading, reload, setData } = useGql<PlansData>(QUERY, { projectId }, [projectId]);
   const [selection, setSelection] = React.useState<Selection>(() => selectionFromQuery(props.query));
   const [deleting, setDeleting] = React.useState<PlanWithLast | null>(null);
@@ -212,7 +212,7 @@ export default function PlansPage(props: V2ServerProps) {
   const toggle = async (plan: PlanWithLast, isActive: boolean) => {
     try {
       const r = await gql<{ updateContentPlan: PlanRow }>(
-        `mutation G1TogglePlan($id: Int!, $input: ContentPlanInput!) { updateContentPlan(id: $id, input: $input) { ${PLAN_FIELDS} } }`,
+        `mutation G1TogglePlan($id: ID!, $input: ContentPlanInput!) { updateContentPlan(id: $id, input: $input) { ${PLAN_FIELDS} } }`,
         { id: plan.id, input: { isActive } },
       );
       setData((d) => (d ? { ...d, contentPlans: d.contentPlans.map((p) => (p.id === plan.id ? { ...p, ...r.updateContentPlan } : p)) } : d));
@@ -223,8 +223,8 @@ export default function PlansPage(props: V2ServerProps) {
 
   const run = async (plan: PlanWithLast) => {
     try {
-      const r = await gql<{ runPlanNow: { taskId: number } }>(`mutation G1RunPlanFromList($id: Int!) { runPlanNow(id: $id) { taskId ranAt } }`, { id: plan.id });
-      toast.success(`«${plan.name}»: создано задание #${r.runPlanNow.taskId}`, {
+      const r = await gql<{ runPlanNow: { taskId: string } }>(`mutation G1RunPlanFromList($id: ID!) { runPlanNow(id: $id) { taskId ranAt } }`, { id: plan.id });
+      toast.success(`«${plan.name}»: создано задание #${shortId(r.runPlanNow.taskId)}`, {
         action: { label: "Открыть", onClick: () => window.location.assign(routes.task(projectId, r.runPlanNow.taskId)) },
       });
       await reload();
@@ -346,7 +346,7 @@ export default function PlansPage(props: V2ServerProps) {
         destructive
         onConfirm={async () => {
           if (!deleting) return;
-          await gql(`mutation G1DeletePlanFromList($id: Int!) { deleteContentPlan(id: $id) }`, { id: deleting.id });
+          await gql(`mutation G1DeletePlanFromList($id: ID!) { deleteContentPlan(id: $id) }`, { id: deleting.id });
           toast.success("План удалён");
           await reload();
         }}

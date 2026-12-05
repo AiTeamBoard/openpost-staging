@@ -17,7 +17,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ApprovalBar, FormatBadge, NetworkIcon, PostPreviewPanel, VariantStatusBadge, VideoEditsContext } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
-import { formatAgo, formatLongDateTime } from "@/v2/format";
+import { formatAgo, formatLongDateTime, shortId } from "@/v2/format";
 import { networkMeta, languageLabel } from "@/v2/networks";
 import { routes } from "@/v2/routes";
 import { setUrlModels, setUrlParams } from "@/v2/url";
@@ -35,7 +35,7 @@ import {
   fetchWorkers,
   fromLocalInput,
   mutations,
-  numParam,
+  idParam,
   toLocalInput,
   type GAccount,
   type GMedia,
@@ -58,7 +58,7 @@ import { hasImages, ImageReview } from "./video/ImageReview";
 // ---- drafts ------------------------------------------------------------------------------
 
 interface Draft {
-  baseRevisionId: number | null;
+  baseRevisionId: string | null;
   base: DraftContent;
   value: DraftContent;
 }
@@ -78,8 +78,8 @@ function isDirty(d: Draft | undefined): boolean {
   return !!d && !sameContent(d.base, d.value);
 }
 
-function syncDrafts(prev: Record<number, Draft>, pub: GPublication, force?: number): Record<number, Draft> {
-  const next: Record<number, Draft> = {};
+function syncDrafts(prev: Record<string, Draft>, pub: GPublication, force?: string): Record<string, Draft> {
+  const next: Record<string, Draft> = {};
   for (const v of pub.variants) {
     const base = baseOf(v);
     const old = prev[v.id];
@@ -90,8 +90,8 @@ function syncDrafts(prev: Record<number, Draft>, pub: GPublication, force?: numb
   return next;
 }
 
-function collectMedia(pub: GPublication): Record<number, GMedia> {
-  const map: Record<number, GMedia> = {};
+function collectMedia(pub: GPublication): Record<string, GMedia> {
+  const map: Record<string, GMedia> = {};
   for (const v of pub.variants) {
     for (const m of v.media) map[m.id] = m;
     for (const r of v.revisions) for (const m of r.media) map[m.id] = m;
@@ -101,7 +101,7 @@ function collectMedia(pub: GPublication): Record<number, GMedia> {
 }
 
 /** `tab` is null while nobody picked one (the editor chooses by itself). */
-function setUrlVariant(variantId: number, tab: RightTab | null) {
+function setUrlVariant(variantId: string, tab: RightTab | null) {
   const video = tab === "video";
   setUrlModels({ variant: variantId });
   setUrlParams({ video: video ? 1 : null, tab: video ? null : tab, ...(video ? {} : { t: null }) });
@@ -110,8 +110,8 @@ function setUrlVariant(variantId: number, tab: RightTab | null) {
 // ---- page --------------------------------------------------------------------------------
 
 export function PublicationEditorPage({ server }: { server: V2ServerProps }) {
-  const publicationId = numParam(server.params.publicationId);
-  const projectId = server.projectId ?? 0;
+  const publicationId = idParam(server.params.publicationId);
+  const projectId = server.projectId ?? "";
   return (
     <G2Page server={server} section="review" padded={false} title="Редактор публикации">
       {publicationId ? (
@@ -126,17 +126,17 @@ export function PublicationEditorPage({ server }: { server: V2ServerProps }) {
 const RIGHT_TABS = ["preview", "discussion", "history", "video", "images"] as const;
 type RightTab = (typeof RIGHT_TABS)[number];
 
-function PublicationEditor({ server, projectId, publicationId }: { server: V2ServerProps; projectId: number; publicationId: number }) {
+function PublicationEditor({ server, projectId, publicationId }: { server: V2ServerProps; projectId: string; publicationId: string }) {
   const reloadShell = useReloadShell();
   const fromReview = server.query.from === "review";
   const [pub, setPub] = React.useState<GPublication | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [reloading, setReloading] = React.useState(false);
   const [accounts, setAccounts] = React.useState<GAccount[]>([]);
-  const [workerNames, setWorkerNames] = React.useState<Record<number, string>>({});
-  const [activeId, setActiveId] = React.useState<number | null>(numParam(server.query.variant));
-  const [drafts, setDrafts] = React.useState<Record<number, Draft>>({});
-  const [knownMedia, setKnownMedia] = React.useState<Record<number, GMedia>>({});
+  const [workerNames, setWorkerNames] = React.useState<Record<string, string>>({});
+  const [activeId, setActiveId] = React.useState<string | null>(idParam(server.query.variant));
+  const [drafts, setDrafts] = React.useState<Record<string, Draft>>({});
+  const [knownMedia, setKnownMedia] = React.useState<Record<string, GMedia>>({});
   const [rightTab, setRightTabState] = React.useState<RightTab>(
     server.query.video === "1" ? "video" : (RIGHT_TABS.find((t) => t === server.query.tab) ?? "preview"),
   );
@@ -153,13 +153,13 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
   const [addOpen, setAddOpen] = React.useState(false);
 
-  const userNames = React.useMemo<Record<number, string>>(() => {
+  const userNames = React.useMemo<Record<string, string>>(() => {
     const id = Number(server.user.id);
     return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
   }, [server.user]);
 
   const load = React.useCallback(
-    async (opts?: { forceVariant?: number; select?: number; silent?: boolean }) => {
+    async (opts?: { forceVariant?: string; select?: string; silent?: boolean }) => {
       if (!opts?.silent) setReloading(true);
       try {
         const p = await fetchPublication(publicationId);
@@ -212,7 +212,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   }, [activeId, rightTab]);
 
   // The address names the platform and the version too. «Видео» and «История» put the version they show there themselves.
-  const [linked] = React.useState(() => ({ variant: numParam(server.query.variant), revision: numParam(server.query.revision) }));
+  const [linked] = React.useState(() => ({ variant: idParam(server.query.variant), revision: idParam(server.query.revision) }));
   const shown = pub?.variants.find((v) => v.id === activeId);
   const outdated = shown && shown.id === linked.variant && linked.revision !== null && linked.revision !== shown.currentRevisionId ? linked.revision : null;
   React.useEffect(() => {
@@ -220,7 +220,9 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
     setUrlModels({ publication: publicationId, account: shown.accountId, variant: shown.id });
   }, [publicationId, shown?.id]);
   React.useEffect(() => {
-    if (shown && rightTab !== "video" && rightTab !== "history") setUrlModels({ revision: outdated ?? shown.currentRevisionId });
+    // A variant without a video shows the preview even while «Видео» stays selected.
+    const ownsRevision = rightTab === "history" || (rightTab === "video" && !!shown && hasVideo(shown));
+    if (shown && !ownsRevision) setUrlModels({ revision: outdated ?? shown.currentRevisionId });
   }, [shown?.id, shown?.currentRevisionId, outdated, rightTab]);
 
   // Warn before leaving with unsaved edits.
@@ -243,7 +245,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   const freeAccounts = accounts.filter((a) => !usedAccountIds.has(a.id));
 
   /** After a decision from the queue, open the next waiting variant (UI-v2 §7). */
-  const goNextInQueue = async (decidedId: number) => {
+  const goNextInQueue = async (decidedId: string) => {
     try {
       const q = await fetchReviewQueue(projectId, {});
       const next = q.groups.flatMap((g) => g.variants).find((v) => v.id !== decidedId);
@@ -261,10 +263,10 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
       // the queue is a convenience; the decision itself succeeded
     }
   };
-  const anyDirtyExcept = (id: number) => Object.entries(drafts).some(([k, d]) => Number(k) !== id && isDirty(d));
+  const anyDirtyExcept = (id: string) => Object.entries(drafts).some(([k, d]) => k !== id && isDirty(d));
 
   /** Run a mutation, then refetch the publication and the shell counters. */
-  const act = async (fn: () => Promise<unknown>, opts?: { forceVariant?: number; select?: number; success?: string; decided?: number }) => {
+  const act = async (fn: () => Promise<unknown>, opts?: { forceVariant?: string; select?: string; success?: string; decided?: string }) => {
     try {
       await fn();
     } catch (e) {
@@ -300,7 +302,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           {fromReview ? "Очередь согласования" : "Контент"}
         </a>
         <h1 className="text-base font-semibold">
-          Публикация #{pub.id} · {pub.name}
+          Публикация #{shortId(pub.id)} · {pub.name}
         </h1>
         {variant && variant.format !== "post" && (
           // What the open variant is: «это шортс, а не пост».
@@ -400,7 +402,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         sourceName={variant ? label(variant) : ""}
         sourceLanguage={variant?.account?.language ?? null}
         onAdd={async ({ adaptComment, ...input }) => {
-          let newId = 0;
+          let newId = "";
           await act(
             async () => {
               const r = await mutations.addVariant({ publicationId: pub.id, ...input });
@@ -428,14 +430,14 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
 interface WorkspaceProps {
   pub: GPublication;
   variant: GVariantFull;
-  projectId: number;
+  projectId: string;
   draft: Draft | undefined;
   setDraft: (value: DraftContent) => void;
   discardDraft: () => void;
   otherVariants: GVariantFull[];
-  drafts: Record<number, Draft>;
+  drafts: Record<string, Draft>;
   labelOf: (v: GVariantFull) => string;
-  mediaById: Record<number, GMedia>;
+  mediaById: Record<string, GMedia>;
   onKnownMedia: (m: GMedia[]) => void;
   rightTab: RightTab;
   setRightTab: (t: RightTab) => void;
@@ -444,10 +446,10 @@ interface WorkspaceProps {
   autoVideo: () => void;
   mode: PreviewMode;
   setMode: (m: PreviewMode) => void;
-  userNames: Record<number, string>;
-  workerNames: Record<number, string>;
+  userNames: Record<string, string>;
+  workerNames: Record<string, string>;
   fromReview: boolean;
-  act: (fn: () => Promise<unknown>, opts?: { forceVariant?: number; select?: number; success?: string; decided?: number }) => Promise<void>;
+  act: (fn: () => Promise<unknown>, opts?: { forceVariant?: string; select?: string; success?: string; decided?: string }) => Promise<void>;
 }
 
 function VariantWorkspace({
@@ -475,7 +477,7 @@ function VariantWorkspace({
   act,
 }: WorkspaceProps) {
   const withVideo = hasVideo(variant);
-  const [focusMediaId, setFocusMediaId] = React.useState<number | null>(null);
+  const [focusMediaId, setFocusMediaId] = React.useState<string | null>(null);
   const withImages = hasImages(variant);
   const openNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open").length;
   const openVideoNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open" && n.mediaKind !== "image").length;
@@ -807,7 +809,7 @@ function CopyFrom({ others, labelOf, onPick }: { others: GVariantFull[]; labelOf
         className="h-7 text-xs"
         value=""
         onChange={(e) => {
-          const v = others.find((o) => o.id === Number(e.target.value));
+          const v = others.find((o) => o.id === e.target.value);
           if (v) onPick(v);
         }}
       >
@@ -946,9 +948,9 @@ function AddVariantDialog({
   /** The open tab: what an adaptation starts from. */
   sourceName: string;
   sourceLanguage: string | null;
-  onAdd: (input: { accountId: number; content: string; title: string | null; mediaIds: number[]; submit: boolean; format: VariantFormat; adaptComment: string | null }) => Promise<void>;
+  onAdd: (input: { accountId: string; content: string; title: string | null; mediaIds: string[]; submit: boolean; format: VariantFormat; adaptComment: string | null }) => Promise<void>;
 }) {
-  const [accountId, setAccountId] = React.useState<number | null>(null);
+  const [accountId, setAccountId] = React.useState<string | null>(null);
   const account = accounts.find((a) => a.id === accountId) ?? null;
   const formats = account ? formatsOfNetwork(account.socialNetwork, account.formats) : (["post"] as VariantFormat[]);
   const [format, setFormat] = React.useState<VariantFormat>("post");
@@ -1022,7 +1024,7 @@ function AddVariantDialog({
           ) : (
             <div className="grid gap-1.5">
               <Label htmlFor="add-variant-account">Площадка</Label>
-              <NativeSelect id="add-variant-account" value={accountId ?? ""} onChange={(e) => setAccountId(Number(e.target.value))}>
+              <NativeSelect id="add-variant-account" value={accountId ?? ""} onChange={(e) => setAccountId(e.target.value)}>
                 {(audienceGroups(accounts) ?? [{ key: "all", label: "", accounts }]).map((g) => {
                   const options = (g.accounts as GAccount[]).map((a) => (
                     <option key={a.id} value={a.id}>

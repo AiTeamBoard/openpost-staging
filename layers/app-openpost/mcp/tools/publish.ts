@@ -1,5 +1,5 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
-import { bool, defineTool, idSchema, int, invalid, service, str } from "../util.js";
+import { bool, defineTool, idSchema, invalid, service, str, uuid } from "../util.js";
 import { dateParam } from "./content.js";
 
 /**
@@ -51,13 +51,13 @@ export const publishTools: IMcpTool[] = [
     async handler(p, actor) {
       return service("workflow").markPublished(
         actor,
-        int(p, "variantId", { required: true }),
+        uuid(p, "variantId", { required: true }),
         {
           externalUrl: httpUrl(str(p, "externalUrl", { required: true })),
-          screenshotMediaId: int(p, "screenshotMediaId", { nullable: true }) ?? null,
+          screenshotMediaId: uuid(p, "screenshotMediaId", { nullable: true }) ?? null,
           publishedAt: dateParam(p, "publishedAt") ?? undefined,
         },
-        { taskId: int(p, "taskId", { required: true }) },
+        { taskId: uuid(p, "taskId", { required: true }) },
       );
     },
   }),
@@ -92,14 +92,14 @@ export const publishTools: IMcpTool[] = [
       const externalUrl = str(p, "externalUrl", { nullable: true });
       return service("workflow").markScheduled(
         actor,
-        int(p, "variantId", { required: true }),
+        uuid(p, "variantId", { required: true }),
         {
           scheduledFor,
           externalUrl: externalUrl ? httpUrl(externalUrl) : null,
-          screenshotMediaId: int(p, "screenshotMediaId", { nullable: true }) ?? null,
+          screenshotMediaId: uuid(p, "screenshotMediaId", { nullable: true }) ?? null,
           note: str(p, "note", { nullable: true }) ?? null,
         },
-        { taskId: int(p, "taskId", { required: true }) },
+        { taskId: uuid(p, "taskId", { required: true }) },
       );
     },
   }),
@@ -125,9 +125,9 @@ export const publishTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").markFailed(actor, int(p, "variantId", { required: true }), str(p, "reason", { required: true }), {
+      return service("workflow").markFailed(actor, uuid(p, "variantId", { required: true }), str(p, "reason", { required: true }), {
         needsHuman: bool(p, "needsHuman") ?? true,
-        taskId: int(p, "taskId", { required: true }),
+        taskId: uuid(p, "taskId", { required: true }),
       });
     },
   }),
@@ -145,7 +145,7 @@ export const publishTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").retryPublish(actor, int(p, "variantId", { required: true })!, { workerId: int(p, "workerId") ?? null });
+      return service("workflow").retryPublish(actor, uuid(p, "variantId", { required: true })!, { workerId: uuid(p, "workerId") ?? null });
     },
   }),
 ];

@@ -18,7 +18,7 @@ import { ToneBadge } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { WORKER_STATUS_META } from "@/v2/statuses";
-import { formatAgo, formatShortDateTime } from "@/v2/format";
+import { formatAgo, formatShortDateTime, shortId } from "@/v2/format";
 import { errorText, gql, readError, useGql, WORKER_FIELDS, type IssuedKey, type WorkerRow } from "@/v2/g1/api";
 import { ConfirmDialog, CopyField, EmptyState, ErrorState, Field, FormError, LoadingState } from "@/v2/g1/ui";
 
@@ -26,7 +26,7 @@ const QUERY = `query G1Workers { workers { ${WORKER_FIELDS} } projects { id name
 
 interface AgentsData {
   workers: WorkerRow[];
-  projects: Array<{ id: number; name: string }>;
+  projects: Array<{ id: string; name: string }>;
 }
 
 const CONNECTION_META: Record<WorkerRow["connection"], { label: string; dot: string; text: string }> = {
@@ -57,7 +57,7 @@ function IssueDialog({
 }) {
   const [name, setName] = React.useState("");
   const [scope, setScope] = React.useState<"all" | "some">("all");
-  const [projectIds, setProjectIds] = React.useState<number[]>([]);
+  const [projectIds, setProjectIds] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
   React.useEffect(() => {
@@ -75,7 +75,7 @@ function IssueDialog({
     setError(null);
     try {
       const r = await gql<{ issueWorkerKey: IssuedKey }>(
-        `mutation G1IssueKey($name: String!, $allowedProjectIds: [Int!]) {
+        `mutation G1IssueKey($name: String!, $allowedProjectIds: [ID!]) {
           issueWorkerKey(name: $name, allowedProjectIds: $allowedProjectIds) { key header mcpUrl worker { ${WORKER_FIELDS} } }
         }`,
         { name: name.trim(), allowedProjectIds: scope === "all" ? [] : projectIds },
@@ -187,16 +187,16 @@ export default function AgentsPage(props: V2ServerProps) {
   const [issueOpen, setIssueOpen] = React.useState(false);
   const [issued, setIssued] = React.useState<IssuedKey | null>(null);
   const [pending, setPending] = React.useState<PendingAction | null>(null);
-  const [busyId, setBusyId] = React.useState<number | null>(null);
+  const [busyId, setBusyId] = React.useState<string | null>(null);
 
   const workers = data?.workers ?? [];
-  const projectName = (id: number) => data?.projects.find((p) => p.id === id)?.name ?? `#${id}`;
+  const projectName = (id: string) => data?.projects.find((p) => p.id === id)?.name ?? `#${shortId(id)}`;
 
   const replaceWorker = (w: WorkerRow) => setData((d) => (d ? { ...d, workers: d.workers.map((x) => (x.id === w.id ? w : x)) } : d));
 
   const setStatus = async (worker: WorkerRow, status: WorkerRow["status"]) => {
     const r = await gql<{ setWorkerStatus: WorkerRow }>(
-      `mutation G1SetWorkerStatus($id: Int!, $status: String!) { setWorkerStatus(id: $id, status: $status) { ${WORKER_FIELDS} } }`,
+      `mutation G1SetWorkerStatus($id: ID!, $status: String!) { setWorkerStatus(id: $id, status: $status) { ${WORKER_FIELDS} } }`,
       { id: worker.id, status },
     );
     replaceWorker(r.setWorkerStatus);
@@ -216,7 +216,7 @@ export default function AgentsPage(props: V2ServerProps) {
 
   const rotate = async (worker: WorkerRow) => {
     const r = await gql<{ rotateWorkerKey: IssuedKey }>(
-      `mutation G1RotateKey($id: Int!) { rotateWorkerKey(id: $id) { key header mcpUrl worker { ${WORKER_FIELDS} } } }`,
+      `mutation G1RotateKey($id: ID!) { rotateWorkerKey(id: $id) { key header mcpUrl worker { ${WORKER_FIELDS} } } }`,
       { id: worker.id },
     );
     replaceWorker(r.rotateWorkerKey.worker);

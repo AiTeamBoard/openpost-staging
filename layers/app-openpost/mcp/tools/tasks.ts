@@ -3,21 +3,7 @@ import { CONTENT_FORMATS, TASK_STATUSES, TASK_TYPES } from "../../models/enums.j
 import type { AgentActor } from "../../services/workflow/contracts.js";
 import { findPostType, postTypeAccountIds, postTypeSnapshot } from "../../services/postTypes.js";
 import { assertProject } from "../access.js";
-import {
-  bool,
-  defineTool,
-  enumList,
-  idSchema,
-  int,
-  intList,
-  invalid,
-  oneOf,
-  paging,
-  pagingSchema,
-  service,
-  str,
-  type Params,
-} from "../util.js";
+import { bool, defineTool, enumList, idSchema, int, idList, invalid, oneOf, paging, pagingSchema, service, str, type Params, uuid, idItemSchema } from "../util.js";
 import { dateParam } from "./content.js";
 
 /**
@@ -106,7 +92,7 @@ export const tasksTools: IMcpTool[] = [
     async handler(p, actor) {
       return service("workflow").claimTask(actor as AgentActor, {
         types: enumList(p, "types", TASK_TYPES),
-        projectId: int(p, "projectId") ?? undefined,
+        projectId: uuid(p, "projectId") ?? undefined,
       });
     },
   }),
@@ -125,7 +111,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").heartbeat(actor as AgentActor, int(p, "taskId", { required: true }));
+      return service("workflow").heartbeat(actor as AgentActor, uuid(p, "taskId", { required: true }));
     },
   }),
 
@@ -163,7 +149,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").reportProgress(actor as AgentActor, int(p, "taskId", { required: true })!, {
+      return service("workflow").reportProgress(actor as AgentActor, uuid(p, "taskId", { required: true })!, {
         stages: p.stages as Array<{ key: string; title: string }>,
         message: str(p, "message", { required: true }),
         stage: str(p, "stage", { nullable: true }),
@@ -200,7 +186,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").reportProgress(actor as AgentActor, int(p, "taskId", { required: true })!, {
+      return service("workflow").reportProgress(actor as AgentActor, uuid(p, "taskId", { required: true })!, {
         message: str(p, "message", { required: true }),
         stage: str(p, "stage", { nullable: true }),
         stageStatus: oneOf(p, "stageStatus", ["active", "done", "skipped", "failed", "pending"] as const) ?? undefined,
@@ -248,7 +234,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").askQuestion(actor as AgentActor, int(p, "taskId", { required: true })!, {
+      return service("workflow").askQuestion(actor as AgentActor, uuid(p, "taskId", { required: true })!, {
         question: str(p, "question", { required: true }),
         header: str(p, "header", { nullable: true }),
         options: Array.isArray(p.options) ? (p.options as Array<{ label: string; description?: string | null }>) : undefined,
@@ -276,7 +262,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").getQuestion(actor, int(p, "questionId", { required: true })!, { waitSeconds: waitParam(p) });
+      return service("workflow").getQuestion(actor, uuid(p, "questionId", { required: true })!, { waitSeconds: waitParam(p) });
     },
   }),
 
@@ -291,15 +277,15 @@ export const tasksTools: IMcpTool[] = [
       type: "object",
       properties: {
         taskId: taskIdSchema,
-        afterId: { type: "integer", minimum: 0, description: "Only entries with a larger id." },
+        afterId: { ...idItemSchema, description: "Only entries newer than this one." },
         limit: { type: "integer", minimum: 1, maximum: 1000, default: 200 },
       },
       required: ["taskId"],
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const items = await service("workflow").listTaskLog(actor, int(p, "taskId", { required: true })!, {
-        afterId: int(p, "afterId") ?? undefined,
+      const items = await service("workflow").listTaskLog(actor, uuid(p, "taskId", { required: true })!, {
+        afterId: uuid(p, "afterId") ?? undefined,
         limit: int(p, "limit") ?? undefined,
       });
       return { items };
@@ -319,7 +305,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").getTask(actor, int(p, "taskId", { required: true }));
+      return service("workflow").getTask(actor, uuid(p, "taskId", { required: true }));
     },
   }),
 
@@ -350,10 +336,10 @@ export const tasksTools: IMcpTool[] = [
       const mine = bool(p, "mine");
       if (mine && actor.type !== "agent") throw invalid("mine works only with a worker key");
       return service("workflow").listTasks(actor, {
-        projectId: int(p, "projectId") ?? undefined,
+        projectId: uuid(p, "projectId") ?? undefined,
         status: enumList(p, "status", TASK_STATUSES),
         type: enumList(p, "type", TASK_TYPES),
-        workerId: mine && actor.type === "agent" ? actor.workerId : (int(p, "workerId") ?? undefined),
+        workerId: mine && actor.type === "agent" ? actor.workerId : (uuid(p, "workerId") ?? undefined),
         limit,
         offset,
       });
@@ -377,7 +363,7 @@ export const tasksTools: IMcpTool[] = [
         },
         title: { type: "string", maxLength: 255, description: "Short title shown in the queue." },
         instructions: { type: ["string", "null"], description: "The brief: what to produce and how." },
-        accountIds: { type: "array", items: { type: "integer", minimum: 1 }, description: "Target accounts (platforms) of the project." },
+        accountIds: { type: "array", items: idItemSchema, description: "Target accounts (platforms) of the project." },
         postTypeId: {
           ...idSchema("Post type"),
           description: "Post type (openpost.postTypes) whose kind applies; its accounts are used when accountIds is omitted.",
@@ -394,7 +380,7 @@ export const tasksTools: IMcpTool[] = [
         topicId: { ...idSchema("Topic"), description: "Topic whose prompt applies." },
         chunkIds: {
           type: "array",
-          items: { type: "integer", minimum: 1 },
+          items: idItemSchema,
           description: "generate / update_listing: chunks (openpost.chunks) to attach on top of the auto ones that match. " +
             "The task pins their current versions; see the context's `chunks`. Any other type gets only these.",
         },
@@ -413,9 +399,9 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const projectId = int(p, "projectId", { required: true })!;
-      const postTypeId = int(p, "postTypeId", { nullable: true });
-      let accountIds = intList(p, "accountIds");
+      const projectId = uuid(p, "projectId", { required: true })!;
+      const postTypeId = uuid(p, "postTypeId", { nullable: true });
+      let accountIds = idList(p, "accountIds");
       let payload = objectParam(p, "payload");
       if (postTypeId) {
         await assertProject(actor, projectId);
@@ -429,16 +415,16 @@ export const tasksTools: IMcpTool[] = [
         title: str(p, "title", { required: true, max: 255 }),
         instructions: str(p, "instructions", { nullable: true }),
         accountIds,
-        topicId: int(p, "topicId", { nullable: true }),
-        chunkIds: intList(p, "chunkIds"),
+        topicId: uuid(p, "topicId", { nullable: true }),
+        chunkIds: idList(p, "chunkIds"),
         chunkNotes: objectParam(p, "chunkNotes") as Record<string, string> | undefined,
-        prototypeAccountId: int(p, "prototypeAccountId", { nullable: true }),
+        prototypeAccountId: uuid(p, "prototypeAccountId", { nullable: true }),
         variantFormats: objectParam(p, "variantFormats"),
         formats: enumList(p, "formats", CONTENT_FORMATS),
-        publicationId: int(p, "publicationId", { nullable: true }),
-        variantId: int(p, "variantId", { nullable: true }),
+        publicationId: uuid(p, "publicationId", { nullable: true }),
+        variantId: uuid(p, "variantId", { nullable: true }),
         runAt: dateParam(p, "runAt") ?? undefined,
-        assignedWorkerId: int(p, "assignedWorkerId", { nullable: true }),
+        assignedWorkerId: uuid(p, "assignedWorkerId", { nullable: true }),
         payload,
       });
     },
@@ -464,7 +450,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").completeTask(actor, int(p, "taskId", { required: true }), objectParam(p, "result"));
+      return service("workflow").completeTask(actor, uuid(p, "taskId", { required: true }), objectParam(p, "result"));
     },
   }),
 
@@ -486,7 +472,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").failTask(actor, int(p, "taskId", { required: true }), str(p, "error", { required: true }), {
+      return service("workflow").failTask(actor, uuid(p, "taskId", { required: true }), str(p, "error", { required: true }), {
         retry: bool(p, "retry") ?? false,
       });
     },
@@ -505,7 +491,7 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").releaseTask(actor as AgentActor, int(p, "taskId", { required: true }));
+      return service("workflow").releaseTask(actor as AgentActor, uuid(p, "taskId", { required: true }));
     },
   }),
 
@@ -517,7 +503,7 @@ export const tasksTools: IMcpTool[] = [
       "A cancelled publish task puts its post back to `approved`.",
     inputSchema: { type: "object", properties: { taskId: taskIdSchema }, required: ["taskId"], additionalProperties: false },
     async handler(p, actor) {
-      return service("workflow").cancelTask(actor, int(p, "taskId", { required: true })!);
+      return service("workflow").cancelTask(actor, uuid(p, "taskId", { required: true })!);
     },
   }),
 
@@ -534,9 +520,9 @@ export const tasksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const workerId = int(p, "workerId", { nullable: true });
+      const workerId = uuid(p, "workerId", { nullable: true });
       if (workerId === undefined) throw invalid("workerId is required (null = any worker)");
-      return service("workflow").reassignTask(actor, int(p, "taskId", { required: true })!, workerId);
+      return service("workflow").reassignTask(actor, uuid(p, "taskId", { required: true })!, workerId);
     },
   }),
 ];

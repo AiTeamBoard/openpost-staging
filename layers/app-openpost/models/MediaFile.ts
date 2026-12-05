@@ -1,6 +1,6 @@
+import { newId } from "./ids.js";
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
 import {
-  AutoIncrement,
   BelongsTo,
   Column,
   DataType,
@@ -25,21 +25,21 @@ import { ProjectModel } from "./Project.js";
   underscored: true,
 })
 export class MediaFileModel extends Model {
-  @AdminizerField({ title: "ID", type: "integer", views: { add: false, edit: false } })
+  @AdminizerField({ title: "ID", type: "string", views: { add: false, edit: false } })
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ProjectModel)
-  @AdminizerField({ title: "Project ID", type: "integer", required: true })
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @AdminizerField({ title: "Project ID", type: "string", required: true })
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   @ForeignKey(() => PostVariantModel)
-  @AdminizerField({ title: "Variant ID", type: "integer" })
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "variant_id" })
-  declare variantId: number | null;
+  @AdminizerField({ title: "Variant ID", type: "string" })
+  @Column({ type: DataType.UUID, allowNull: true, field: "variant_id" })
+  declare variantId: string | null;
 
   @AdminizerField({ title: "Name", type: "string", required: true })
   @Column({ type: DataType.STRING(255), allowNull: false })

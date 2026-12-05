@@ -27,7 +27,7 @@ export function validateUpload(file: File, info: MediaUploadInfo | null): string
 }
 
 /** Upload files one by one; returns the uploaded media and per-file errors. */
-export async function uploadFiles(projectId: number, files: File[], info: MediaUploadInfo | null) {
+export async function uploadFiles(projectId: string, files: File[], info: MediaUploadInfo | null) {
   const uploaded: GMedia[] = [];
   const errors: string[] = [];
   for (const file of files) {
@@ -46,13 +46,13 @@ export async function uploadFiles(projectId: number, files: File[], info: MediaU
 }
 
 export interface MediaPickerProps {
-  projectId: number;
+  projectId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Currently attached ids (pre-selected). */
-  selectedIds: number[];
+  selectedIds: string[];
   /** New ordered selection + every media object seen (so the caller can render thumbnails). */
-  onConfirm: (ids: number[], known: GMedia[]) => void;
+  onConfirm: (ids: string[], known: GMedia[]) => void;
   /** Only this kind of file (image / video / audio): the filter is fixed and uploads are limited to it. */
   kind?: "image" | "video" | "audio";
   /** Pick exactly one file (video review inserts). */
@@ -69,7 +69,7 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
   const [error, setError] = React.useState<string | null>(null);
   const [pickedKind, setKind] = React.useState<string>("");
   const kind = fixedKind ?? pickedKind;
-  const [selected, setSelected] = React.useState<number[]>(selectedIds);
+  const [selected, setSelected] = React.useState<string[]>(selectedIds);
   const [uploading, setUploading] = React.useState(false);
   const [uploadErrors, setUploadErrors] = React.useState<string[]>([]);
   const fileRef = React.useRef<HTMLInputElement>(null);
@@ -100,7 +100,7 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
     if (open) load();
   }, [open, load]);
 
-  const toggle = (id: number) =>
+  const toggle = (id: string) =>
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : single ? [id] : [...s, id]));
   const accept = fixedKind
     ? (info?.allowedMimeTypes.filter((m) => m.startsWith(KIND_ACCEPT[fixedKind])).join(",") || `${KIND_ACCEPT[fixedKind]}*`)

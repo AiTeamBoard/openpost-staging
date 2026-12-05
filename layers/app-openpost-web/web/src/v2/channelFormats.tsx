@@ -7,10 +7,10 @@ import { NetworkIcon } from "@/components/v2";
 import { formatLabel, formatsOfNetwork, type VariantFormat } from "@/v2/formats";
 
 /** The human's own picks; null = they unmarked it. Accounts absent here follow the topic. */
-export type FormatPicks = Record<number, VariantFormat | null>;
+export type FormatPicks = Record<string, VariantFormat | null>;
 
 export interface FormatAccount {
-  id: number;
+  id: string;
   name: string;
   socialNetwork: string;
   formats?: string[] | null;
@@ -33,8 +33,8 @@ function suggested(account: FormatAccount, topicFormats: string[]): VariantForma
 }
 
 /** What is marked now, for the selected platforms only. */
-export function channelFormats(accounts: FormatAccount[], selected: number[], topicFormats: string[], picks: FormatPicks): Record<number, VariantFormat> {
-  const out: Record<number, VariantFormat> = {};
+export function channelFormats(accounts: FormatAccount[], selected: string[], topicFormats: string[], picks: FormatPicks): Record<string, VariantFormat> {
+  const out: Record<string, VariantFormat> = {};
   for (const a of accounts) {
     if (!selected.includes(a.id)) continue;
     const value = a.id in picks ? picks[a.id] : suggested(a, topicFormats);
@@ -50,9 +50,9 @@ export function ChannelFormats({
   onPick,
 }: {
   accounts: FormatAccount[];
-  selected: number[];
-  value: Record<number, VariantFormat>;
-  onPick: (accountId: number, format: VariantFormat | null) => void;
+  selected: string[];
+  value: Record<string, VariantFormat>;
+  onPick: (accountId: string, format: VariantFormat | null) => void;
 }) {
   const rows = accounts.filter((a) => selected.includes(a.id));
   if (!rows.length) return <p className="text-xs text-muted-foreground">Сначала выберите площадки.</p>;

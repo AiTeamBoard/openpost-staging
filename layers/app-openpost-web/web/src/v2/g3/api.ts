@@ -2,6 +2,7 @@
  * G3 data layer: GraphQL v2 fragments, row types and a tiny query hook. Shapes follow
  * layers/app-openpost/graphql/v2/schema.ts.
  */
+import { asId } from "@/v2/url";
 import * as React from "react";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
 import { useLiveRefresh } from "@/lib/live";
@@ -10,7 +11,7 @@ import type { ActorType, ReviewEventDTO, TaskStatus, TaskType, VariantStatus } f
 // ---- types --------------------------------------------------------------------------------
 
 export interface GAccount {
-  id: number;
+  id: string;
   name: string;
   socialNetwork: string;
   category: string;
@@ -21,24 +22,24 @@ export interface GAccount {
   publishMode?: string | null;
   formats?: string[] | null;
   language?: string | null;
-  audience?: { id: number; name: string; language: string | null } | null;
+  audience?: { id: string; name: string; language: string | null } | null;
 }
 
 export interface GTask {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   type: TaskType;
   status: TaskStatus;
   title: string;
   instructions: string | null;
-  planId: number | null;
-  publicationId: number | null;
-  variantId: number | null;
-  accountIds: number[];
+  planId: string | null;
+  publicationId: string | null;
+  variantId: string | null;
+  accountIds: string[];
   payload: Record<string, unknown> | null;
   runAt: string;
-  workerId: number | null;
-  assignedWorkerId: number | null;
+  workerId: string | null;
+  assignedWorkerId: string | null;
   workerName: string | null;
   claimedAt: string | null;
   lockedUntil: string | null;
@@ -74,9 +75,9 @@ export interface GTaskProgress {
 }
 
 export interface GMedia {
-  id: number;
-  projectId: number;
-  variantId: number | null;
+  id: string;
+  projectId: string;
+  variantId: string | null;
   name: string;
   kind: string;
   source: string;
@@ -90,19 +91,19 @@ export interface GMedia {
 }
 
 export interface GVariant {
-  id: number;
-  publicationId: number;
-  publication: { id: number; name: string; scheduledAt: string | null; topicId: number | null };
-  accountId: number | null;
+  id: string;
+  publicationId: string;
+  publication: { id: string; name: string; scheduledAt: string | null; topicId: string | null };
+  accountId: string | null;
   account: GAccount | null;
   status: VariantStatus;
   content: string;
-  mediaIds: number[];
+  mediaIds: string[];
   scheduledAt: string | null;
   effectiveScheduledAt: string | null;
   currentRevisionNumber: number | null;
   externalUrl: string | null;
-  screenshotMediaId: number | null;
+  screenshotMediaId: string | null;
   screenshotUrl: string | null;
   publishedAt: string | null;
   /** v3: when the post is queued to go out (status `scheduled`). */
@@ -113,7 +114,7 @@ export interface GVariant {
   format?: string;
   errorReason: string | null;
   needsHuman: boolean;
-  openTaskId: number | null;
+  openTaskId: string | null;
   waitingSince: string | null;
 }
 
@@ -123,17 +124,17 @@ export function plannedAt(v: Pick<GVariant, "status" | "platformScheduledAt" | "
 }
 
 export interface GWorker {
-  id: number;
+  id: string;
   name: string;
   status: string;
   connection: string;
   lastSeenAt: string | null;
   openTaskCount: number;
-  allowedProjectIds: number[];
+  allowedProjectIds: string[];
 }
 
 export interface GTopic {
-  id: number;
+  id: string;
   name: string;
   color: string | null;
   prompt: string | null;
@@ -142,19 +143,19 @@ export interface GTopic {
 }
 
 export interface GNotification {
-  id: number;
+  id: string;
   /** Unique: review:<id> | task:<id>. */
   key: string;
   kind: string;
   createdAt: string;
-  projectId: number;
-  publicationId: number | null;
+  projectId: string;
+  publicationId: string | null;
   publicationName: string | null;
-  variantId: number | null;
+  variantId: string | null;
   /** task_failed / task_error: the task. */
-  taskId: number | null;
+  taskId: string | null;
   taskTitle: string | null;
-  accountId: number | null;
+  accountId: string | null;
   accountName: string | null;
   socialNetwork: string | null;
   comment: string | null;
@@ -162,17 +163,17 @@ export interface GNotification {
 }
 
 export interface GReviewEvent {
-  id: number;
-  variantId: number;
-  revisionId: number | null;
+  id: string;
+  variantId: string;
+  revisionId: string | null;
   action: string;
   fromStatus: string | null;
   toStatus: string | null;
   comment: string | null;
   actorType: string;
   userId: number | null;
-  workerId: number | null;
-  taskId: number | null;
+  workerId: string | null;
+  taskId: string | null;
   data: Record<string, unknown> | null;
   createdAt: string;
 }
@@ -311,7 +312,7 @@ export function checkUpload(file: File, info: GMediaUploadInfo | null): string |
 }
 
 /** POST /api/media/upload?projectId=&name= with the raw body; returns the Media JSON. */
-export async function uploadMedia(projectId: number, file: File): Promise<GMedia> {
+export async function uploadMedia(projectId: string, file: File): Promise<GMedia> {
   const url = `/api/media/upload?projectId=${projectId}&name=${encodeURIComponent(file.name)}`;
   let res: Response;
   try {
@@ -352,8 +353,8 @@ export function toEventDTO(e: GReviewEvent): ReviewEventDTO {
   };
 }
 
-export function workerNameMap(workers: GWorker[] | undefined | null): Record<number, string> {
-  const m: Record<number, string> = {};
+export function workerNameMap(workers: GWorker[] | undefined | null): Record<string, string> {
+  const m: Record<string, string> = {};
   for (const w of workers ?? []) m[w.id] = w.name;
   return m;
 }
@@ -387,7 +388,6 @@ export function qList(query: Record<string, unknown>, key: string): string[] {
   return s ? s.split(",").filter(Boolean) : [];
 }
 
-export function qInt(query: Record<string, unknown>, key: string): number | null {
-  const n = Number(qStr(query, key));
-  return Number.isSafeInteger(n) && n > 0 ? n : null;
+export function qId(query: Record<string, unknown>, key: string): string | null {
+  return asId(qStr(query, key));
 }

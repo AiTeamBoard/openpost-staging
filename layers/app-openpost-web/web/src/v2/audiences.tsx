@@ -22,8 +22,8 @@ import { ConfirmDialog, Field, FormError } from "@/v2/g1/ui";
 // ---- data --------------------------------------------------------------------------------
 
 export interface AudienceRow {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
   description: string | null;
   language: string | null;
@@ -33,15 +33,15 @@ export const AUDIENCE_FIELDS = `id projectId name description language`;
 
 /** What the section needs of an account. */
 export interface AudienceAccount {
-  id: number;
+  id: string;
   name: string;
   socialNetwork: string;
   isActive?: boolean | null;
-  audienceId?: number | null;
+  audienceId?: string | null;
 }
 
-export function useAudiences(projectId: number) {
-  const q = useGql<{ audiences: AudienceRow[] }>(`query Audiences($projectId: Int!) { audiences(projectId: $projectId) { ${AUDIENCE_FIELDS} } }`, { projectId }, [
+export function useAudiences(projectId: string) {
+  const q = useGql<{ audiences: AudienceRow[] }>(`query Audiences($projectId: ID!) { audiences(projectId: $projectId) { ${AUDIENCE_FIELDS} } }`, { projectId }, [
     projectId,
   ]);
   return { audiences: q.data?.audiences ?? [], loading: q.loading && !q.data, error: q.error, reload: q.reload };
@@ -65,12 +65,12 @@ export function AudienceSelect({
 }: {
   id: string;
   audiences: AudienceRow[];
-  value: number | null;
-  onChange: (next: number | null) => void;
+  value: string | null;
+  onChange: (next: string | null) => void;
   invalid?: boolean;
 }) {
   return (
-    <Select value={value == null ? NO_AUDIENCE : String(value)} onValueChange={(v) => onChange(v === NO_AUDIENCE ? null : Number(v))}>
+    <Select value={value == null ? NO_AUDIENCE : String(value)} onValueChange={(v) => onChange(v === NO_AUDIENCE ? null : v)}>
       <SelectTrigger id={id} aria-invalid={invalid || undefined}>
         <SelectValue />
       </SelectTrigger>
@@ -92,7 +92,7 @@ interface Draft {
   name: string;
   description: string;
   language: string;
-  accountIds: number[];
+  accountIds: string[];
 }
 
 function draftOf(a: AudienceRow | null, accounts: AudienceAccount[]): Draft {
@@ -112,7 +112,7 @@ function AudienceDialog({
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  projectId: number;
+  projectId: string;
   audience: AudienceRow | null;
   audiences: AudienceRow[];
   accounts: AudienceAccount[];
@@ -142,10 +142,10 @@ function AudienceDialog({
     try {
       let id = audience?.id;
       if (id != null) {
-        await gql(`mutation SaveAudience($id: Int!, $input: AudienceInput!) { updateAudience(id: $id, input: $input) { id } }`, { id, input });
+        await gql(`mutation SaveAudience($id: ID!, $input: AudienceInput!) { updateAudience(id: $id, input: $input) { id } }`, { id, input });
       } else {
-        const r = await gql<{ createAudience: { id: number } }>(
-          `mutation CreateAudience($projectId: Int!, $input: AudienceInput!) { createAudience(projectId: $projectId, input: $input) { id } }`,
+        const r = await gql<{ createAudience: { id: string } }>(
+          `mutation CreateAudience($projectId: ID!, $input: AudienceInput!) { createAudience(projectId: $projectId, input: $input) { id } }`,
           { projectId, input },
         );
         id = r.createAudience.id;
@@ -154,11 +154,11 @@ function AudienceDialog({
       const before = new Set(accounts.filter((a) => a.audienceId === id).map((a) => a.id));
       const after = new Set(draft.accountIds);
       const changes = [
-        ...[...after].filter((a) => !before.has(a)).map((accountId) => ({ accountId, audienceId: id as number | null })),
+        ...[...after].filter((a) => !before.has(a)).map((accountId) => ({ accountId, audienceId: id as string | null })),
         ...[...before].filter((a) => !after.has(a)).map((accountId) => ({ accountId, audienceId: null })),
       ];
       for (const c of changes) {
-        await gql(`mutation SetAccountAudience($id: Int!, $input: AccountInput!) { updateAccount(id: $id, input: $input) { id } }`, {
+        await gql(`mutation SetAccountAudience($id: ID!, $input: AccountInput!) { updateAccount(id: $id, input: $input) { id } }`, {
           id: c.accountId,
           input: { audienceId: c.audienceId },
         });
@@ -281,7 +281,7 @@ export function AudiencesSection({
   accounts,
   onChanged,
 }: {
-  projectId: number;
+  projectId: string;
   accounts: AudienceAccount[];
   onChanged: () => void;
 }) {
@@ -382,7 +382,7 @@ export function AudiencesSection({
         onConfirm={async () => {
           if (!deleting) return;
           try {
-            await gql(`mutation DeleteAudience($id: Int!) { deleteAudience(id: $id) }`, { id: deleting.id });
+            await gql(`mutation DeleteAudience($id: ID!) { deleteAudience(id: $id) }`, { id: deleting.id });
             toast.success("Аудитория удалена");
             await changed();
           } catch (e) {

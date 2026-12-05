@@ -47,19 +47,19 @@ function access(): ProjectAccess {
 }
 
 /** Project ids the actor may touch; null = all. */
-export function projectIdsFor(actor: Actor): Promise<number[] | null> {
+export function projectIdsFor(actor: Actor): Promise<string[] | null> {
   return access().projectIdsFor(actor);
 }
 
 /** Throws WorkflowError FORBIDDEN/NOT_FOUND. */
-export function assertProject(actor: Actor, projectId: number): Promise<void> {
+export function assertProject(actor: Actor, projectId: string): Promise<void> {
   return access().assertProject(actor, projectId);
 }
 
 /**
  * `where` on `field` for a list: the one project asked for (checked), else every project the actor reaches.
  */
-export async function projectScope(actor: Actor, projectId: number | null | undefined, field = "projectId"): Promise<WhereOptions> {
+export async function projectScope(actor: Actor, projectId: string | null | undefined, field = "projectId"): Promise<WhereOptions> {
   if (projectId) {
     await assertProject(actor, projectId);
     return { [field]: projectId };

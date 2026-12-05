@@ -11,23 +11,7 @@ import { chunkIdsInput } from "../../services/chunks.js";
 import { toIdArray } from "../../services/workerKeys.js";
 import { WorkflowError, notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
-import {
-  bool,
-  defineTool,
-  defined,
-  enumList,
-  idSchema,
-  int,
-  intList,
-  invalid,
-  iso,
-  paging,
-  pagingSchema,
-  service,
-  str,
-  stringArray,
-  type Params,
-} from "../util.js";
+import { bool, defineTool, defined, enumList, idSchema, idList, invalid, iso, paging, pagingSchema, service, str, stringArray, type Params, uuid, idItemSchema } from "../util.js";
 
 /**
  * Content plans: a cron (in the project's timezone) + a brief + platforms. On each tick the
@@ -41,17 +25,17 @@ const GROUP_DESCRIPTION =
 
 export function planDTO(row: ContentPlanModel) {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     isActive: Boolean(row.isActive),
     cron: row.cron,
     brief: row.brief,
-    topicId: row.topicId === null || row.topicId === undefined ? null : Number(row.topicId),
-    postTypeId: row.postTypeId === null || row.postTypeId === undefined ? null : Number(row.postTypeId),
+    topicId: row.topicId === null || row.topicId === undefined ? null : String(row.topicId),
+    postTypeId: row.postTypeId === null || row.postTypeId === undefined ? null : String(row.postTypeId),
     excludedAccountIds: toIdArray(row.excludedAccountIds),
     variantFormats: variantFormatsOf(row.variantFormats),
-    prototypeAccountId: row.prototypeAccountId == null ? null : Number(row.prototypeAccountId),
+    prototypeAccountId: row.prototypeAccountId == null ? null : String(row.prototypeAccountId),
     accountIds: toIdArray(row.accountIds),
     chunkIds: toIdArray(row.chunkIds),
     formats: stringArray(row.formats),
@@ -62,10 +46,10 @@ export function planDTO(row: ContentPlanModel) {
   };
 }
 
-async function loadPlan(actor: Actor, id: number): Promise<ContentPlanModel> {
+async function loadPlan(actor: Actor, id: string): Promise<ContentPlanModel> {
   const row = await ContentPlanModel.findByPk(id);
   if (!row) throw notFound("Plan");
-  await assertProject(actor, Number(row.projectId));
+  await assertProject(actor, String(row.projectId));
   return row;
 }
 
@@ -81,11 +65,11 @@ function previewCron(cron: string, timezone: string): string[] {
 
 /** accountIds, topicId and postTypeId must belong to the plan's project. */
 async function assertReferences(
-  projectId: number,
-  accountIds: number[] | undefined,
-  topicId: number | null | undefined,
-  postTypeId?: number | null,
-  prototypeAccountId?: number | null,
+  projectId: string,
+  accountIds: string[] | undefined,
+  topicId: string | null | undefined,
+  postTypeId?: string | null,
+  prototypeAccountId?: string | null,
 ) {
   if (prototypeAccountId) {
     const found = await AccountModel.findOne({ where: { id: prototypeAccountId, projectId }, attributes: ["id"] });
@@ -97,7 +81,7 @@ async function assertReferences(
       where: { id: { [Op.in]: accountIds }, projectId },
       attributes: ["id"],
     });
-    const found = new Set(rows.map((row) => Number(row.id)));
+    const found = new Set(rows.map((row) => String(row.id)));
     const foreign = accountIds.filter((id) => !found.has(id));
     if (foreign.length) throw invalid(`accountIds not in project ${projectId}: ${foreign.join(", ")}`);
   }
@@ -124,12 +108,12 @@ const fieldsSchema = {
   },
   excludedAccountIds: {
     type: "array",
-    items: { type: "integer", minimum: 1 },
+    items: idItemSchema,
     description: "With postTypeId: the type's accounts this plan skips.",
   },
   accountIds: {
     type: "array",
-    items: { type: "integer", minimum: 1 },
+    items: idItemSchema,
     description: "Accounts (platforms) of the same project to make posts for (when no postTypeId). Replaces the whole list on update.",
   },
   prototypeAccountId: {
@@ -143,7 +127,7 @@ const fieldsSchema = {
   },
   chunkIds: {
     type: "array",
-    items: { type: "integer", minimum: 1 },
+    items: idItemSchema,
     description: "Chunks (openpost.chunks) every run attaches, on top of the auto chunks that match by their bindings. Replaces the whole list on update.",
   },
   formats: {
@@ -159,19 +143,19 @@ function fieldsOf(p: Params) {
     name: str(p, "name", { max: 255 }) ?? undefined,
     cron: str(p, "cron", { max: 128 }) ?? undefined,
     brief: str(p, "brief") ?? undefined,
-    topicId: int(p, "topicId", { nullable: true }),
-    postTypeId: int(p, "postTypeId", { nullable: true }),
-    excludedAccountIds: intList(p, "excludedAccountIds"),
-    prototypeAccountId: int(p, "prototypeAccountId", { nullable: true }),
+    topicId: uuid(p, "topicId", { nullable: true }),
+    postTypeId: uuid(p, "postTypeId", { nullable: true }),
+    excludedAccountIds: idList(p, "excludedAccountIds"),
+    prototypeAccountId: uuid(p, "prototypeAccountId", { nullable: true }),
     variantFormats: p.variantFormats == null ? undefined : variantFormatsOf(p.variantFormats),
-    accountIds: intList(p, "accountIds"),
-    chunkIds: intList(p, "chunkIds"),
+    accountIds: idList(p, "accountIds"),
+    chunkIds: idList(p, "chunkIds"),
     formats: enumList(p, "formats", CONTENT_FORMATS),
     isActive: bool(p, "isActive"),
   });
 }
 
-async function timezoneOf(projectId: number): Promise<string> {
+async function timezoneOf(projectId: string): Promise<string> {
   const project = await ProjectModel.findByPk(projectId, { attributes: ["id", "timezone"] });
   if (!project) throw notFound("Project");
   return project.timezone || "UTC";
@@ -193,7 +177,7 @@ export const plansTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const { limit, offset } = paging(p);
-      const where = await projectScope(actor, int(p, "projectId"));
+      const where = await projectScope(actor, uuid(p, "projectId"));
       const { rows, count } = await ContentPlanModel.findAndCountAll({ where, order: [["id", "ASC"]], limit, offset });
       return { items: rows.map(planDTO), total: count };
     },
@@ -210,7 +194,7 @@ export const plansTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const projectId = int(p, "projectId", { required: true });
+      const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
       const fields = fieldsOf(p);
       if (!fields.name) throw invalid("name is required");
@@ -221,7 +205,7 @@ export const plansTools: IMcpTool[] = [
       await chunkIdsInput(projectId, fields.chunkIds);
 
       const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
-      await service("scheduler").reschedule(Number(row.id));
+      await service("scheduler").reschedule(String(row.id));
       await row.reload();
       return { ...planDTO(row), nextRuns };
     },
@@ -238,8 +222,8 @@ export const plansTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadPlan(actor, int(p, "id", { required: true }));
-      const projectId = Number(row.projectId);
+      const row = await loadPlan(actor, uuid(p, "id", { required: true }));
+      const projectId = String(row.projectId);
       const fields = fieldsOf(p);
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       const nextRuns = previewCron(fields.cron ?? row.cron, await timezoneOf(projectId));
@@ -247,7 +231,7 @@ export const plansTools: IMcpTool[] = [
       await chunkIdsInput(projectId, fields.chunkIds);
 
       await row.update(fields);
-      await service("scheduler").reschedule(Number(row.id));
+      await service("scheduler").reschedule(String(row.id));
       await row.reload();
       return { ...planDTO(row), nextRuns };
     },
@@ -264,8 +248,8 @@ export const plansTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadPlan(actor, int(p, "id", { required: true }));
-      const id = Number(row.id);
+      const row = await loadPlan(actor, uuid(p, "id", { required: true }));
+      const id = String(row.id);
       await row.destroy();
       return { deleted: true, id };
     },
@@ -282,8 +266,8 @@ export const plansTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadPlan(actor, int(p, "id", { required: true }));
-      return service("scheduler").runNow(actor, Number(row.id));
+      const row = await loadPlan(actor, uuid(p, "id", { required: true }));
+      return service("scheduler").runNow(actor, String(row.id));
     },
   }),
 ];

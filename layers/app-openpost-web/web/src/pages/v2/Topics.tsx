@@ -11,7 +11,7 @@ import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { blankToNull, formatLabel, gql, readError, TOPIC_FIELDS, useGql, type TopicRow } from "@/v2/g1/api";
 import { ConfirmDialog, EmptyState, ErrorState, Field, FormatPicker, FormError, LoadingState } from "@/v2/g1/ui";
 
-const QUERY = `query G1Topics($projectId: Int!) { topics(projectId: $projectId) { ${TOPIC_FIELDS} } }`;
+const QUERY = `query G1Topics($projectId: ID!) { topics(projectId: $projectId) { ${TOPIC_FIELDS} } }`;
 
 const PALETTE = ["#2563EB", "#0EA5E9", "#14B8A6", "#22C55E", "#EAB308", "#F97316", "#EF4444", "#EC4899", "#8B5CF6", "#64748B"];
 
@@ -43,7 +43,7 @@ function TopicDialog({
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  projectId: number;
+  projectId: string;
   topic: TopicRow | null;
   nextIndex: number;
   onSaved: () => void;
@@ -74,9 +74,9 @@ function TopicDialog({
     };
     try {
       if (topic) {
-        await gql(`mutation G1UpdateTopic($id: Int!, $input: TopicInput!) { updateTopic(id: $id, input: $input) { id } }`, { id: topic.id, input });
+        await gql(`mutation G1UpdateTopic($id: ID!, $input: TopicInput!) { updateTopic(id: $id, input: $input) { id } }`, { id: topic.id, input });
       } else {
-        await gql(`mutation G1CreateTopic($projectId: Int!, $input: TopicInput!) { createTopic(projectId: $projectId, input: $input) { id } }`, { projectId, input });
+        await gql(`mutation G1CreateTopic($projectId: ID!, $input: TopicInput!) { createTopic(projectId: $projectId, input: $input) { id } }`, { projectId, input });
       }
       toast.success(topic ? "Тема сохранена" : "Тема создана");
       onSaved();
@@ -151,7 +151,7 @@ function TopicDialog({
 }
 
 export default function TopicsPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId);
+  const projectId = String(props.projectId);
   const { data, error, loading, reload } = useGql<{ topics: TopicRow[] }>(QUERY, { projectId }, [projectId]);
   const [dialog, setDialog] = React.useState<{ topic: TopicRow | null } | null>(null);
   const [deleting, setDeleting] = React.useState<TopicRow | null>(null);
@@ -241,7 +241,7 @@ export default function TopicsPage(props: V2ServerProps) {
         destructive
         onConfirm={async () => {
           if (!deleting) return;
-          await gql(`mutation G1DeleteTopic($id: Int!) { deleteTopic(id: $id) }`, { id: deleting.id });
+          await gql(`mutation G1DeleteTopic($id: ID!) { deleteTopic(id: $id) }`, { id: deleting.id });
           toast.success("Тема удалена");
           await reload();
         }}

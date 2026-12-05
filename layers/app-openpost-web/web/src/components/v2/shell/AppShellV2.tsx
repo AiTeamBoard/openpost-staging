@@ -45,7 +45,7 @@ import { colorFromString, formatAgo, formatBuildDate, initials } from "@/v2/form
 // ---- types -------------------------------------------------------------------------------
 
 export interface ShellProject {
-  id: number | string;
+  id: string;
   name: string;
   avatarUrl?: string | null;
   /** Avatar background; derived from the name when absent. */
@@ -60,7 +60,7 @@ export type ShellCount = number | { value: number; tone?: CountTone };
 export type ShellNotificationKind = "review_pending" | "review_reminder" | "publish_failed" | "agent_offline" | "plan_failed" | "task_failed" | "agent_question";
 
 export interface ShellNotification {
-  id: number | string;
+  id: string;
   kind: ShellNotificationKind;
   title: string;
   description?: string;
@@ -83,7 +83,7 @@ export interface ShellBuild {
 
 export interface AppShellV2Props {
   projects: ShellProject[];
-  currentProjectId: number | string | null;
+  currentProjectId: string | null;
   activeSection?: ShellSection;
   /** Menu counters. `review` defaults to the warning tone, `published` (failures) to danger. */
   counts?: Partial<Record<ShellSection, ShellCount>>;
@@ -168,7 +168,7 @@ function useNav(onNavigate?: (href: string) => void) {
 
 export interface ProjectRailProps {
   projects: ShellProject[];
-  currentProjectId: number | string | null;
+  currentProjectId: string | null;
   onNavigate?: (href: string) => void;
   onCreateProject?: () => void;
   className?: string;
@@ -238,7 +238,7 @@ export function ProjectRail({ projects, currentProjectId, onNavigate, onCreatePr
 
 export interface ProjectMenuProps {
   projectName?: string;
-  projectId: number | string | null;
+  projectId: string | null;
   activeSection?: ShellSection;
   counts?: Partial<Record<ShellSection, ShellCount>>;
   build?: ShellBuild;

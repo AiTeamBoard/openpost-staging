@@ -1,4 +1,5 @@
-import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import { ProjectModel } from "./Project.js";
 
 /**
@@ -10,13 +11,13 @@ import { ProjectModel } from "./Project.js";
 @Table({ tableName: "post_types", timestamps: true, underscored: true })
 export class PostTypeModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ProjectModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   @Column({ type: DataType.STRING(255), allowNull: false })
   declare name: string;
@@ -29,7 +30,7 @@ export class PostTypeModel extends Model {
   /** The platforms (account ids of this project) the type publishes to. */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "account_ids" })
-  declare accountIds: number[];
+  declare accountIds: string[];
 
   /** Preselected in new publications and tasks. At most one per project. */
   @Default(false)

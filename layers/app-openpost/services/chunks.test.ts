@@ -21,18 +21,18 @@ afterAll(async () => {
 async function world() {
   const svc = createWorkflowService({ leaseSeconds: 60 });
   const ownerId = await db.fixtures.user();
-  const projectId = Number((await db.fixtures.project(ownerId)).id);
-  const ru = Number((await AudienceModel.create({ projectId, name: "Рестораторы", language: "ru" })).id);
-  const account = async (name: string, socialNetwork: string, audienceId: number | null = null) =>
-    Number((await AccountModel.create({ projectId, name, socialNetwork, category: "social", credentials: {}, audienceId })).id);
+  const projectId = String((await db.fixtures.project(ownerId)).id);
+  const ru = String((await AudienceModel.create({ projectId, name: "Рестораторы", language: "ru" })).id);
+  const account = async (name: string, socialNetwork: string, audienceId: string | null = null) =>
+    String((await AccountModel.create({ projectId, name, socialNetwork, category: "social", credentials: {}, audienceId })).id);
   const vk = await account("VK", "vk", ru);
   const tg = await account("Telegram", "telegram", ru);
   const x = await account("X", "twitter");
-  const announce = Number((await RubricModel.create({ projectId, name: "Анонс", formats: [] })).id);
+  const announce = String((await RubricModel.create({ projectId, name: "Анонс", formats: [] })).id);
   const w = await AgentWorkerModel.create({ ownerId, name: "bot", keyPrefix: "opw_test", keyHash: randomUUID() });
   const user: UserActor = { type: "user", userId: ownerId, isAdmin: false };
-  const agent: AgentActor = { type: "agent", workerId: Number(w.id), ownerId, allowedProjectIds: [] };
-  const logo = Number(
+  const agent: AgentActor = { type: "agent", workerId: String(w.id), ownerId, allowedProjectIds: [] };
+  const logo = String(
     (
       await MediaFileModel.create({
         projectId,
@@ -51,36 +51,36 @@ async function world() {
 
 describe("chunks: bindings", () => {
   const target = {
-    topicId: 1,
+    topicId: "1",
     postTypeId: null,
     accounts: [
-      { id: 10, socialNetwork: "vk", audienceId: 5 },
-      { id: 11, socialNetwork: "telegram", audienceId: null },
+      { id: "10", socialNetwork: "vk", audienceId: "5" },
+      { id: "11", socialNetwork: "telegram", audienceId: null },
     ],
   };
   const empty = { topicIds: [], postTypeIds: [], audienceIds: [], accountIds: [], networks: [], formats: [] };
 
   it("all empty = everywhere; task-level lists filter the task; account-level lists pick platforms", () => {
     expect(matchBindings(empty, target)).toEqual({ forAccountIds: null, forFormats: null });
-    expect(matchBindings({ ...empty, topicIds: [2] }, target)).toBeNull();
-    expect(matchBindings({ ...empty, topicIds: [1] }, target)).toEqual({ forAccountIds: null, forFormats: null });
-    expect(matchBindings({ ...empty, networks: ["vk"] }, target)).toEqual({ forAccountIds: [10], forFormats: null });
-    expect(matchBindings({ ...empty, audienceIds: [5], networks: ["telegram"] }, target)).toBeNull();
-    expect(matchBindings({ ...empty, postTypeIds: [3] }, target)).toBeNull();
+    expect(matchBindings({ ...empty, topicIds: ["2"] }, target)).toBeNull();
+    expect(matchBindings({ ...empty, topicIds: ["1"] }, target)).toEqual({ forAccountIds: null, forFormats: null });
+    expect(matchBindings({ ...empty, networks: ["vk"] }, target)).toEqual({ forAccountIds: ["10"], forFormats: null });
+    expect(matchBindings({ ...empty, audienceIds: ["5"], networks: ["telegram"] }, target)).toBeNull();
+    expect(matchBindings({ ...empty, postTypeIds: ["3"] }, target)).toBeNull();
   });
 
   it("formats: several at once; a platform with another chosen format is out, one not chosen yet gets it with forFormats", () => {
     const withFormats = {
       ...target,
       accounts: [
-        { id: 10, socialNetwork: "vk", audienceId: 5, format: "post" as const },
-        { id: 11, socialNetwork: "telegram", audienceId: null, format: "video_note" as const },
-        { id: 12, socialNetwork: "instagram", audienceId: null, format: null },
+        { id: "10", socialNetwork: "vk", audienceId: "5", format: "post" as const },
+        { id: "11", socialNetwork: "telegram", audienceId: null, format: "video_note" as const },
+        { id: "12", socialNetwork: "instagram", audienceId: null, format: null },
       ],
     };
-    expect(matchBindings({ ...empty, formats: ["video_note", "short"] }, withFormats)).toEqual({ forAccountIds: [11, 12], forFormats: ["video_note", "short"] });
+    expect(matchBindings({ ...empty, formats: ["video_note", "short"] }, withFormats)).toEqual({ forAccountIds: ["11", "12"], forFormats: ["video_note", "short"] });
     expect(matchBindings({ ...empty, formats: ["story"], networks: ["vk"] }, withFormats)).toBeNull();
-    expect(matchBindings({ ...empty, formats: ["post", "story"] }, withFormats)).toEqual({ forAccountIds: [10, 12], forFormats: ["post", "story"] });
+    expect(matchBindings({ ...empty, formats: ["post", "story"] }, withFormats)).toEqual({ forAccountIds: ["10", "12"], forFormats: ["post", "story"] });
   });
 });
 
@@ -104,7 +104,7 @@ describe("chunks: tasks", () => {
       title: "Пост",
       accountIds: [vk, tg],
       prototypeAccountId: tg,
-      chunkIds: [Number(manual.id)],
+      chunkIds: [String(manual.id)],
     });
     expect(task.accountIds).toEqual([tg]);
 
@@ -134,7 +134,7 @@ describe("chunks: tasks", () => {
       ["Ссылки VK", 1, [vk]],
       ["Логотип", 1, null],
     ]);
-    expect(nextCtx.chunks.find((c) => c.chunkId === Number(vkLinks.id))?.text).toBe("vk.com/club1");
+    expect(nextCtx.chunks.find((c) => c.chunkId === String(vkLinks.id))?.text).toBe("vk.com/club1");
   });
 
   it("a format-bound chunk follows the formats the human chose for the task's platforms", async () => {
@@ -143,7 +143,7 @@ describe("chunks: tasks", () => {
     const circle = await createChunk(projectId, { name: "Кружок-концовка", kind: "prompt", text: "В конце — «подписывайтесь»", bindings: { formats: ["video_note", "short"] } }, user);
     await svc.createTask(user, { projectId, type: "generate", title: "Пост", accountIds: [vk, tg], prototypeAccountId: tg, variantFormats: { [tg]: "video_note" } });
     const ctx = (await svc.claimTask(agent, { projectId }))!;
-    expect(ctx.chunks).toMatchObject([{ chunkId: Number(circle.id), forAccountIds: [tg], forFormats: ["video_note", "short"] }]);
+    expect(ctx.chunks).toMatchObject([{ chunkId: String(circle.id), forAccountIds: [tg], forFormats: ["video_note", "short"] }]);
     expect(ctx.chunkRules).toMatch(/forFormats/);
   });
 
@@ -152,7 +152,7 @@ describe("chunks: tasks", () => {
     const other = await world();
     const foreign = await createChunk(other.projectId, { name: "Чужой", text: "…" }, other.user);
     await expect(
-      svc.createTask(user, { projectId, type: "generate", title: "x", accountIds: [tg], chunkIds: [Number(foreign.id)] }),
+      svc.createTask(user, { projectId, type: "generate", title: "x", accountIds: [tg], chunkIds: [String(foreign.id)] }),
     ).rejects.toThrow(/not in this project/);
 
     const chunk = await createChunk(projectId, { name: "Подпись", kind: "text", text: "— Команда" }, user);
@@ -161,7 +161,7 @@ describe("chunks: tasks", () => {
       type: "generate",
       title: "x",
       accountIds: [tg],
-      payload: { chunks: [{ chunkId: Number(foreign.id), versionId: 1 }] },
+      payload: { chunks: [{ chunkId: String(foreign.id), versionId: 1 }] },
     });
     expect((await svc.getTask(user, task.id)).chunks.map((c) => c.name)).toEqual(["Подпись"]);
     await chunk.destroy();
@@ -177,9 +177,9 @@ describe("chunks: tasks", () => {
     const pub = await svc.createPublication(agent, { projectId, name: "Ролик", taskId: task.id, variants: [{ accountId: tg, revision: { content: "x" } }] });
     await svc.completeTask(agent, task.id);
 
-    await expect(svc.requestChanges(user, pub.variants[0].id, "", { chunks: [{ chunkId: 999999 }] })).rejects.toThrow(/not in this project/);
+    await expect(svc.requestChanges(user, pub.variants[0].id, "", { chunks: [{ chunkId: "00000000-0000-0000-0000-000000000000" }] })).rejects.toThrow(/not in this project/);
     // No comment needed: the chunk and its note are the edit.
-    await svc.requestChanges(user, pub.variants[0].id, "", { chunks: [{ chunkId: Number(outro.id), note: "Вставь перебивку после 0:15" }] });
+    await svc.requestChanges(user, pub.variants[0].id, "", { chunks: [{ chunkId: String(outro.id), note: "Вставь перебивку после 0:15" }] });
     const revise = (await svc.claimTask(agent, { projectId }))!;
     expect(revise.task.type).toBe("revise");
     expect(revise.chunks).toMatchObject([{ name: "Перебивка", note: "Вставь перебивку после 0:15", source: "explicit", media: [{ id: logo }] }]);

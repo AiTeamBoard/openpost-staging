@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { NetworkIcon } from "@/components/v2";
 import { networkMeta } from "@/v2/networks";
-import { formatShortDateTime } from "@/v2/format";
+import { formatShortDateTime, shortId } from "@/v2/format";
 import { errorText, gql, readError, useGql } from "@/v2/g1/api";
 import { ConfirmDialog, EmptyState, ErrorState, Field, FormError, LoadingState } from "@/v2/g1/ui";
 import { formatBytes, uploadMedia } from "@/v2/g3/api";
@@ -31,7 +31,7 @@ import {
 } from "@/v2/chunks";
 import { FORMAT_META } from "@/v2/formats";
 
-const QUERY = `query Chunks($projectId: Int!) {
+const QUERY = `query Chunks($projectId: ID!) {
   chunks(projectId: $projectId, includeInactive: true) { ${CHUNK_FIELDS} }
   topics(projectId: $projectId) { id name }
   postTypes(projectId: $projectId) { id name }
@@ -39,13 +39,13 @@ const QUERY = `query Chunks($projectId: Int!) {
   accountGroups(projectId: $projectId) { accounts { id name socialNetwork } }
 }`;
 
-const VERSIONS = `query ChunkVersions($id: Int!) { chunk(id: $id) { id currentVersion { id } versions { ${CHUNK_VERSION_FIELDS} } } }`;
+const VERSIONS = `query ChunkVersions($id: ID!) { chunk(id: $id) { id currentVersion { id } versions { ${CHUNK_VERSION_FIELDS} } } }`;
 
 interface Refs {
-  topics: Array<{ id: number; name: string }>;
-  postTypes: Array<{ id: number; name: string }>;
-  audiences: Array<{ id: number; name: string }>;
-  accounts: Array<{ id: number; name: string; socialNetwork: string }>;
+  topics: Array<{ id: string; name: string }>;
+  postTypes: Array<{ id: string; name: string }>;
+  audiences: Array<{ id: string; name: string }>;
+  accounts: Array<{ id: string; name: string; socialNetwork: string }>;
 }
 
 interface Data extends Omit<Refs, "accounts"> {
@@ -148,17 +148,17 @@ function FileChip({ file, onRemove }: { file: ChunkFile; onRemove?: () => void }
   );
 }
 
-function Versions({ chunkId, onChanged }: { chunkId: number; onChanged: () => void }) {
-  const state = useGql<{ chunk: { id: number; currentVersion: { id: number } | null; versions: ChunkVersionRow[] } | null }>(VERSIONS, { id: chunkId }, [chunkId]);
-  const [open, setOpen] = React.useState<number | null>(null);
-  const [busy, setBusy] = React.useState<number | null>(null);
+function Versions({ chunkId, onChanged }: { chunkId: string; onChanged: () => void }) {
+  const state = useGql<{ chunk: { id: string; currentVersion: { id: string } | null; versions: ChunkVersionRow[] } | null }>(VERSIONS, { id: chunkId }, [chunkId]);
+  const [open, setOpen] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState<string | null>(null);
   const versions = state.data?.chunk?.versions ?? [];
   const current = state.data?.chunk?.currentVersion?.id ?? null;
   if (!versions.length) return null;
   const makeCurrent = async (v: ChunkVersionRow) => {
     setBusy(v.id);
     try {
-      await gql(`mutation SetChunkVersion($id: Int!, $version: Int!) { setChunkVersion(id: $id, version: $version) { id } }`, { id: chunkId, version: v.number });
+      await gql(`mutation SetChunkVersion($id: ID!, $version: Int!) { setChunkVersion(id: $id, version: $version) { id } }`, { id: chunkId, version: v.number });
       toast.success(`Текущая версия: v${v.number}`);
       await state.reload();
       onChanged();
@@ -216,7 +216,7 @@ function ChunkDialog({
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  projectId: number;
+  projectId: string;
   chunk: ChunkRow | null;
   refs: Refs;
   onSaved: () => void;
@@ -278,9 +278,9 @@ function ChunkDialog({
     };
     try {
       if (chunk) {
-        await gql(`mutation UpdateChunk($id: Int!, $input: ChunkInput!) { updateChunk(id: $id, input: $input) { id } }`, { id: chunk.id, input });
+        await gql(`mutation UpdateChunk($id: ID!, $input: ChunkInput!) { updateChunk(id: $id, input: $input) { id } }`, { id: chunk.id, input });
       } else {
-        await gql(`mutation CreateChunk($projectId: Int!, $input: ChunkInput!) { createChunk(projectId: $projectId, input: $input) { id } }`, { projectId, input });
+        await gql(`mutation CreateChunk($projectId: ID!, $input: ChunkInput!) { createChunk(projectId: $projectId, input: $input) { id } }`, { projectId, input });
       }
       toast.success(chunk ? (contentChanged ? "Сохранено: новая версия" : "Сохранено") : "Чанк создан");
       onSaved();
@@ -442,7 +442,7 @@ function ChunkDialog({
 function scopeText(c: ChunkRow, refs: Refs): string {
   if (!c.auto) return "только когда выбран в плане или задании";
   const b = c.bindings;
-  const name = (list: Array<{ id: number; name: string }>, ids: number[]) => ids.map((id) => list.find((x) => x.id === id)?.name ?? `#${id}`);
+  const name = (list: Array<{ id: string; name: string }>, ids: string[]) => ids.map((id) => list.find((x) => x.id === id)?.name ?? `#${shortId(id)}`);
   const parts = [
     ...name(refs.topics, b.topicIds).map((n) => `тема «${n}»`),
     ...name(refs.postTypes, b.postTypeIds).map((n) => `тип «${n}»`),
@@ -455,7 +455,7 @@ function scopeText(c: ChunkRow, refs: Refs): string {
 }
 
 export default function ChunksPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId);
+  const projectId = String(props.projectId);
   const { data, error, loading, reload } = useGql<Data>(QUERY, { projectId }, [projectId]);
   const [dialog, setDialog] = React.useState<{ chunk: ChunkRow | null } | null>(null);
   const [deleting, setDeleting] = React.useState<ChunkRow | null>(null);
@@ -591,7 +591,7 @@ export default function ChunksPage(props: V2ServerProps) {
         destructive
         onConfirm={async () => {
           if (!deleting) return;
-          await gql(`mutation DeleteChunk($id: Int!) { deleteChunk(id: $id) }`, { id: deleting.id });
+          await gql(`mutation DeleteChunk($id: ID!) { deleteChunk(id: $id) }`, { id: deleting.id });
           toast.success("Чанк удалён");
           await reload();
         }}

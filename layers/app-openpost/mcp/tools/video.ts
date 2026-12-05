@@ -5,7 +5,7 @@ import { AccountModel } from "../../models/Account.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import type { Actor } from "../../services/workflow/contracts.js";
-import { defineTool, enumList, idSchema, int, invalid, oneOf, service, str, type Params } from "../util.js";
+import { defineTool, enumList, idSchema, invalid, oneOf, service, str, type Params, uuid } from "../util.js";
 
 /**
  * Video review, the agent's side: read the human's timecoded notes (with frames and insert files),
@@ -59,7 +59,7 @@ export const videoTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const status = enumList(p, "status", VIDEO_NOTE_STATUSES) ?? ["open"];
-      return { notes: await service("videoNotes").list(actor, int(p, "variantId", { required: true }), { status }) };
+      return { notes: await service("videoNotes").list(actor, uuid(p, "variantId", { required: true }), { status }) };
     },
   }),
 
@@ -85,10 +85,10 @@ export const videoTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("videoNotes").resolve(actor, int(p, "noteId", { required: true }), {
+      return service("videoNotes").resolve(actor, uuid(p, "noteId", { required: true }), {
         status: oneOf(p, "status", ["done", "declined"] as const, { required: true })!,
         reply: str(p, "reply", { nullable: true }) ?? null,
-        revisionId: int(p, "revisionId") ?? null,
+        revisionId: uuid(p, "revisionId") ?? null,
         newStartSec: seconds(p, "newStartSec") ?? null,
         newEndSec: seconds(p, "newEndSec") ?? null,
       });
@@ -106,7 +106,7 @@ export const videoTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("videoNotes").reply(actor, int(p, "noteId", { required: true }), str(p, "text", { required: true }));
+      return service("videoNotes").reply(actor, uuid(p, "noteId", { required: true }), str(p, "text", { required: true }));
     },
   }),
 
@@ -127,7 +127,7 @@ export const videoTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const media = await service("media").get(actor, int(p, "mediaId", { required: true }));
+      const media = await service("media").get(actor, uuid(p, "mediaId", { required: true }));
       if (media.kind !== "video") throw invalid("mediaId must be a video");
       const t = seconds(p, "t");
       if (t == null) throw invalid("t is required");
@@ -153,13 +153,13 @@ export const videoTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const media = await service("media").get(actor, int(p, "mediaId", { required: true }));
+      const media = await service("media").get(actor, uuid(p, "mediaId", { required: true }));
       if (media.kind !== "video" && media.kind !== "audio") throw invalid("mediaId must be a video or audio file");
       const row = await MediaFileModel.findByPk(media.id, { attributes: ["id", "metadata"] });
       const av = avMetaOf(row?.metadata);
       const { waveform: _w, ...rest } = av ?? ({} as Record<string, unknown>);
       let checks: Array<{ ok: boolean; message: string }> = [];
-      const variantId = int(p, "variantId");
+      const variantId = uuid(p, "variantId");
       if (variantId && av?.status === "done") {
         const network = await networkOfVariant(actor, variantId);
         checks = platformChecks(network, av.durationSec ?? 0, av.width ?? null, av.height ?? null);
@@ -170,10 +170,10 @@ export const videoTools: IMcpTool[] = [
 ];
 
 /** The platform of a variant (access-checked through its publication). */
-async function networkOfVariant(actor: Actor, variantId: number): Promise<string | null> {
+async function networkOfVariant(actor: Actor, variantId: string): Promise<string | null> {
   const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId"] });
   if (!row) throw invalid("variantId: no such variant");
-  const publication = await service("workflow").getPublication(actor, Number(row.publicationId));
+  const publication = await service("workflow").getPublication(actor, String(row.publicationId));
   const accountId = publication.variants.find((v) => v.id === variantId)?.accountId;
   if (accountId == null) return null;
   const account = await AccountModel.findByPk(accountId, { attributes: ["id", "socialNetwork"] });

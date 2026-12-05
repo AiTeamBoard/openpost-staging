@@ -10,7 +10,7 @@ import { NetworkBadge, NetworkIcon, TaskTypeBadge, VariantStatusBadge } from "@/
 import { navigate } from "@/lib/navigation";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
-import { formatAgo, formatShortDateTime } from "@/v2/format";
+import { formatAgo, formatShortDateTime, shortId } from "@/v2/format";
 import { SCHEDULED_WHERE } from "@/v2/statuses";
 import type { VariantStatus } from "@/v2/types";
 import {
@@ -37,7 +37,7 @@ import { PlatformChooser, PrototypeSelect, prototypeInput, POST_TYPE_FIELDS, def
 import { CREATE_TASK } from "@/v2/g3/tasks";
 import { EmptyBlock, ErrorBlock, LoadingBlock, NOTIFICATION_KIND_LABELS, Section, Spinner } from "@/v2/g3/ui";
 
-const QUERY = `query G3Home($projectId: Int!) {
+const QUERY = `query G3Home($projectId: ID!) {
   project(id: $projectId) { id name description counters { tasksOpen pendingReview needsHelp publishedLast7d } nextPlanRunAt }
   failed: variants(filter: { projectId: $projectId, status: ["failed"], limit: 50 }) { total items { ${VARIANT_FIELDS} } }
   needsHuman: variants(filter: { projectId: $projectId, needsHuman: true, limit: 50 }) { total items { ${VARIANT_FIELDS} } }
@@ -59,7 +59,7 @@ const QUERY = `query G3Home($projectId: Int!) {
 interface HomeData {
   questions: GTaskQuestion[];
   project: {
-    id: number;
+    id: string;
     name: string;
     description: string | null;
     counters: { tasksOpen: number; pendingReview: number; needsHelp: number; publishedLast7d: number };
@@ -71,12 +71,12 @@ interface HomeData {
   reviewQueue: {
     total: number;
     groups: Array<{
-      publication: { id: number; name: string };
-      variants: Array<{ id: number; status: VariantStatus; content: string; waitingSince: string | null; currentRevisionNumber: number | null; account: GAccount | null }>;
+      publication: { id: string; name: string };
+      variants: Array<{ id: string; status: VariantStatus; content: string; waitingSince: string | null; currentRevisionNumber: number | null; account: GAccount | null }>;
     }>;
   };
   working: { total: number; items: GTask[] };
-  contentPlans: Array<{ id: number; name: string; isActive: boolean; nextRunAt: string | null; accounts: GAccount[] }>;
+  contentPlans: Array<{ id: string; name: string; isActive: boolean; nextRunAt: string | null; accounts: GAccount[] }>;
   accountGroups: AccountGroupData[];
   topics: GTopic[];
   postTypes: PostTypeRow[];
@@ -85,7 +85,7 @@ interface HomeData {
 }
 
 export default function ProjectHomePage(props: V2ServerProps) {
-  const projectId = Number(props.projectId ?? props.params.projectId);
+  const projectId = String(props.projectId ?? props.params.projectId);
   const state = useGql<HomeData>(QUERY, { projectId });
   const d = state.data;
 
@@ -108,14 +108,14 @@ export default function ProjectHomePage(props: V2ServerProps) {
   );
 }
 
-function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: number; now: string; onReload: () => void; error: string | null }) {
+function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: string; now: string; onReload: () => void; error: string | null }) {
   const project = d.project!;
   // «Требуют помощи»: failed ∪ needsHuman, newest first.
   const [help, setHelp] = React.useState<GVariant[]>([]);
   React.useEffect(() => {
-    const m = new Map<number, GVariant>();
+    const m = new Map<string, GVariant>();
     for (const v of [...d.failed.items, ...d.needsHuman.items]) m.set(v.id, v);
-    setHelp([...m.values()].sort((a, b) => b.id - a.id));
+    setHelp([...m.values()].sort((a, b) => b.id.localeCompare(a.id)));
   }, [d]);
   const helpTotal = Math.max(d.failed.total, d.needsHuman.total, help.length);
   const onHelpChanged = (v: GVariant) => {
@@ -324,7 +324,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                 {d.notifications.map((n) => (
                   <li key={n.key}>
                     <a
-                      href={n.taskId != null ? routes.task(n.projectId, n.taskId) : routes.publication(n.projectId, n.publicationId ?? 0, n.variantId ?? undefined)}
+                      href={n.taskId != null ? routes.task(n.projectId, n.taskId) : routes.publication(n.projectId, n.publicationId ?? "", n.variantId ?? undefined)}
                       className="block hover:underline"
                     >
                       <span className={cn("text-xs font-medium", n.kind === "publish_failed" || n.kind.startsWith("task_") ? "text-red-700 dark:text-red-300" : n.kind === "submitted" ? "text-amber-700 dark:text-amber-300" : "text-green-700 dark:text-green-300")}>
@@ -332,7 +332,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                       </span>
                       <span className="ml-1.5 text-xs text-muted-foreground">{formatAgo(n.createdAt, now)}</span>
                       <span className="block truncate">
-                        {n.taskId != null ? `${n.taskTitle ?? `Задание #${n.taskId}`}${n.comment ? ` — ${n.comment}` : ""}` : n.publicationName}
+                        {n.taskId != null ? `${n.taskTitle ?? `Задание #${shortId(n.taskId)}`}${n.comment ? ` — ${n.comment}` : ""}` : n.publicationName}
                         {n.accountName ? ` · ${n.accountName}` : ""}
                       </span>
                     </a>
@@ -380,19 +380,19 @@ function QuickTask({
   topics,
   postTypes,
 }: {
-  projectId: number;
+  projectId: string;
   groups: AccountGroupData[];
   topics: GTopic[];
   postTypes: PostTypeRow[];
 }) {
   const accounts = React.useMemo(() => groups.flatMap((g) => g.accounts), [groups]);
   const [text, setText] = React.useState("");
-  const [postTypeId, setPostTypeId] = React.useState<number | null>(() => defaultPostType(postTypes)?.id ?? null);
-  const [accountIds, setAccountIds] = React.useState<number[]>(() => {
+  const [postTypeId, setPostTypeId] = React.useState<string | null>(() => defaultPostType(postTypes)?.id ?? null);
+  const [accountIds, setAccountIds] = React.useState<string[]>(() => {
     const def = defaultPostType(postTypes);
     return def ? typeAccountIds(def, accounts, { activeOnly: true }) : [];
   });
-  const [prototypeId, setPrototypeId] = React.useState<number | null>(null);
+  const [prototypeId, setPrototypeId] = React.useState<string | null>(null);
   const [topicId, setTopicId] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);

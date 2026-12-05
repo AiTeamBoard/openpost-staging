@@ -8,7 +8,7 @@ import { contentChecks, formatLabel, formatsOf, normalizeFormat, type ReadinessC
 import { senderFor } from "./publisher/Publisher.js";
 import { avMetaOf } from "./video/processor.js";
 import type { PlatformSender } from "./workflow/contracts.js";
-import { jsonArray, jsonObject, num } from "./workflow/dto.js";
+import { jsonArray, jsonObject, idOf } from "./workflow/dto.js";
 
 /**
  * «Можно ли это отправить»: the variant's content against its format (one vertical video for a short…)
@@ -26,7 +26,7 @@ export interface ReadinessItem extends ReadinessCheck {
 }
 
 export interface ReadinessDTO {
-  variantId: number;
+  variantId: string;
   format: VariantFormat;
   formatLabel: string;
   publishMode: AccountPublishMode;
@@ -48,7 +48,7 @@ function credentialsOf(raw: unknown): Record<string, unknown> {
   return jsonObject(raw);
 }
 
-export async function variantReadiness(variantId: number, opts: { senders?: PlatformSender[]; live?: boolean } = {}): Promise<ReadinessDTO> {
+export async function variantReadiness(variantId: string, opts: { senders?: PlatformSender[]; live?: boolean } = {}): Promise<ReadinessDTO> {
   const variant = await PostVariantModel.findByPk(variantId);
   if (!variant) throw new Error("Variant not found");
   const account = variant.accountId == null ? null : await AccountModel.findByPk(variant.accountId);
@@ -63,9 +63,9 @@ export async function variantReadiness(variantId: number, opts: { senders?: Plat
   }
 
   const revision = variant.currentRevisionId == null ? null : await VariantRevisionModel.findByPk(variant.currentRevisionId);
-  const mediaIds = jsonArray(revision?.mediaIds ?? variant.mediaIds).map(Number);
+  const mediaIds = jsonArray(revision?.mediaIds ?? variant.mediaIds).map(String);
   const files = mediaIds.length ? await MediaFileModel.findAll({ where: { id: { [Op.in]: mediaIds } } }) : [];
-  const byId = new Map(files.map((f) => [num(f.id), f]));
+  const byId = new Map(files.map((f) => [idOf(f.id), f]));
   const media = mediaIds
     .map((id) => byId.get(id))
     .filter((f): f is MediaFileModel => !!f)
@@ -119,7 +119,7 @@ export async function variantReadiness(variantId: number, opts: { senders?: Plat
   }
 
   return {
-    variantId: num(variant.id),
+    variantId: idOf(variant.id),
     format,
     formatLabel: label,
     publishMode,

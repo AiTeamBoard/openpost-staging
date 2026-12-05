@@ -1,6 +1,6 @@
+import { newId } from "./ids.js";
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
 import {
-  AutoIncrement,
   Column,
   DataType,
   Default,
@@ -26,11 +26,11 @@ import { RubricModel } from "./Rubric.js";
   underscored: true,
 })
 export class ProjectModel extends Model {
-  @AdminizerField({ title: "ID", type: "integer", views: { add: false, edit: false } })
+  @AdminizerField({ title: "ID", type: "string", views: { add: false, edit: false } })
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @AdminizerField({ title: "Name", type: "string", required: true })
   @Column({ type: DataType.STRING(255), allowNull: false })

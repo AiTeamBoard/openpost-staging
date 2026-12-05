@@ -11,7 +11,7 @@ import { routes } from "@/v2/routes";
 import { errorMessage, type GVariantFull } from "./api";
 
 /** Result of publishing (published / failed / publishing) for the active variant. */
-export function PublishResult({ variant, projectId }: { variant: GVariantFull; projectId: number }) {
+export function PublishResult({ variant, projectId }: { variant: GVariantFull; projectId: string }) {
   const [zoom, setZoom] = React.useState(false);
   if (variant.status === "publishing") {
     return (
@@ -75,7 +75,7 @@ export function PublishResult({ variant, projectId }: { variant: GVariantFull; p
 }
 
 /** Bot label of an openpost-mode account («@restoapp_bot»), from checkSender; null while unknown. */
-export function useSenderLabel(accountId: number | null, enabled: boolean): string | null {
+export function useSenderLabel(accountId: string | null, enabled: boolean): string | null {
   const [label, setLabel] = React.useState<string | null>(null);
   React.useEffect(() => {
     if (!enabled || accountId === null) return;
@@ -230,8 +230,8 @@ export function DiscussionPanel({
   onComment,
 }: {
   variant: GVariantFull;
-  userNames?: Record<number, string>;
-  workerNames?: Record<number, string>;
+  userNames?: Record<string, string>;
+  workerNames?: Record<string, string>;
   onComment: (text: string) => Promise<void>;
 }) {
   const [text, setText] = React.useState("");

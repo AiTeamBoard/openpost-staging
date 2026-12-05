@@ -14,13 +14,13 @@ export function PrototypeNext({
   accounts: GAccount[];
   onStart: (run: () => Promise<unknown>) => Promise<void>;
 }) {
-  const [picked, setPicked] = React.useState<number[]>([]);
+  const [picked, setPicked] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const state = publication.prototype;
   if (!state || (!state.waitingAccountIds.length && !state.queuedAccountIds.length)) return null;
 
-  const find = (ids: number[]) => accounts.filter((a) => ids.includes(a.id));
+  const find = (ids: string[]) => accounts.filter((a) => ids.includes(a.id));
   const waiting = find(state.waitingAccountIds);
   const queued = find(state.queuedAccountIds);
   const chosen = picked.filter((id) => state.waitingAccountIds.includes(id));

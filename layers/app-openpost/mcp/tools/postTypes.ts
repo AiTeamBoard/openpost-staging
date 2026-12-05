@@ -5,7 +5,7 @@ import { ProjectModel } from "../../models/Project.js";
 import { createPostType, planAccountIds, postTypeDTO, updatePostType } from "../../services/postTypes.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
-import { defineTool, idSchema, int, invalid, paging, pagingSchema, type Params } from "../util.js";
+import { defineTool, idSchema, invalid, paging, pagingSchema, type Params, uuid, idItemSchema } from "../util.js";
 
 /** Post types («Типы постов»): named platform sets of a project, e.g. «Анонс». */
 
@@ -14,10 +14,10 @@ const GROUP_DESCRIPTION =
   "Post types of a project: a named set of platforms (accounts) and a description of the kind of post, e.g. «Анонс». " +
   "Tasks and plans may name one (TaskContext.postType): write every variant in its kind, in the language of the variant's account (its audience).";
 
-async function loadPostType(actor: Actor, id: number): Promise<PostTypeModel> {
+async function loadPostType(actor: Actor, id: string): Promise<PostTypeModel> {
   const row = await PostTypeModel.findByPk(id);
   if (!row) throw notFound("Post type");
-  await assertProject(actor, Number(row.projectId));
+  await assertProject(actor, String(row.projectId));
   return row;
 }
 
@@ -26,7 +26,7 @@ const fieldsSchema = {
   description: { type: ["string", "null"], description: "What kind of post this is (tone, length, purpose)." },
   accountIds: {
     type: "array",
-    items: { type: "integer", minimum: 1 },
+    items: idItemSchema,
     description: "Accounts (platforms) of the same project. Replaces the whole list on update.",
   },
   isDefault: { type: "boolean", description: "Preselected in new posts and tasks; one per project." },
@@ -53,7 +53,7 @@ export const postTypesTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const { limit, offset } = paging(p);
-      const where = await projectScope(actor, int(p, "projectId"));
+      const where = await projectScope(actor, uuid(p, "projectId"));
       const { rows, count } = await PostTypeModel.findAndCountAll({ where, order: [["id", "ASC"]], limit, offset });
       return { items: rows.map(postTypeDTO), total: count };
     },
@@ -70,7 +70,7 @@ export const postTypesTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const projectId = int(p, "projectId", { required: true });
+      const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
       if (!(await ProjectModel.findByPk(projectId, { attributes: ["id"] }))) throw notFound("Project");
       return postTypeDTO(await createPostType(projectId, input(p)));
@@ -88,7 +88,7 @@ export const postTypesTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadPostType(actor, int(p, "id", { required: true }));
+      const row = await loadPostType(actor, uuid(p, "id", { required: true }));
       if (!Object.keys(input(p)).length) throw invalid("Nothing to update: give at least one field");
       return postTypeDTO(await updatePostType(row, input(p)));
     },
@@ -105,8 +105,8 @@ export const postTypesTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadPostType(actor, int(p, "id", { required: true }));
-      const id = Number(row.id);
+      const row = await loadPostType(actor, uuid(p, "id", { required: true }));
+      const id = String(row.id);
       for (const plan of await ContentPlanModel.findAll({ where: { postTypeId: id } })) {
         await plan.update({ accountIds: await planAccountIds(plan), postTypeId: null, excludedAccountIds: [] });
       }

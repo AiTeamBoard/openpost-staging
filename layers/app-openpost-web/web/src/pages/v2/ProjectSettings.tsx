@@ -13,7 +13,7 @@ import { AGENT_PROMPT_HINT } from "@/v2/g1/ProjectDialog";
 import { ConfirmDialog, ErrorState, Field, FormError, LoadingState, TimezoneInput } from "@/v2/g1/ui";
 import { G1_ROUTES } from "@/v2/g1/routes";
 
-const QUERY = `query G1ProjectSettings($id: Int!) { project(id: $id) { ${PROJECT_FIELDS} } }`;
+const QUERY = `query G1ProjectSettings($id: ID!) { project(id: $id) { ${PROJECT_FIELDS} } }`;
 
 interface Draft {
   name: string;
@@ -55,7 +55,7 @@ function SettingsForm({ project, onSaved }: { project: ProjectRow; onSaved: (p: 
     setError(null);
     try {
       const r = await gql<{ updateProject: ProjectRow }>(
-        `mutation G1SaveProjectSettings($id: Int!, $input: ProjectInput!) { updateProject(id: $id, input: $input) { ${PROJECT_FIELDS} } }`,
+        `mutation G1SaveProjectSettings($id: ID!, $input: ProjectInput!) { updateProject(id: $id, input: $input) { ${PROJECT_FIELDS} } }`,
         {
           id: project.id,
           input: {
@@ -153,7 +153,7 @@ function SettingsForm({ project, onSaved }: { project: ProjectRow; onSaved: (p: 
         destructive
         requireText={project.name}
         onConfirm={async () => {
-          await gql(`mutation G1DeleteProjectFromSettings($id: Int!) { deleteProject(id: $id) }`, { id: project.id });
+          await gql(`mutation G1DeleteProjectFromSettings($id: ID!) { deleteProject(id: $id) }`, { id: project.id });
           toast.success(`Проект «${project.name}» удалён`);
           navigate(G1_ROUTES.projects);
         }}
@@ -163,7 +163,7 @@ function SettingsForm({ project, onSaved }: { project: ProjectRow; onSaved: (p: 
 }
 
 export default function ProjectSettingsPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId);
+  const projectId = String(props.projectId);
   const { data, error, loading, reload, setData } = useGql<{ project: ProjectRow | null }>(QUERY, { id: projectId }, [projectId]);
 
   return (

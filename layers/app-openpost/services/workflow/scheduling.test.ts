@@ -33,7 +33,7 @@ function makeService() {
 async function world() {
   const ownerId = await db.fixtures.user();
   const project = await db.fixtures.project(ownerId);
-  const projectId = Number(project.id);
+  const projectId = String(project.id);
   const vk = await AccountModel.create({ projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: {} });
   const tg = await AccountModel.create({
     projectId,
@@ -46,9 +46,9 @@ async function world() {
   const user: UserActor = { type: "user", userId: ownerId, isAdmin: false };
   const mk = async () => {
     const w = await AgentWorkerModel.create({ ownerId, name: "bot", keyPrefix: "opw_t", keyHash: randomUUID() });
-    return { type: "agent", workerId: Number(w.id), ownerId, allowedProjectIds: [] } as AgentActor;
+    return { type: "agent", workerId: String(w.id), ownerId, allowedProjectIds: [] } as AgentActor;
   };
-  return { projectId, vkId: Number(vk.id), tgId: Number(tg.id), user, agent: await mk(), agent2: await mk() };
+  return { projectId, vkId: String(vk.id), tgId: String(tg.id), user, agent: await mk(), agent2: await mk() };
 }
 
 type W = Awaited<ReturnType<typeof world>>;
@@ -84,11 +84,11 @@ async function expectCode(p: Promise<unknown>, code: WorkflowError["code"]) {
   await expect(p).rejects.toMatchObject({ code });
 }
 
-async function variantRow(id: number) {
+async function variantRow(id: string) {
   return (await PostVariantModel.findByPk(id))!;
 }
 
-async function openTasks(variantId: number) {
+async function openTasks(variantId: string) {
   return AgentTaskModel.findAll({ where: { variantId, status: ["pending", "claimed"] }, order: [["id", "ASC"]] });
 }
 
@@ -127,14 +127,14 @@ describe("markScheduled → verify", () => {
     const dto = await svc.markScheduled(w.agent, vk.id, {
       scheduledFor,
       externalUrl: "https://vk.com/wall-1_postponed",
-      screenshotMediaId: Number(shot.id),
+      screenshotMediaId: String(shot.id),
       note: "отложенная запись VK",
     }, { taskId: publishTaskId });
     expect(dto).toMatchObject({
       status: "scheduled",
       platformScheduledAt: scheduledFor.toISOString(),
       externalUrl: "https://vk.com/wall-1_postponed",
-      screenshotMediaId: Number(shot.id),
+      screenshotMediaId: String(shot.id),
       publishMode: "agent",
     });
     expect((await AgentTaskModel.findByPk(publishTaskId))!.status).toBe("done");
@@ -146,7 +146,7 @@ describe("markScheduled → verify", () => {
     expect(verify.accountIds).toEqual([w.vkId]);
     const ev = await ReviewEventModel.findOne({ where: { variantId: vk.id, action: "scheduled" } });
     expect(ev).toMatchObject({ fromStatus: "publishing", toStatus: "scheduled", actorType: "agent", comment: "отложенная запись VK" });
-    expect(ev!.data).toMatchObject({ scheduledFor: scheduledFor.toISOString(), verifyTaskId: Number(verify.id) });
+    expect(ev!.data).toMatchObject({ scheduledFor: scheduledFor.toISOString(), verifyTaskId: String(verify.id) });
 
     // Not due yet.
     expect(await svc.claimTask(w.agent, { projectId: w.projectId })).toBeNull();
@@ -172,7 +172,7 @@ describe("markScheduled → verify", () => {
     const [verify] = await openTasks(vk.id);
     expect(new Date(verify.runAt).getTime()).toBe(T0);
     const ctx = await svc.claimTask(w.agent, { types: ["verify"] });
-    expect(ctx?.task.id).toBe(Number(verify.id));
+    expect(ctx?.task.id).toBe(String(verify.id));
     const failed = await svc.markFailed(w.agent, vk.id, "поста нет в ленте", { taskId: ctx!.task.id });
     expect(failed).toMatchObject({ status: "failed", needsHuman: true, errorReason: "поста нет в ленте" });
     expect((await AgentTaskModel.findByPk(verify.id))!.status).toBe("failed");
@@ -183,10 +183,10 @@ describe("markScheduled → verify", () => {
     const w = await world();
     const { vk, publishTaskId } = await vkPublishing(svc, w);
     await expectCode(svc.markScheduled(w.agent2, vk.id, { scheduledFor: new Date(T0) }, { taskId: publishTaskId }), "LEASE_LOST");
-    await expectCode(svc.markScheduled(w.agent, vk.id, { scheduledFor: new Date(T0) }, { taskId: 999999 }), "LEASE_LOST");
+    await expectCode(svc.markScheduled(w.agent, vk.id, { scheduledFor: new Date(T0) }, { taskId: "999999" }), "LEASE_LOST");
     await expectCode(svc.markScheduled(w.agent, vk.id, { scheduledFor: new Date("nope") }, { taskId: publishTaskId }), "VALIDATION");
     await expectCode(
-      svc.markScheduled(w.agent, vk.id, { scheduledFor: new Date(T0), screenshotMediaId: 987654 }, { taskId: publishTaskId }),
+      svc.markScheduled(w.agent, vk.id, { scheduledFor: new Date(T0), screenshotMediaId: "987654" }, { taskId: publishTaskId }),
       "VALIDATION",
     );
     await expectCode(svc.markScheduled(w.user as never, vk.id, { scheduledFor: new Date(T0) }, { taskId: publishTaskId }), "FORBIDDEN");
@@ -256,14 +256,14 @@ describe("taking a scheduled post back", () => {
     expect(unschedule.instructions).toContain("Снимите отложенный пост с площадки");
     expect(unschedule.payload).toMatchObject({ platformScheduledAt: new Date(T0 + 86400_000).toISOString(), externalUrl: "https://vk.com/q/1" });
     const ev = await ReviewEventModel.findOne({ where: { variantId: vk.id, action: "unschedule_requested" } });
-    expect(ev?.taskId).toBe(Number(unschedule.id));
+    expect(ev?.taskId).toBe(String(unschedule.id));
 
     // Re-approval does not drop the unschedule task; the agent completes it.
     const again = await svc.approve(w.user, vk.id, dto.currentRevisionId!);
     expect(again.status).toBe("approved");
     expect((await AgentTaskModel.findByPk(unschedule.id))!.status).toBe("pending");
     const ctx = await svc.claimTask(w.agent, { types: ["unschedule"] });
-    expect(ctx?.task.id).toBe(Number(unschedule.id));
+    expect(ctx?.task.id).toBe(String(unschedule.id));
     expect((await variantRow(vk.id)).status).toBe("approved");
     const completed = await svc.completeTask(w.agent, ctx!.task.id, { removed: true });
     expect(completed.status).toBe("done");
@@ -332,7 +332,7 @@ describe("publishMode = openpost", () => {
     expect(stale.type).toBe("publish");
     await AccountModel.update({ publishMode: "openpost" }, { where: { id: w.tgId } });
 
-    const got: number[] = [];
+    const got: string[] = [];
     for (;;) {
       const ctx = await svc.claimTask(w.agent, { types: ["publish", "verify"] });
       if (!ctx) break;

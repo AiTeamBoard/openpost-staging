@@ -1,3 +1,5 @@
+import { parseId } from "../models/ids.js";
+import { MediaFileModel } from "../models/MediaFile.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { PassThrough } from "node:stream";
 import { WorkflowError, type Actor, type MediaService, type MediaStorage } from "../services/workflow/contracts.js";
@@ -52,9 +54,9 @@ function sendError(req: Request, res: Response, err: unknown): void {
 
 type Handler = (req: Request, res: Response, actor: Actor) => Promise<void>;
 
-function parseId(raw: string): number {
-  const id = Number(raw);
-  if (!Number.isSafeInteger(id) || id <= 0) throw new WorkflowError("NOT_FOUND", "Media not found");
+function mediaIdOf(raw: string): string {
+  const id = parseId(raw);
+  if (!id) throw new WorkflowError("NOT_FOUND", "Media not found");
   return id;
 }
 
@@ -107,10 +109,24 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
       }
     };
 
+  // `/media/12`, from before ids were uuids (post texts, notifications): on to the file's address now.
+  router.get(/^\/media\/([1-9]\d{0,14})(\/[a-z]+)?$/, (req, res, next) => {
+    const sequelize = MediaFileModel.sequelize!;
+    void sequelize
+      .query("SELECT new_id FROM legacy_ids WHERE entity = 'media_files' AND old_id = ? AND NOT dangling", { replacements: [Number(req.params[0])] })
+      .then(([rows]) => {
+        const id = (rows as Array<{ new_id: string }>)[0]?.new_id;
+        if (!id) return next();
+        const query = req.originalUrl.slice(req.originalUrl.indexOf("?") >>> 0);
+        res.redirect(302, `/media/${id}${req.params[1] ?? ""}${req.originalUrl.includes("?") ? query : ""}`);
+      })
+      .catch(next);
+  });
+
   router.get(
     "/media/:id",
     withActor(async (req, res, actor) => {
-      const dto = await deps.media().get(actor, parseId(String(req.params.id)));
+      const dto = await deps.media().get(actor, mediaIdOf(String(req.params.id)));
       const storagePath = dto.status === "ready" ? await storagePathOf(dto.id) : null;
       if (!storagePath) throw new WorkflowError("NOT_FOUND", "Media not found");
 
@@ -190,7 +206,7 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
   router.get(
     "/media/:id/frame",
     withActor(async (req, res, actor) => {
-      const dto = await deps.media().get(actor, parseId(String(req.params.id)));
+      const dto = await deps.media().get(actor, mediaIdOf(String(req.params.id)));
       const t = Number(req.query.t ?? 0);
       const w = Number(req.query.w ?? 640);
       if (!Number.isFinite(t) || t < 0) throw new WorkflowError("VALIDATION", "t must be seconds ≥ 0");
@@ -209,7 +225,7 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
   router.get(
     "/media/:id/storyboard",
     withActor(async (req, res, actor) => {
-      const dto = await deps.media().get(actor, parseId(String(req.params.id)));
+      const dto = await deps.media().get(actor, mediaIdOf(String(req.params.id)));
       const file = await videoOf().storyboardFile(dto.id);
       if (!file) throw new WorkflowError("NOT_FOUND", "No storyboard yet");
       await sendDerived(res, file);
@@ -220,7 +236,7 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
   router.get(
     "/media/:id/preview",
     withActor(async (req, res, actor) => {
-      const dto = await deps.media().get(actor, parseId(String(req.params.id)));
+      const dto = await deps.media().get(actor, mediaIdOf(String(req.params.id)));
       const file = await videoOf().proxyFile(dto.id);
       if (!file) throw new WorkflowError("NOT_FOUND", "No playback copy yet");
       await sendDerived(res, file, "video/mp4");
@@ -230,7 +246,7 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
   router.put(
     "/api/agent/v1/uploads/:id",
     withActor(async (req, res, actor) => {
-      const dto = await deps.media().receiveUpload(actor, parseId(String(req.params.id)), bodyOf(req), req.headers["content-type"]);
+      const dto = await deps.media().receiveUpload(actor, mediaIdOf(String(req.params.id)), bodyOf(req), req.headers["content-type"]);
       res.status(200).json(dto);
     }),
   );
@@ -238,8 +254,8 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
   router.post(
     "/api/media/upload",
     withActor(async (req, res, actor) => {
-      const projectId = Number(req.query.projectId);
-      if (!Number.isSafeInteger(projectId) || projectId <= 0) throw new WorkflowError("VALIDATION", "projectId is required");
+      const projectId = parseId(req.query.projectId);
+      if (!projectId) throw new WorkflowError("VALIDATION", "projectId is required");
       const name = typeof req.query.name === "string" ? req.query.name : "";
       const generationPrompt = typeof req.query.generationPrompt === "string" ? req.query.generationPrompt : null;
       const dto = await deps.media().upload(actor, {

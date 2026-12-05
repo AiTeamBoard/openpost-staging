@@ -13,10 +13,10 @@ import { routes } from "@/v2/routes";
 import { errorText, gql } from "./api";
 
 export interface GTaskQuestion {
-  id: number;
-  taskId: number;
-  projectId: number;
-  workerId: number | null;
+  id: string;
+  taskId: string;
+  projectId: string;
+  workerId: string | null;
   header: string | null;
   question: string;
   options: Array<{ label: string; description: string | null }>;
@@ -27,13 +27,13 @@ export interface GTaskQuestion {
   answeredByUserId: number | null;
   answeredAt: string | null;
   createdAt: string;
-  task?: { id: number; title: string; projectId: number } | null;
+  task?: { id: string; title: string; projectId: string } | null;
 }
 
 export const QUESTION_FIELDS = `id taskId projectId workerId header question options { label description } multiSelect allowOther status
   answer { selected text } answeredByUserId answeredAt createdAt`;
 
-const ANSWER = `mutation G3AnswerQuestion($id: Int!, $selected: [String!], $text: String) {
+const ANSWER = `mutation G3AnswerQuestion($id: ID!, $selected: [String!], $text: String) {
   answerTaskQuestion(id: $id, selected: $selected, text: $text) { id status } }`;
 
 /** One question: open → the answer form; answered → what was answered. */

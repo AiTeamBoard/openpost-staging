@@ -63,6 +63,19 @@ async function upsert(
   return instance;
 }
 
+/**
+ * Fixed ids of the demo rows, so a restart finds them again. A database migrated from numbers has them
+ * under the uuids v18 recorded in `legacy_ids`.
+ */
+async function seedIds(appManager: AppManager) {
+  const [rows] = (await appManager.sequelize.query("SELECT entity, old_id, new_id FROM legacy_ids WHERE NOT dangling")) as [
+    Array<{ entity: string; old_id: string | number; new_id: string }>,
+    unknown,
+  ];
+  const migrated = new Map(rows.map((r) => [`${r.entity}:${Number(r.old_id)}`, String(r.new_id)]));
+  return (entity: string, n: number) => migrated.get(`${entity}:${n}`) ?? `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+}
+
 export async function seedDatabase(appManager: AppManager): Promise<void> {
   console.log("🌱 Starting OpenPost database seeding...");
 
@@ -74,6 +87,7 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
   const PublicationModel = getModel(appManager, "PublicationModel");
   const PostVariantModel = getModel(appManager, "PostVariantModel");
   const VariantRevisionModel = getModel(appManager, "VariantRevisionModel");
+  const sid = await seedIds(appManager);
 
   const scheduledAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const draftVariantAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
@@ -104,9 +118,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   const mainProject = await upsert(
     ProjectModel,
-    { id: 101 },
+    { id: sid("projects", 101) },
     {
-      id: 101,
+      id: sid("projects", 101),
       ownerId: ownerUserId,
       name: "Маркетинг OpenPost",
       timezone: "Europe/Moscow",
@@ -122,9 +136,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   const personalProject = await upsert(
     ProjectModel,
-    { id: 102 },
+    { id: sid("projects", 102) },
     {
-      id: 102,
+      id: sid("projects", 102),
       ownerId: ownerUserId,
       name: "Личный блог",
       timezone: "Europe/Moscow",
@@ -138,14 +152,14 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     }
   );
 
-  const mainProjectId = toNumericId(readField(mainProject, "id"), "mainProject.id");
-  const personalProjectId = toNumericId(readField(personalProject, "id"), "personalProject.id");
+  const mainProjectId = String(readField(mainProject, "id"));
+  const personalProjectId = String(readField(personalProject, "id"));
 
   const telegramAccount = await upsert(
     AccountModel,
-    { id: 201 },
+    { id: sid("accounts", 201) },
     {
-      id: 201,
+      id: sid("accounts", 201),
       projectId: mainProjectId,
       name: "Основной TG",
       socialNetwork: "telegram",
@@ -163,9 +177,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   const vkAccount = await upsert(
     AccountModel,
-    { id: 202 },
+    { id: sid("accounts", 202) },
     {
-      id: 202,
+      id: sid("accounts", 202),
       projectId: mainProjectId,
       name: "VK Паблик",
       socialNetwork: "vk",
@@ -183,9 +197,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   const twitterAccount = await upsert(
     AccountModel,
-    { id: 203 },
+    { id: sid("accounts", 203) },
     {
-      id: 203,
+      id: sid("accounts", 203),
       projectId: mainProjectId,
       name: "Twitter / X",
       socialNetwork: "twitter",
@@ -203,9 +217,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   await upsert(
     AccountModel,
-    { id: 204 },
+    { id: sid("accounts", 204) },
     {
-      id: 204,
+      id: sid("accounts", 204),
       projectId: personalProjectId,
       name: "Личный Telegram",
       socialNetwork: "telegram",
@@ -221,15 +235,15 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     }
   );
 
-  const telegramAccountId = toNumericId(readField(telegramAccount, "id"), "telegramAccount.id");
-  const vkAccountId = toNumericId(readField(vkAccount, "id"), "vkAccount.id");
-  const twitterAccountId = toNumericId(readField(twitterAccount, "id"), "twitterAccount.id");
+  const telegramAccountId = String(readField(telegramAccount, "id"));
+  const vkAccountId = String(readField(vkAccount, "id"));
+  const twitterAccountId = String(readField(twitterAccount, "id"));
 
   const newsRubric = await upsert(
     RubricModel,
-    { id: 301 },
+    { id: sid("rubrics", 301) },
     {
-      id: 301,
+      id: sid("rubrics", 301),
       projectId: mainProjectId,
       name: "Новости",
       color: "#3B82F6",
@@ -243,9 +257,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   const promoRubric = await upsert(
     RubricModel,
-    { id: 302 },
+    { id: sid("rubrics", 302) },
     {
-      id: 302,
+      id: sid("rubrics", 302),
       projectId: mainProjectId,
       name: "Акции",
       color: "#10B981",
@@ -259,9 +273,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   await upsert(
     RubricModel,
-    { id: 303 },
+    { id: sid("rubrics", 303) },
     {
-      id: 303,
+      id: sid("rubrics", 303),
       projectId: personalProjectId,
       name: "Личное",
       color: "#8B5CF6",
@@ -273,14 +287,14 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     }
   );
 
-  const newsRubricId = toNumericId(readField(newsRubric, "id"), "newsRubric.id");
-  const promoRubricId = toNumericId(readField(promoRubric, "id"), "promoRubric.id");
+  const newsRubricId = String(readField(newsRubric, "id"));
+  const promoRubricId = String(readField(promoRubric, "id"));
 
   const scheduledPublication = await upsert(
     PublicationModel,
-    { id: 401 },
+    { id: sid("publications", 401) },
     {
-      id: 401,
+      id: sid("publications", 401),
       projectId: mainProjectId,
       rubricId: newsRubricId,
       name: "Запуск обновления OpenPost",
@@ -296,9 +310,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   const draftPublication = await upsert(
     PublicationModel,
-    { id: 402 },
+    { id: sid("publications", 402) },
     {
-      id: 402,
+      id: sid("publications", 402),
       projectId: mainProjectId,
       rubricId: promoRubricId,
       name: "Еженедельный дайджест",
@@ -314,9 +328,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   const publishedPublication = await upsert(
     PublicationModel,
-    { id: 403 },
+    { id: sid("publications", 403) },
     {
-      id: 403,
+      id: sid("publications", 403),
       projectId: mainProjectId,
       rubricId: null,
       name: "Пост успешно опубликован",
@@ -332,9 +346,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
 
   const waitingPublication = await upsert(
     PublicationModel,
-    { id: 404 },
+    { id: sid("publications", 404) },
     {
-      id: 404,
+      id: sid("publications", 404),
       projectId: personalProjectId,
       rubricId: null,
       name: "Публикация в очереди",
@@ -348,18 +362,12 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     }
   );
 
-  const scheduledPublicationId = toNumericId(
-    readField(scheduledPublication, "id"),
-    "scheduledPublication.id"
-  );
-  const draftPublicationId = toNumericId(readField(draftPublication, "id"), "draftPublication.id");
-  const publishedPublicationId = toNumericId(
-    readField(publishedPublication, "id"),
-    "publishedPublication.id"
-  );
-  const waitingPublicationId = toNumericId(readField(waitingPublication, "id"), "waitingPublication.id");
+  const scheduledPublicationId = String(readField(scheduledPublication, "id"));
+  const draftPublicationId = String(readField(draftPublication, "id"));
+  const publishedPublicationId = String(readField(publishedPublication, "id"));
+  const waitingPublicationId = String(readField(waitingPublication, "id"));
 
-  const personalTelegramId = 204;
+  const personalTelegramId = sid("accounts", 204);
 
   /**
    * A v2 variant: the post for one account with its revision #1 as the current one. Created once
@@ -367,8 +375,8 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
    * revision is looked up by (variant, number 1): a database migrated from v1 already has it.
    */
   const seedVariant = async (
-    id: number,
-    values: SeedValues & { publicationId: number; accountId: number; content: string; status: string },
+    id: string,
+    values: SeedValues & { publicationId: string; accountId: string; content: string; status: string },
     extra: SeedValues = {},
   ) => {
     const variant = await upsert(PostVariantModel, { id }, { id, mediaIds: [], ...values, ...extra }, {});
@@ -379,7 +387,7 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
       {},
     );
     if (readField(variant, "currentRevisionId") == null) {
-      const revisionId = toNumericId(readField(revision, "id"), `revision of variant ${id}`);
+      const revisionId = String(readField(revision, "id"));
       const approved = ["approved", "published"].includes(values.status);
       await variant.update({
         currentRevisionId: revisionId,
@@ -388,7 +396,7 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     }
   };
 
-  await seedVariant(501, {
+  await seedVariant(sid("post_variants", 501), {
     publicationId: scheduledPublicationId,
     accountId: telegramAccountId,
     content: "🚀 Обновление OpenPost уже в продакшене. Смотрите новые возможности планировщика.",
@@ -396,7 +404,7 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     scheduledAt,
   });
 
-  await seedVariant(502, {
+  await seedVariant(sid("post_variants", 502), {
     publicationId: scheduledPublicationId,
     accountId: vkAccountId,
     content: "🚀 OpenPost обновлен. Планируйте публикации быстрее и удобнее.",
@@ -404,7 +412,7 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     scheduledAt,
   });
 
-  await seedVariant(503, {
+  await seedVariant(sid("post_variants", 503), {
     publicationId: draftPublicationId,
     accountId: twitterAccountId,
     content: "Готовим новый контент-план на следующую неделю.",
@@ -413,7 +421,7 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
   });
 
   await seedVariant(
-    504,
+    sid("post_variants", 504),
     {
       publicationId: publishedPublicationId,
       accountId: telegramAccountId,
@@ -424,7 +432,7 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     { publishedAt, externalUrl: "https://t.me/openpost_main/1" },
   );
 
-  await seedVariant(505, {
+  await seedVariant(sid("post_variants", 505), {
     publicationId: waitingPublicationId,
     accountId: personalTelegramId,
     content: "⏳ Публикация ждёт согласования.",
@@ -435,9 +443,9 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
   // Keep relation seed for viewer account explicit (used for quick manual checks in admin/DB).
   await upsert(
     ProjectModel,
-    { id: 103 },
+    { id: sid("projects", 103) },
     {
-      id: 103,
+      id: sid("projects", 103),
       ownerId: viewerUserId,
       name: "Viewer Sandbox",
       timezone: "Europe/Moscow",
@@ -451,31 +459,5 @@ export async function seedDatabase(appManager: AppManager): Promise<void> {
     }
   );
 
-  await syncPostgresSequences(appManager);
-
   console.log("✅ OpenPost database seeded successfully!");
-}
-
-/**
- * The seed inserts fixed ids (101, 201, …). Postgres does not move a serial's sequence for
- * explicit ids, so the next record created by the app would get id 1, 2, … and collide with the
- * seeded ones on the way up. Each sequence is moved past the largest id in its table.
- */
-async function syncPostgresSequences(appManager: AppManager): Promise<void> {
-  const sequelize = appManager.sequelize;
-  if (sequelize.getDialect() !== "postgres") {
-    return;
-  }
-
-  for (const table of [
-    "projects",
-    "accounts",
-    "rubrics",
-    "publications",
-    "post_variants",
-  ]) {
-    await sequelize.query(
-      `SELECT setval(pg_get_serial_sequence('${table}', 'id'), GREATEST((SELECT COALESCE(MAX(id), 0) FROM ${table}), 1))`,
-    );
-  }
 }

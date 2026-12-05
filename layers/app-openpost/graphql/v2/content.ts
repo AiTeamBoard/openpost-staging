@@ -23,7 +23,7 @@ import { isVariantFormat } from "../../services/formats.js";
 import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
 import { findPostType, postTypeSnapshot } from "../../services/postTypes.js";
 import { notFound, type CreateTaskInput, type PublicationDTO, type RevisionDTO, type TaskContext, type TaskDTO, type UserActor, type VariantDTO } from "../../services/workflow/contracts.js";
-import { iso, num, numOrNull, toEventDTO, toRevisionDTO, toTaskDTO } from "../../services/workflow/dto.js";
+import { iso, toEventDTO, toRevisionDTO, toTaskDTO, idOf, idOrNull } from "../../services/workflow/dto.js";
 import { variantDTOsFor } from "../../services/workflow/WorkflowServiceImpl.js";
 import {
   authed,
@@ -59,26 +59,26 @@ function memo<T>(context: V2Context, key: string, load: () => Promise<T>): Promi
   return cache.get(key) as Promise<T>;
 }
 
-const publicationRow = (context: V2Context, publicationId: number) =>
+const publicationRow = (context: V2Context, publicationId: string) =>
   memo(context, `pub:${publicationId}`, () => PublicationModel.findByPk(publicationId));
 
 function publicationInfo(row: PublicationModel) {
   return {
-    id: num(row.id),
-    projectId: num(row.projectId),
+    id: idOf(row.id),
+    projectId: idOf(row.projectId),
     name: row.name,
-    topicId: numOrNull(row.rubricId),
+    topicId: idOrNull(row.rubricId),
     scheduledAt: iso(row.scheduledAt),
   };
 }
 
 /** One variant through the service (access-checked via its publication). */
-async function variantById(actor: UserActor, variantId: number): Promise<VariantDTO> {
+async function variantById(actor: UserActor, variantId: string): Promise<VariantDTO> {
   const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId"] });
   if (!row) throw notFound("Variant");
   let publication: PublicationDTO;
   try {
-    publication = await wf().getPublication(actor, num(row.publicationId));
+    publication = await wf().getPublication(actor, idOf(row.publicationId));
   } catch {
     throw notFound("Variant");
   }
@@ -150,8 +150,8 @@ export const contentQueries: Record<string, Resolver> = {
       offset,
     });
     const topicId = optId(f.topicId, "topicId");
-    const order: number[] = [];
-    const byPub = new Map<number, VariantDTO[]>();
+    const order: string[] = [];
+    const byPub = new Map<string, VariantDTO[]>();
     // Longest waiting first: the service lists newest first.
     for (const v of [...items].reverse()) {
       if (!byPub.has(v.publicationId)) {
@@ -183,7 +183,7 @@ export const contentQueries: Record<string, Resolver> = {
       offset,
     });
     const items = [];
-    for (const row of rows) items.push(await wf().getPublication(actor, num(row.id)));
+    for (const row of rows) items.push(await wf().getPublication(actor, idOf(row.id)));
     return { items, total: count };
   }),
 
@@ -276,17 +276,17 @@ export const contentQueries: Record<string, Resolver> = {
       const variant = e.variant!;
       const publication = variant.publication!;
       return {
-        id: num(e.id),
-        key: `review:${num(e.id)}`,
+        id: idOf(e.id),
+        key: `review:${idOf(e.id)}`,
         taskId: null,
         taskTitle: null,
         kind: e.action,
         createdAt: iso(e.createdAt)!,
-        projectId: num(publication.projectId),
-        publicationId: num(publication.id),
+        projectId: idOf(publication.projectId),
+        publicationId: idOf(publication.id),
         publicationName: publication.name,
-        variantId: num(variant.id),
-        accountId: numOrNull(variant.accountId),
+        variantId: idOf(variant.id),
+        accountId: idOrNull(variant.accountId),
         accountName: variant.account?.name ?? null,
         socialNetwork: variant.account?.socialNetwork ?? null,
         comment: e.comment ?? null,
@@ -298,7 +298,7 @@ export const contentQueries: Record<string, Resolver> = {
 };
 
 /** Bell items from the task work log: failed tasks and the agent's error reports. */
-async function taskNotifications(kinds: string[], scope: number[] | null, since: Date | null | undefined, limit: number) {
+async function taskNotifications(kinds: string[], scope: string[] | null, since: Date | null | undefined, limit: number) {
   const or: Record<string, unknown>[] = [];
   if (kinds.includes("task_failed")) or.push({ kind: "status", stage: "failed", level: "error" });
   if (kinds.includes("task_error")) or.push({ kind: { [Op.in]: ["progress", "plan"] }, level: "error" });
@@ -307,9 +307,9 @@ async function taskNotifications(kinds: string[], scope: number[] | null, since:
   if (scope) where.projectId = { [Op.in]: scope };
   if (since) where.createdAt = { [Op.gt]: since };
   const logs = await AgentTaskLogModel.findAll({ where, order: [["id", "DESC"]], limit: limit * 2 });
-  const tasks = logs.length ? await AgentTaskModel.findAll({ where: { id: { [Op.in]: [...new Set(logs.map((l) => num(l.taskId)))] } } }) : [];
-  const taskOf = new Map(tasks.map((t) => [num(t.id), t]));
-  const variantIds = [...new Set(tasks.map((t) => numOrNull(t.variantId)).filter((x): x is number => x != null))];
+  const tasks = logs.length ? await AgentTaskModel.findAll({ where: { id: { [Op.in]: [...new Set(logs.map((l) => idOf(l.taskId)))] } } }) : [];
+  const taskOf = new Map(tasks.map((t) => [idOf(t.id), t]));
+  const variantIds = [...new Set(tasks.map((t) => idOrNull(t.variantId)).filter((x): x is string => x != null))];
   const variants = variantIds.length
     ? await PostVariantModel.findAll({
         where: { id: { [Op.in]: variantIds } },
@@ -320,31 +320,31 @@ async function taskNotifications(kinds: string[], scope: number[] | null, since:
         ],
       })
     : [];
-  const variantOf = new Map(variants.map((v) => [num(v.id), v]));
-  const pubIds = [...new Set(tasks.map((t) => numOrNull(t.publicationId)).filter((x): x is number => x != null))];
+  const variantOf = new Map(variants.map((v) => [idOf(v.id), v]));
+  const pubIds = [...new Set(tasks.map((t) => idOrNull(t.publicationId)).filter((x): x is string => x != null))];
   const pubs = pubIds.length ? await PublicationModel.findAll({ where: { id: { [Op.in]: pubIds } }, attributes: ["id", "name"] }) : [];
-  const pubOf = new Map(pubs.map((p) => [num(p.id), p]));
+  const pubOf = new Map(pubs.map((p) => [idOf(p.id), p]));
   const items = [];
   for (const log of logs) {
-    const task = taskOf.get(num(log.taskId));
+    const task = taskOf.get(idOf(log.taskId));
     if (!task) continue;
     const failed = log.kind === "status";
     const question = log.kind === "question";
     if (failed && PUBLISH_TASKS.includes(task.type)) continue;
-    const variant = task.variantId != null ? variantOf.get(num(task.variantId)) : undefined;
-    const publication = variant?.publication ?? (task.publicationId != null ? pubOf.get(num(task.publicationId)) : undefined);
+    const variant = task.variantId != null ? variantOf.get(idOf(task.variantId)) : undefined;
+    const publication = variant?.publication ?? (task.publicationId != null ? pubOf.get(idOf(task.publicationId)) : undefined);
     items.push({
-      id: num(log.id),
-      key: `task:${num(log.id)}`,
-      taskId: num(task.id),
+      id: idOf(log.id),
+      key: `task:${idOf(log.id)}`,
+      taskId: idOf(task.id),
       taskTitle: task.title,
       kind: question ? "task_question" : failed ? "task_failed" : "task_error",
       createdAt: iso(log.createdAt)!,
-      projectId: num(task.projectId),
-      publicationId: publication ? num(publication.id) : null,
+      projectId: idOf(task.projectId),
+      publicationId: publication ? idOf(publication.id) : null,
       publicationName: publication?.name ?? null,
-      variantId: variant ? num(variant.id) : null,
-      accountId: variant ? numOrNull(variant.accountId) : null,
+      variantId: variant ? idOf(variant.id) : null,
+      accountId: variant ? idOrNull(variant.accountId) : null,
       accountName: variant?.account?.name ?? null,
       socialNetwork: variant?.account?.socialNetwork ?? null,
       comment: question ? log.message.replace(/^Вопрос: /, "") : log.message,
@@ -522,18 +522,18 @@ export const contentMutations: Record<string, Resolver> = {
 
 // ---- type field resolvers ------------------------------------------------------------------
 
-async function accountOf(accountId: number | null) {
+async function accountOf(accountId: string | null) {
   if (accountId == null) return null;
   const row = await AccountModel.findByPk(accountId, { attributes: { exclude: ["credentials"] } });
   return row ? accountDTO(row) : null;
 }
 
-async function mediaOf(mediaIds: number[], projectId?: number) {
+async function mediaOf(mediaIds: string[], projectId?: string) {
   if (!mediaIds.length) return [];
   const rows = await MediaFileModel.findAll({
     where: { id: { [Op.in]: mediaIds }, ...(projectId != null ? { projectId } : {}) },
   });
-  const byId = new Map(rows.map((r) => [num(r.id), r]));
+  const byId = new Map(rows.map((r) => [idOf(r.id), r]));
   return mediaIds.map((m) => byId.get(m)).filter((r): r is MediaFileModel => !!r).map(toMediaDTO);
 }
 
@@ -550,7 +550,7 @@ export const contentTypes: Record<string, Record<string, Resolver>> = {
   },
 
   TaskQuestion: {
-    task: authed(async (_actor, _args, q: { taskId: number }) => {
+    task: authed(async (_actor, _args, q: { taskId: string }) => {
       const row = await AgentTaskModel.findByPk(q.taskId);
       return row ? toTaskDTO(row) : null;
     }),
@@ -568,7 +568,7 @@ export const contentTypes: Record<string, Record<string, Resolver>> = {
       return rows.map(accountDTO);
     }),
     publication: authed(async (actor, _args, c: TaskContext) => {
-      const publicationId = c.task.publicationId ?? c.variant?.publicationId ?? numOrNull(c.task.result?.publicationId);
+      const publicationId = c.task.publicationId ?? c.variant?.publicationId ?? idOrNull(c.task.result?.publicationId);
       return publicationId == null ? null : wf().getPublication(actor, publicationId);
     }),
     log: authed((actor, args, c: TaskContext) => wf().listTaskLog(actor, c.task.id, { limit: typeof args.limit === "number" ? args.limit : 500 })),
@@ -602,7 +602,7 @@ export const contentTypes: Record<string, Record<string, Resolver>> = {
     ),
     media: authed(async (_actor, _args, v: VariantDTO, context) => {
       const row = await publicationRow(context, v.publicationId);
-      return mediaOf(v.mediaIds, row ? num(row.projectId) : undefined);
+      return mediaOf(v.mediaIds, row ? idOf(row.projectId) : undefined);
     }),
     currentRevision: authed(async (_actor, _args, v: VariantDTO) => {
       if (v.currentRevisionId == null) return null;

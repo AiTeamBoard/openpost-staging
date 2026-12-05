@@ -57,11 +57,28 @@ export function avMetaOf(metadata: unknown): AvMeta | null {
   return av && typeof av === "object" ? (av as AvMeta) : null;
 }
 
+/**
+ * The folder name of a row's derived files: its id, or for rows from before uuids the former number
+ * (`metadata.derivedKey`, set by migration v18 — the files were not moved).
+ */
+export function derivedKeyOf(mediaId: string, metadata: unknown): string {
+  let m = metadata;
+  if (typeof m === "string") {
+    try {
+      m = JSON.parse(m);
+    } catch {
+      m = null;
+    }
+  }
+  const key = (m as { derivedKey?: unknown } | null)?.derivedKey;
+  return typeof key === "string" && /^[0-9]+$/.test(key) ? key : mediaId;
+}
+
 /** Derived files of a media row: relative to MEDIA_ROOT. */
-export const derivedDir = (mediaId: number) => `.derived/${mediaId}`;
-const storyboardPath = (mediaId: number) => `${derivedDir(mediaId)}/storyboard.jpg`;
-const proxyPath = (mediaId: number) => `${derivedDir(mediaId)}/preview.mp4`;
-const framePath = (mediaId: number, ms: number, width: number) => `${derivedDir(mediaId)}/frames/${ms}_${width}.jpg`;
+export const derivedDir = (key: string) => `.derived/${key}`;
+const storyboardPath = (key: string) => `${derivedDir(key)}/storyboard.jpg`;
+const proxyPath = (key: string) => `${derivedDir(key)}/preview.mp4`;
+const framePath = (key: string, ms: number, width: number) => `${derivedDir(key)}/frames/${ms}_${width}.jpg`;
 
 export const FRAME_WIDTHS = [160, 320, 640, 1280] as const;
 
@@ -69,21 +86,21 @@ const exists = (file: string) => access(file).then(() => true, () => false);
 
 export interface VideoProcessor {
   /** Queue a media row for processing (no-op for images / other / remote storage). */
-  enqueue(mediaId: number): void;
+  enqueue(mediaId: string): void;
   /** Queue every ready video/audio row not processed yet or failed before (e.g. no ffmpeg then); returns how many. */
   sweep(): Promise<number>;
   /** Wait until the queue is empty (tests). */
   idle(): Promise<void>;
   /** Process one row now (tests and the queue). */
-  process(mediaId: number): Promise<AvMeta | null>;
+  process(mediaId: string): Promise<AvMeta | null>;
   /** Absolute path of a cached JPEG frame at `atSec`, cut on first request. */
-  frameFile(mediaId: number, atSec: number, width?: number): Promise<string>;
+  frameFile(mediaId: string, atSec: number, width?: number): Promise<string>;
   /** Absolute path of the storyboard sprite, or null when there is none (yet). */
-  storyboardFile(mediaId: number): Promise<string | null>;
+  storyboardFile(mediaId: string): Promise<string | null>;
   /** Absolute path of the light playback copy, or null when there is none (yet). */
-  proxyFile(mediaId: number): Promise<string | null>;
-  /** Remove the derived files of a deleted media row. */
-  removeDerived(mediaId: number): Promise<void>;
+  proxyFile(mediaId: string): Promise<string | null>;
+  /** Remove the derived files of a deleted media row (`key`: derivedKeyOf, taken before the row was gone). */
+  removeDerived(key: string): Promise<void>;
 }
 
 export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => Date; log?: (msg: string, err?: unknown) => void }): VideoProcessor {
@@ -92,8 +109,8 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
   const log = deps.log ?? ((msg: string, err?: unknown) => console.warn(`[openpost/video] ${msg}`, err ?? ""));
   const enabled = () => process.env.VIDEO_PROCESSING !== "off" && typeof storage.localPath === "function";
 
-  const queue: number[] = [];
-  const queued = new Set<number>();
+  const queue: string[] = [];
+  const queued = new Set<string>();
   let running: Promise<void> | null = null;
 
   /** Small semaphore so a burst of frame requests doesn't start dozens of ffmpeg processes. */
@@ -114,25 +131,28 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
 
   const local = (storagePath: string) => storage.localPath!(storagePath);
 
-  async function writeMeta(mediaId: number, av: AvMeta, extra: Record<string, unknown> = {}) {
+  const keyOf = async (mediaId: string) => derivedKeyOf(mediaId, (await MediaFileModel.findByPk(mediaId, { attributes: ["id", "metadata"] }))?.metadata);
+
+  async function writeMeta(mediaId: string, av: AvMeta, extra: Record<string, unknown> = {}) {
     const row = await MediaFileModel.findByPk(mediaId);
     if (!row) return;
     const metadata = { ...((typeof row.metadata === "object" && row.metadata) || {}), av };
     await row.update({ metadata, ...extra });
   }
 
-  async function processOne(mediaId: number): Promise<AvMeta | null> {
+  async function processOne(mediaId: string): Promise<AvMeta | null> {
     if (!enabled()) return null;
     const row = await MediaFileModel.findByPk(mediaId);
     if (!row || row.status !== "ready" || !row.storagePath || (row.kind !== "video" && row.kind !== "audio")) return null;
     const file = local(row.storagePath);
+    const key = derivedKeyOf(mediaId, row.metadata);
     await writeMeta(mediaId, { status: "running", version: AV_META_VERSION });
     try {
       const info = await probe(file);
       let board: StoryboardInfo | null = null;
       if (info.hasVideo && info.durationSec > 0) {
         board = storyboardLayout(info.durationSec, info.width, info.height);
-        const out = local(storyboardPath(mediaId));
+        const out = local(storyboardPath(key));
         await mkdir(path.dirname(out), { recursive: true });
         try {
           await storyboard(file, out, board);
@@ -164,7 +184,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
       // The review can start now (with the original); the light copy follows.
       await writeMeta(mediaId, av, extra);
       if (wantProxy) {
-        const out = local(proxyPath(mediaId));
+        const out = local(proxyPath(key));
         try {
           const size = await proxy(file, out, info);
           av.proxy = { status: "ready", ...size, size: (await stat(out)).size };
@@ -203,7 +223,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
     });
   }
 
-  async function loadForFrame(mediaId: number) {
+  async function loadForFrame(mediaId: string) {
     const row = await MediaFileModel.findByPk(mediaId, { attributes: ["id", "kind", "status", "storagePath", "metadata"] });
     if (!row || row.status !== "ready" || !row.storagePath) throw new WorkflowError("NOT_FOUND", "Media not found");
     if (row.kind !== "video") throw new WorkflowError("VALIDATION", "Frames exist only for videos");
@@ -232,7 +252,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
         // Failed ones are retried on every start: the usual cause is a missing ffmpeg, fixed by installing it.
         // …and a copy that was still being built when the server stopped.
         if (av && av.version === AV_META_VERSION && av.status === "done" && av.proxy?.status !== "building") continue;
-        this.enqueue(Number(row.id));
+        this.enqueue(String(row.id));
         n += 1;
       }
       return n;
@@ -252,7 +272,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
       // The last frame starts a bit before the end; asking past it yields no picture.
       if (duration && duration > 0) t = Math.min(t, Math.max(0, duration - 0.05));
       const ms = Math.round(t * 1000);
-      const rel = framePath(mediaId, ms, w);
+      const rel = framePath(derivedKeyOf(mediaId, row.metadata), ms, w);
       const out = local(rel);
       if (await exists(out)) return out;
       const pending = frameInFlight.get(rel);
@@ -269,19 +289,19 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
 
     async storyboardFile(mediaId) {
       if (!enabled()) return null;
-      const out = local(storyboardPath(mediaId));
+      const out = local(storyboardPath(await keyOf(mediaId)));
       return (await exists(out)) ? out : null;
     },
 
     async proxyFile(mediaId) {
       if (!enabled()) return null;
-      const out = local(proxyPath(mediaId));
+      const out = local(proxyPath(await keyOf(mediaId)));
       return (await exists(out)) ? out : null;
     },
 
-    async removeDerived(mediaId) {
+    async removeDerived(key) {
       if (!enabled()) return;
-      await rm(local(derivedDir(mediaId)), { recursive: true, force: true });
+      await rm(local(derivedDir(key)), { recursive: true, force: true });
     },
   };
 }

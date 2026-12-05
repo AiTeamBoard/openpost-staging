@@ -1,5 +1,5 @@
 import * as React from "react";
-import { setUrlModels, setUrlParams, urlId } from "@/v2/url";
+import { asId, setUrlModels, setUrlParams, urlId } from "@/v2/url";
 import { Bot, Check, History as HistoryIcon, Loader2, RotateCcw, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -12,9 +12,9 @@ import { NativeSelect, previewAccount, previewMediaList } from "./ui";
 export interface HistoryPanelProps {
   variant: GVariantFull;
   account: GAccount | null;
-  mediaById: Record<number, GMedia>;
-  userNames?: Record<number, string>;
-  workerNames?: Record<number, string>;
+  mediaById: Record<string, GMedia>;
+  userNames?: Record<string, string>;
+  workerNames?: Record<string, string>;
   /** «Вернуть эту версию»: a new revision with this revision's content. Omit to hide the button. */
   onRestore?: (rev: GRevision) => Promise<void>;
   /** Wide layout (own route): list | diff+preview side by side. */
@@ -25,8 +25,8 @@ export interface HistoryPanelProps {
 export function HistoryPanel({ variant, account, mediaById, userNames, workerNames, onRestore, wide }: HistoryPanelProps) {
   const revisions = React.useMemo(() => [...variant.revisions].sort((a, b) => a.number - b.number), [variant.revisions]);
   const currentId = variant.currentRevisionId ?? revisions[revisions.length - 1]?.id ?? null;
-  const [afterId, setAfterId] = React.useState<number | null>(() => urlId("revision") ?? currentId);
-  const [beforeId, setBeforeId] = React.useState<number | null>(() => Number(new URLSearchParams(window.location.search).get("base")) || null);
+  const [afterId, setAfterId] = React.useState<string | null>(() => urlId("revision") ?? currentId);
+  const [beforeId, setBeforeId] = React.useState<string | null>(() => asId(new URLSearchParams(window.location.search).get("base")));
   const [restoring, setRestoring] = React.useState(false);
   const [restoreError, setRestoreError] = React.useState<string | null>(null);
 
@@ -54,7 +54,7 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
   const showApprovedDiff = !!approved && !!current && approved.id !== current.id;
 
   const allMedia = React.useMemo(() => {
-    const map: Record<number, PreviewMedia> = {};
+    const map: Record<string, PreviewMedia> = {};
     for (const m of Object.values(mediaById)) map[m.id] = toPreviewMedia(m);
     for (const r of revisions) for (const m of r.media) map[m.id] = toPreviewMedia(m);
     return map;
@@ -122,7 +122,7 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
         <NativeSelect
           aria-label="Ревизия «до»"
           value={before ? String(before.id) : ""}
-          onChange={(e) => setBeforeId(e.target.value ? Number(e.target.value) : null)}
+          onChange={(e) => setBeforeId(e.target.value ? e.target.value : null)}
           className="h-8"
         >
           {defaultBefore === null && <option value="">— (первая ревизия)</option>}
@@ -135,7 +135,7 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
             ))}
         </NativeSelect>
         <span className="text-muted-foreground">→</span>
-        <NativeSelect aria-label="Ревизия «после»" value={String(after.id)} onChange={(e) => setAfterId(Number(e.target.value))} className="h-8">
+        <NativeSelect aria-label="Ревизия «после»" value={String(after.id)} onChange={(e) => setAfterId(e.target.value)} className="h-8">
           {revisions.map((r) => (
             <option key={r.id} value={r.id}>
               Ревизия {r.number}

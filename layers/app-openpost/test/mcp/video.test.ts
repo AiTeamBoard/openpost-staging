@@ -22,8 +22,8 @@ describe("OpenPost MCP video tools", () => {
   let server: McpServer;
   let agent: IMcpCaller;
   let user: UserActor;
-  let projectId: number;
-  let accountId: number;
+  let projectId: string;
+  let accountId: string;
 
   beforeAll(async () => {
     db = await createTestDb();
@@ -41,10 +41,10 @@ describe("OpenPost MCP video tools", () => {
     server = serverWithTools();
     const ownerId = await db.fixtures.user();
     user = { type: "user", userId: ownerId, isAdmin: false };
-    projectId = Number((await db.fixtures.project(ownerId)).id);
-    accountId = Number((await AccountModel.create({ projectId, name: "Shorts", socialNetwork: "youtube", category: "social", credentials: {} })).id);
+    projectId = String((await db.fixtures.project(ownerId)).id);
+    accountId = String((await AccountModel.create({ projectId, name: "Shorts", socialNetwork: "youtube", category: "social", credentials: {} })).id);
     const worker = await AgentWorkerModel.create({ ownerId, name: "bot", keyPrefix: "opw_t", keyHash: randomUUID() });
-    const actor: AgentActor = { type: "agent", workerId: Number(worker.id), ownerId, allowedProjectIds: [] };
+    const actor: AgentActor = { type: "agent", workerId: String(worker.id), ownerId, allowedProjectIds: [] };
     agent = callerOfAgent(actor);
   });
   afterAll(async () => {
@@ -53,7 +53,7 @@ describe("OpenPost MCP video tools", () => {
   });
 
   const video = async (name: string, av?: Record<string, unknown>) =>
-    Number(
+    String(
       (
         await MediaFileModel.create({
           projectId,
@@ -141,7 +141,7 @@ describe("OpenPost MCP video tools", () => {
 
   it("picture review: marks (spot, area, background, text) → revise task → agent redraws, answers, submits", async () => {
     const image = async (name: string) =>
-      Number(
+      String(
         (
           await MediaFileModel.create({
             projectId,

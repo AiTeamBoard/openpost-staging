@@ -255,13 +255,13 @@ export function AccountMultiSelect({
   emptyHint,
 }: {
   groups: AccountGroupRow[];
-  value: number[];
-  onChange: (ids: number[]) => void;
+  value: string[];
+  onChange: (ids: string[]) => void;
   emptyHint?: React.ReactNode;
 }) {
   const nonEmpty = groups.filter((g) => g.accounts.length > 0);
   if (nonEmpty.length === 0) return <p className="text-sm text-muted-foreground">{emptyHint ?? "В проекте нет площадок"}</p>;
-  const toggle = (id: number) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   return (
     <div className="space-y-3">
       {nonEmpty.map((g) => (

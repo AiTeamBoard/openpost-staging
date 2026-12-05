@@ -35,10 +35,10 @@ import { Timeline, type Selection, type TimelineNote } from "./Timeline";
 
 export interface VideoReviewProps {
   variant: GVariantFull;
-  projectId: number;
+  projectId: string;
   network: string;
-  userNames: Record<number, string>;
-  workerNames: Record<number, string>;
+  userNames: Record<string, string>;
+  workerNames: Record<string, string>;
   /** `?t=` from the link. */
   initialTime?: number | null;
   /** Refetch the publication after a change. */
@@ -48,7 +48,7 @@ export interface VideoReviewProps {
   /** Inside the approval queue: smaller player, terser controls, so the decision bar stays in view. */
   compact?: boolean;
   /** Open this video (its revision) — the «Правки» button on a preview. */
-  focusMediaId?: number | null;
+  focusMediaId?: string | null;
   /** «Отправить правки агенту» (= На доработку with the open edits); absent → the button is hidden. */
   onSendEdits?: (comment: string) => Promise<void>;
   /** Why the edits can't be sent now (variant not waiting for review). */
@@ -82,12 +82,12 @@ export function VideoReview({
 }: VideoReviewProps) {
   const revisions = React.useMemo(() => variant.revisions.filter((r) => videosOf(r).length > 0), [variant.revisions]);
   const currentId = variant.currentRevisionId;
-  const [viewRevId, setViewRevId] = React.useState<number | null>(() => {
+  const [viewRevId, setViewRevId] = React.useState<string | null>(() => {
     const linked = urlId("revision");
     if (revisions.some((r) => r.id === linked)) return linked;
     return revisions.some((r) => r.id === currentId) ? currentId : (revisions.at(-1)?.id ?? null);
   });
-  const [compareRevId, setCompareRevId] = React.useState<number | null>(null);
+  const [compareRevId, setCompareRevId] = React.useState<string | null>(null);
   const [videoIdx, setVideoIdx] = React.useState(0);
 
   // A new revision arrived while looking at the latest one → follow it.
@@ -132,10 +132,10 @@ export function VideoReview({
   const [showZones, setShowZones] = React.useState(false);
   const [showInserts, setShowInserts] = React.useState(true);
   const [selection, setSelection] = React.useState<Selection | null>(null);
-  const [selectedId, setSelectedId] = React.useState<number | null>(null);
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState<NoteDraft | null>(null);
-  const [dragProps, setDragProps] = React.useState<Record<number, VideoNoteProps>>({});
-  const [waveforms, setWaveforms] = React.useState<Record<number, GWaveform>>({});
+  const [dragProps, setDragProps] = React.useState<Record<string, VideoNoteProps>>({});
+  const [waveforms, setWaveforms] = React.useState<Record<string, GWaveform>>({});
   const [panelWidth, setPanelWidth] = usePanelWidth(compact ? 320 : 380);
   // lg and up: fixed width; below, the panel stacks above the player at full width.
   const panelStyle = { "--panel-w": `${panelWidth}px` } as React.CSSProperties;
@@ -437,11 +437,11 @@ export function VideoReview({
 
   const onOverlayMove = (key: string, props: VideoNoteProps) => {
     if (key === "draft") setDraft((d) => (d ? { ...d, props } : d));
-    else setDragProps((m) => ({ ...m, [Number(key)]: props }));
+    else setDragProps((m) => ({ ...m, [key]: props }));
   };
   const onOverlayCommit = (key: string, props: VideoNoteProps) => {
     if (key === "draft") return;
-    const id = Number(key);
+    const id = key;
     void guard(() => videoNoteMutations.update(id, { props }))
       .catch(() => undefined)
       .finally(() => setDragProps((m) => {
@@ -596,7 +596,7 @@ export function VideoReview({
         {header}
         <label className="ml-2 flex items-center gap-1.5 text-xs">
           Версия
-          <NativeSelect className="h-8 text-xs" value={viewRev.id} onChange={(e) => { setViewRevId(Number(e.target.value)); setVideoIdx(0); setDraft(null); }}>
+          <NativeSelect className="h-8 text-xs" value={viewRev.id} onChange={(e) => { setViewRevId(e.target.value); setVideoIdx(0); setDraft(null); }}>
             {[...revisions].reverse().map((r) => (
               <option key={r.id} value={r.id}>
                 {revLabel(r)}
@@ -607,7 +607,7 @@ export function VideoReview({
         {revisions.length > 1 && (
           <label className="flex items-center gap-1.5 text-xs">
             сравнить с
-            <NativeSelect className="h-8 text-xs" value={compareRevId ?? ""} onChange={(e) => setCompareRevId(e.target.value ? Number(e.target.value) : null)}>
+            <NativeSelect className="h-8 text-xs" value={compareRevId ?? ""} onChange={(e) => setCompareRevId(e.target.value ? e.target.value : null)}>
               <option value="">—</option>
               {[...revisions].reverse().filter((r) => r.id !== viewRev.id).map((r) => (
                 <option key={r.id} value={r.id}>
@@ -709,7 +709,7 @@ export function VideoReview({
                 overlays={overlays}
                 zones={platform?.zones ?? []}
                 showZones={showZones}
-                onSelect={(key) => key !== "draft" && setSelectedId(Number(key))}
+                onSelect={(key) => key !== "draft" && setSelectedId(key)}
                 onMove={onOverlayMove}
                 onCommit={onOverlayCommit}
                 onPictureClick={(x, y) => {
@@ -867,7 +867,7 @@ export function VideoReview({
         notes={timelineNotes}
         selection={selection}
         onSelection={setSelection}
-        onSelectNote={(key) => (key === "draft" ? undefined : setSelectedId(Number(key)))}
+        onSelectNote={(key) => (key === "draft" ? undefined : setSelectedId(key))}
         onNoteTime={onNoteTime}
         onSceneNote={
           canEdit

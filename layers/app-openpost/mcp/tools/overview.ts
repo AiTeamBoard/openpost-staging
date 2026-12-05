@@ -1,7 +1,7 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { VARIANT_STATUSES } from "../../models/enums.js";
 import type { Actor, PublicationDTO, VariantFilter } from "../../services/workflow/contracts.js";
-import { bool, defineTool, enumList, idSchema, int, paging, pagingSchema, service, type Params } from "../util.js";
+import { bool, defineTool, enumList, idSchema, paging, pagingSchema, service, type Params, uuid } from "../util.js";
 
 /** Read-only overview of posts across projects, plus the workflow guide for agents. */
 
@@ -24,16 +24,16 @@ const filterSchema = {
 function filterOf(p: Params): VariantFilter {
   const { limit, offset } = paging(p);
   return {
-    projectId: int(p, "projectId") ?? undefined,
+    projectId: uuid(p, "projectId") ?? undefined,
     status: enumList(p, "status", VARIANT_STATUSES),
-    accountId: int(p, "accountId") ?? undefined,
+    accountId: uuid(p, "accountId") ?? undefined,
     needsHuman: bool(p, "needsHuman"),
     limit,
     offset,
   };
 }
 
-async function publicationsOf(actor: Actor, publicationIds: number[]): Promise<PublicationDTO[]> {
+async function publicationsOf(actor: Actor, publicationIds: string[]): Promise<PublicationDTO[]> {
   const workflow = service("workflow");
   return Promise.all(publicationIds.map((id) => workflow.getPublication(actor, id)));
 }
@@ -166,7 +166,7 @@ export const overviewTools: IMcpTool[] = [
     inputSchema: { type: "object", properties: filterSchema, additionalProperties: false },
     async handler(p, actor) {
       const { items, total } = await service("workflow").listVariants(actor, filterOf(p));
-      const matching = new Map<number, number[]>();
+      const matching = new Map<string, string[]>();
       for (const variant of items) {
         const ids = matching.get(variant.publicationId) ?? [];
         ids.push(variant.id);

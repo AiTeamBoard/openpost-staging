@@ -1,3 +1,4 @@
+import { ID_PATTERN, parseId } from "../models/ids.js";
 import { McpToolError, type IMcpContext, type IMcpTool } from "@nodeknit/app-mcp";
 import { getServices, type OpenPostServices } from "../services/registry.js";
 import { WorkflowError, type Actor } from "../services/workflow/contracts.js";
@@ -112,13 +113,27 @@ export function oneOf<T extends string>(p: Params, key: string, allowed: readonl
   return value as T;
 }
 
-export function intList(p: Params, key: string): number[] | undefined {
+export function idList(p: Params, key: string): string[] | undefined {
   const value = p[key];
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw invalid(`${key} must be an array of ids`);
-  const ids = value.map((item) => Number(item));
-  if (ids.some((id) => !Number.isInteger(id) || id <= 0)) throw invalid(`${key} must contain positive integer ids`);
-  return [...new Set(ids)];
+  const ids = value.map(parseId);
+  if (ids.some((id) => !id)) throw invalid(`${key} must contain ids (uuid)`);
+  return [...new Set(ids as string[])];
+}
+
+/** An id of an OpenPost row (uuid). Only users keep numbers (`int`). */
+export function uuid(p: Params, key: string, opts: { required: true }): string;
+export function uuid(p: Params, key: string, opts?: { required?: false; nullable?: boolean }): string | null | undefined;
+export function uuid(p: Params, key: string, opts: { required?: boolean; nullable?: boolean } = {}): string | null | undefined {
+  const value = p[key];
+  if (value === undefined || (value === null && opts.nullable)) {
+    if (opts.required) throw invalid(`${key} is required`);
+    return value as null | undefined;
+  }
+  const parsed = parseId(value);
+  if (!parsed) throw invalid(`${key} must be an id (uuid)`);
+  return parsed;
 }
 
 export function enumList<T extends string>(p: Params, key: string, allowed: readonly T[]): T[] | undefined {
@@ -166,7 +181,8 @@ export function paging(p: Params): { limit: number; offset: number } {
 
 // ---- schema fragments ---------------------------------------------------------------------
 
-export const idSchema = (what: string) => ({ type: "integer", minimum: 1, description: `${what} id.` });
+export const idItemSchema = { type: "string", format: "uuid", pattern: ID_PATTERN };
+export const idSchema = (what: string) => ({ ...idItemSchema, description: `${what} id.` });
 export const pagingSchema = {
   limit: { type: "integer", minimum: 1, maximum: 500, default: 100, description: "Max items to return (≤ 500)." },
   offset: { type: "integer", minimum: 0, default: 0, description: "Items to skip, for paging." },

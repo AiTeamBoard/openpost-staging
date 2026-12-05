@@ -1,4 +1,5 @@
-import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import type { TaskStatus, TaskType } from "./enums.js";
 import { AgentWorkerModel } from "./AgentWorker.js";
 import { ContentPlanModel } from "./ContentPlan.js";
@@ -14,13 +15,13 @@ import { PublicationModel } from "./Publication.js";
 @Table({ tableName: "agent_tasks", timestamps: true, underscored: true })
 export class AgentTaskModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ProjectModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   @Column({ type: DataType.STRING(32), allowNull: false })
   declare type: TaskType;
@@ -38,21 +39,21 @@ export class AgentTaskModel extends Model {
   declare instructions: string | null;
 
   @ForeignKey(() => ContentPlanModel)
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "plan_id" })
-  declare planId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "plan_id" })
+  declare planId: string | null;
 
   @ForeignKey(() => PublicationModel)
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "publication_id" })
-  declare publicationId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "publication_id" })
+  declare publicationId: string | null;
 
   @ForeignKey(() => PostVariantModel)
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "variant_id" })
-  declare variantId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "variant_id" })
+  declare variantId: string | null;
 
   /** Target accounts for generate; one account for revise/publish. */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "account_ids" })
-  declare accountIds: number[];
+  declare accountIds: string[];
 
   /** Snapshot at creation (plan, topic, formats, project prompt…). */
   @Default({})
@@ -64,12 +65,12 @@ export class AgentTaskModel extends Model {
   declare runAt: Date;
 
   @ForeignKey(() => AgentWorkerModel)
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "worker_id" })
-  declare workerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "worker_id" })
+  declare workerId: string | null;
 
   /** If set, only this worker may claim it (reassign). */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "assigned_worker_id" })
-  declare assignedWorkerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "assigned_worker_id" })
+  declare assignedWorkerId: string | null;
 
   @Column({ type: DataType.DATE, allowNull: true, field: "claimed_at" })
   declare claimedAt: Date | null;
@@ -101,8 +102,8 @@ export class AgentTaskModel extends Model {
   @Column({ type: DataType.INTEGER, allowNull: true, field: "created_by_user_id" })
   declare createdByUserId: number | null;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "created_by_worker_id" })
-  declare createdByWorkerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "created_by_worker_id" })
+  declare createdByWorkerId: string | null;
 
   @Column({ type: DataType.DATE, allowNull: true, field: "finished_at" })
   declare finishedAt: Date | null;

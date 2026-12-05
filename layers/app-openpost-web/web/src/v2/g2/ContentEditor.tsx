@@ -1,4 +1,5 @@
 import * as React from "react";
+import { shortId } from "@/v2/format";
 import { ChevronLeft, ChevronRight, FolderOpen, Loader2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,18 +16,18 @@ import { previewMediaList } from "./ui";
 export interface DraftContent {
   title: string;
   content: string;
-  mediaIds: number[];
+  mediaIds: string[];
 }
 
 export interface ContentEditorProps {
   idPrefix: string;
-  projectId: number;
+  projectId: string;
   network: string;
   /** post (default) | short | video | story | video_note: limits and field names. */
   format?: VariantFormat;
   value: DraftContent;
   onChange: (patch: Partial<DraftContent>) => void;
-  mediaById: Record<number, GMedia>;
+  mediaById: Record<string, GMedia>;
   /** New media objects learned from the library / uploads (for thumbnails and previews). */
   onKnownMedia: (media: GMedia[]) => void;
   readOnly?: boolean;
@@ -169,7 +170,7 @@ export function ContentEditor({
                   {m ? (
                     <MediaThumb media={toPreviewMedia(m)} index={idx} className="h-20 w-20 rounded-md border" />
                   ) : (
-                    <span className="flex h-20 w-20 items-center justify-center rounded-md border bg-muted text-xs">#{id}</span>
+                    <span className="flex h-20 w-20 items-center justify-center rounded-md border bg-muted text-xs">#{shortId(id)}</span>
                   )}
                   {!readOnly && (
                     <div className="absolute inset-x-0 bottom-0 flex justify-between bg-black/50 p-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
@@ -180,7 +181,7 @@ export function ContentEditor({
                         type="button"
                         className="rounded p-0.5 text-white"
                         onClick={() => onChange({ mediaIds: value.mediaIds.filter((_, i) => i !== idx) })}
-                        aria-label={`Открепить ${m?.name ?? `#${id}`}`}
+                        aria-label={`Открепить ${m?.name ?? `#${shortId(id)}`}`}
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>

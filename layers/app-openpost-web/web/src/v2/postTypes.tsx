@@ -27,11 +27,11 @@ import { ConfirmDialog, Field, FormError } from "@/v2/g1/ui";
 // ---- data --------------------------------------------------------------------------------
 
 export interface PostTypeRow {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
   description: string | null;
-  accountIds: number[];
+  accountIds: string[];
   isDefault: boolean;
 }
 
@@ -39,7 +39,7 @@ export const POST_TYPE_FIELDS = `id projectId name description accountIds isDefa
 
 /** The minimum a platform chip needs (GAccount, AccountRow and friends all fit). */
 export interface ChoiceAccount {
-  id: number;
+  id: string;
   name: string;
   socialNetwork: string;
   category: string;
@@ -47,16 +47,16 @@ export interface ChoiceAccount {
   language?: string | null;
   publishMode?: string | null;
   formats?: string[] | null;
-  audience?: { id: number; name: string; language: string | null } | null;
+  audience?: { id: string; name: string; language: string | null } | null;
 }
 
-const CHOICES_QUERY = `query PostTypeChoices($projectId: Int!) {
+const CHOICES_QUERY = `query PostTypeChoices($projectId: ID!) {
   postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
   accounts(projectId: $projectId) { id name socialNetwork category isActive language publishMode formats audience { id name language } }
 }`;
 
 /** Post types + the project's accounts for PlatformChooser. */
-export function usePlatformChoices(projectId: number) {
+export function usePlatformChoices(projectId: string) {
   const q = useGql<{ postTypes: PostTypeRow[]; accounts: ChoiceAccount[] }>(CHOICES_QUERY, { projectId }, [projectId]);
   return {
     postTypes: q.data?.postTypes ?? [],
@@ -72,7 +72,7 @@ export function defaultPostType(types: PostTypeRow[]): PostTypeRow | null {
 }
 
 /** The type's platforms that can take new posts (deleted and switched-off ones dropped). */
-export function typeAccountIds(type: PostTypeRow, accounts: ChoiceAccount[], opts: { activeOnly?: boolean } = {}): number[] {
+export function typeAccountIds(type: PostTypeRow, accounts: ChoiceAccount[], opts: { activeOnly?: boolean } = {}): string[] {
   const byId = new Map(accounts.map((a) => [a.id, a]));
   return type.accountIds.filter((id) => byId.has(id) && (!opts.activeOnly || byId.get(id)!.isActive !== false));
 }
@@ -115,7 +115,7 @@ function PlatformChip({ account, on, onClick, muted }: { account: ChoiceAccount;
   );
 }
 
-function GroupedChips({ accounts, value, onToggle }: { accounts: ChoiceAccount[]; value: number[]; onToggle: (id: number) => void }) {
+function GroupedChips({ accounts, value, onToggle }: { accounts: ChoiceAccount[]; value: string[]; onToggle: (id: string) => void }) {
   const byAudience = audienceGroups(accounts);
   if (byAudience) {
     return (
@@ -155,7 +155,7 @@ function GroupedChips({ accounts, value, onToggle }: { accounts: ChoiceAccount[]
 
 // ---- audience & prototype ----------------------------------------------------------------
 
-export const inAudience = <T extends Pick<ChoiceAccount, "audience">>(accounts: T[], audienceId: number | null): T[] =>
+export const inAudience = <T extends Pick<ChoiceAccount, "audience">>(accounts: T[], audienceId: string | null): T[] =>
   audienceId == null ? accounts : accounts.filter((a) => a.audience?.id === audienceId);
 
 /** «Аудитория: Все · …» over a platform list; nothing when no platform has an audience. */
@@ -165,12 +165,12 @@ export function AudienceFilter({
   onChange,
 }: {
   accounts: Array<Pick<ChoiceAccount, "audience">>;
-  value: number | null;
-  onChange: (audienceId: number | null) => void;
+  value: string | null;
+  onChange: (audienceId: string | null) => void;
 }) {
   const audiences = [...new Map(accounts.flatMap((a) => (a.audience ? [[a.audience.id, a.audience] as const] : []))).values()];
   if (!audiences.length) return null;
-  const options = [{ id: null as number | null, label: "Все" }, ...audiences.map((a) => ({ id: a.id as number | null, label: audienceLabel(a) }))];
+  const options = [{ id: null as string | null, label: "Все" }, ...audiences.map((a) => ({ id: a.id as string | null, label: audienceLabel(a) }))];
   return (
     <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Аудитория">
       <span className="mr-1 text-xs font-medium text-muted-foreground">Аудитория</span>
@@ -197,7 +197,7 @@ export function AudienceFilter({
 }
 
 /** The prototype among the selected platforms: the picked one, else the first; null with fewer than two. */
-export function prototypeInput(prototypeId: number | null, selected: number[], accounts: ChoiceAccount[]): number | null {
+export function prototypeInput(prototypeId: string | null, selected: string[], accounts: ChoiceAccount[]): string | null {
   const options = accounts.filter((a) => selected.includes(a.id) && a.publishMode !== "human");
   if (options.length < 2) return null;
   return (options.find((a) => a.id === prototypeId) ?? options[0]).id;
@@ -211,9 +211,9 @@ export function PrototypeSelect({
   onChange,
 }: {
   accounts: ChoiceAccount[];
-  selected: number[];
-  value: number | null;
-  onChange: (accountId: number | null) => void;
+  selected: string[];
+  value: string | null;
+  onChange: (accountId: string | null) => void;
 }) {
   const id = React.useId();
   const current = prototypeInput(value, selected, accounts);
@@ -228,7 +228,7 @@ export function PrototypeSelect({
         <select
           id={id}
           value={current}
-          onChange={(e) => onChange(Number(e.target.value))}
+          onChange={(e) => onChange(e.target.value)}
           className="h-8 max-w-full rounded-md border border-input bg-background px-2 text-sm"
         >
           {options.map((a) => (
@@ -248,14 +248,14 @@ export function PrototypeSelect({
 // ---- chooser -----------------------------------------------------------------------------
 
 export interface PlatformChooserProps {
-  projectId: number;
+  projectId: string;
   postTypes: PostTypeRow[];
   accounts: ChoiceAccount[];
   /** null = «Свой набор». */
-  postTypeId: number | null;
+  postTypeId: string | null;
   /** Selected account ids. */
-  value: number[];
-  onChange: (next: { postTypeId: number | null; accountIds: number[] }) => void;
+  value: string[];
+  onChange: (next: { postTypeId: string | null; accountIds: string[] }) => void;
   /** Content plans follow the type: only its own platforms can be switched off, no extra ones. */
   typeOnly?: boolean;
   /** Offer switched-off platforms too (plans may list them; they are skipped while off). */
@@ -279,7 +279,7 @@ export function PlatformChooser({
   includeInactive,
   compact,
 }: PlatformChooserProps) {
-  const [audienceId, setAudienceId] = React.useState<number | null>(null);
+  const [audienceId, setAudienceId] = React.useState<string | null>(null);
   const everyAccount = includeInactive ? allAccounts : allAccounts.filter((a) => a.isActive !== false || value.includes(a.id));
   const accounts = inAudience(everyAccount, audienceId);
   const type = postTypeId != null ? postTypes.find((t) => t.id === postTypeId) ?? null : null;
@@ -287,7 +287,7 @@ export function PlatformChooser({
   const others = accounts.filter((a) => !inType.includes(a.id));
   const extraSelected = others.filter((a) => value.includes(a.id)).length;
   const [showOthers, setShowOthers] = React.useState(false);
-  const toggle = (id: number) =>
+  const toggle = (id: string) =>
     onChange({ postTypeId, accountIds: value.includes(id) ? value.filter((x) => x !== id) : [...value, id] });
 
   const pickType = (t: PostTypeRow | null) => {
@@ -296,7 +296,7 @@ export function PlatformChooser({
   };
 
   // An audience leaves selected only its platforms (of the type, if one is chosen).
-  const pickAudience = (next: number | null) => {
+  const pickAudience = (next: string | null) => {
     setAudienceId(next);
     const scope = inAudience(everyAccount, next);
     if (type) return onChange({ postTypeId, accountIds: typeAccountIds(type, scope, { activeOnly: !includeInactive }) });
@@ -414,7 +414,7 @@ export function PlatformChooser({
 interface Draft {
   name: string;
   description: string;
-  accountIds: number[];
+  accountIds: string[];
   isDefault: boolean;
 }
 
@@ -434,7 +434,7 @@ function PostTypeDialog({
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  projectId: number;
+  projectId: string;
   postType: PostTypeRow | null;
   accounts: ChoiceAccount[];
   onSaved: () => void;
@@ -470,12 +470,12 @@ function PostTypeDialog({
     };
     try {
       if (postType) {
-        await gql(`mutation SavePostType($id: Int!, $input: PostTypeInput!) { updatePostType(id: $id, input: $input) { id } }`, {
+        await gql(`mutation SavePostType($id: ID!, $input: PostTypeInput!) { updatePostType(id: $id, input: $input) { id } }`, {
           id: postType.id,
           input,
         });
       } else {
-        await gql(`mutation CreatePostType($projectId: Int!, $input: PostTypeInput!) { createPostType(projectId: $projectId, input: $input) { id } }`, {
+        await gql(`mutation CreatePostType($projectId: ID!, $input: PostTypeInput!) { createPostType(projectId: $projectId, input: $input) { id } }`, {
           projectId,
           input,
         });
@@ -571,7 +571,7 @@ function PostTypeDialog({
 }
 
 /** «Типы постов» block of the «Площадки» page. `version` changes when the accounts change. */
-export function PostTypesSection({ projectId, version }: { projectId: number; version?: unknown }) {
+export function PostTypesSection({ projectId, version }: { projectId: string; version?: unknown }) {
   const { postTypes, accounts, loading, reload } = usePlatformChoices(projectId);
   const [dialog, setDialog] = React.useState<{ postType: PostTypeRow | null } | null>(null);
   const [deleting, setDeleting] = React.useState<PostTypeRow | null>(null);
@@ -663,7 +663,7 @@ export function PostTypesSection({ projectId, version }: { projectId: number; ve
         onConfirm={async () => {
           if (!deleting) return;
           try {
-            await gql(`mutation DeletePostType($id: Int!) { deletePostType(id: $id) }`, { id: deleting.id });
+            await gql(`mutation DeletePostType($id: ID!) { deletePostType(id: $id) }`, { id: deleting.id });
             toast.success("Тип поста удалён");
             await reload();
           } catch (e) {

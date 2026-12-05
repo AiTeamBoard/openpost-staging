@@ -26,8 +26,8 @@ import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
 import { SCHEDULED_WHERE, VARIANT_STATUS_META, VARIANT_STATUS_ORDER, variantStatusHint } from "@/v2/statuses";
 import { VARIANT_STATUSES, type VariantStatus } from "@/v2/types";
-import { formatShortDateTime, formatTime } from "@/v2/format";
-import { ACCOUNT_FIELDS, errorText, gql, plannedAt, qInt, qStr, snippet, syncQuery, useGql, VARIANT_FIELDS, type GAccount, type GTopic, type GVariant } from "@/v2/g3/api";
+import { formatShortDateTime, formatTime, shortId } from "@/v2/format";
+import { ACCOUNT_FIELDS, errorText, gql, plannedAt, qId, qStr, snippet, syncQuery, useGql, VARIANT_FIELDS, type GAccount, type GTopic, type GVariant } from "@/v2/g3/api";
 import { EmptyBlock, ErrorBlock, FilterBar, FilterSelect, LoadingBlock, Spinner } from "@/v2/g3/ui";
 
 type View = "board" | "day" | "week" | "month";
@@ -38,13 +38,13 @@ const VIEWS: Array<{ value: View; label: string }> = [
   { value: "month", label: "Месяц" },
 ];
 
-const LOOKUPS = `query G3ContentLookups($projectId: Int!) {
+const LOOKUPS = `query G3ContentLookups($projectId: ID!) {
   accounts(projectId: $projectId) { ${ACCOUNT_FIELDS} }
   topics(projectId: $projectId) { id name color prompt expectedOutput formats }
 }`;
 
 const BOARD_PAGE = 100;
-const PUBLICATIONS = `query G3Publications($projectId: Int!, $limit: Int, $offset: Int) {
+const PUBLICATIONS = `query G3Publications($projectId: ID!, $limit: Int, $offset: Int) {
   publications(projectId: $projectId, limit: $limit, offset: $offset) {
     total
     items { id name topicId scheduledAt rollup
@@ -52,15 +52,15 @@ const PUBLICATIONS = `query G3Publications($projectId: Int!, $limit: Int, $offse
   }
 }`;
 
-const CALENDAR = `query G3Calendar($projectId: Int!, $from: String!, $to: String!, $accountId: Int, $status: [String!]) {
+const CALENDAR = `query G3Calendar($projectId: ID!, $from: String!, $to: String!, $accountId: ID, $status: [String!]) {
   calendar(projectId: $projectId, from: $from, to: $to, accountId: $accountId, status: $status) { ${VARIANT_FIELDS} }
 }`;
 
 interface BoardVariant {
-  id: number;
+  id: string;
   status: VariantStatus;
   content: string;
-  accountId: number | null;
+  accountId: string | null;
   account: GAccount | null;
   effectiveScheduledAt: string | null;
   platformScheduledAt: string | null;
@@ -70,9 +70,9 @@ interface BoardVariant {
   errorReason: string | null;
 }
 interface BoardPublication {
-  id: number;
+  id: string;
   name: string;
-  topicId: number | null;
+  topicId: string | null;
   scheduledAt: string | null;
   rollup: string;
   variants: BoardVariant[];
@@ -85,7 +85,7 @@ interface Filters {
 }
 
 export default function ContentPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId ?? props.params.projectId);
+  const projectId = String(props.projectId ?? props.params.projectId);
   const initialView = (VIEWS.some((v) => v.value === props.params.view) ? props.params.view : "board") as View;
   const [view, setViewState] = React.useState<View>(initialView);
   const [anchor, setAnchor] = React.useState<Date>(() => {
@@ -94,7 +94,7 @@ export default function ContentPage(props: V2ServerProps) {
     return Number.isNaN(parsed.getTime()) ? new Date(props.now) : startOfDay(parsed);
   });
   const [filters, setFilters] = React.useState<Filters>({
-    account: qInt(props.query, "account") ? String(qInt(props.query, "account")) : "",
+    account: qId(props.query, "account") ?? "",
     topic: qStr(props.query, "topic"),
     status: qStr(props.query, "status"),
   });
@@ -201,7 +201,7 @@ function columnOf(p: BoardPublication): ColumnKey {
   return STATUS_COLUMN[lagging.status];
 }
 
-function Board({ projectId, filters, topics }: { projectId: number; filters: Filters; topics: GTopic[] }) {
+function Board({ projectId, filters, topics }: { projectId: string; filters: Filters; topics: GTopic[] }) {
   const [items, setItems] = React.useState<BoardPublication[] | null>(null);
   const [total, setTotal] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
@@ -257,8 +257,8 @@ function Board({ projectId, filters, topics }: { projectId: number; filters: Fil
     );
   }
 
-  const accountId = filters.account ? Number(filters.account) : null;
-  const topicId = filters.topic ? Number(filters.topic) : null;
+  const accountId = filters.account || null;
+  const topicId = filters.topic || null;
   const filtered = items.filter(
     (p) =>
       (topicId == null || p.topicId === topicId) &&
@@ -309,7 +309,7 @@ function Board({ projectId, filters, topics }: { projectId: number; filters: Fil
   );
 }
 
-function PublicationCard({ p, projectId, topic }: { p: BoardPublication; projectId: number; topic?: GTopic }) {
+function PublicationCard({ p, projectId, topic }: { p: BoardPublication; projectId: string; topic?: GTopic }) {
   const text = snippet(p.variants.find((v) => v.content)?.content, 120);
   const when = p.variants.map((v) => v.publishedAt ?? plannedAt(v)).filter(Boolean).sort()[0] ?? p.scheduledAt;
   const error = p.variants.find((v) => v.status === "failed" && v.errorReason)?.errorReason;
@@ -317,7 +317,7 @@ function PublicationCard({ p, projectId, topic }: { p: BoardPublication; project
     <a href={routes.publication(projectId, p.id)} className="block rounded-lg border bg-card p-2.5 text-sm shadow-sm hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <div className="flex items-start gap-2">
         <span className="line-clamp-2 min-w-0 flex-1 font-medium">{p.name}</span>
-        <span className="text-xs text-muted-foreground">#{p.id}</span>
+        <span className="text-xs text-muted-foreground">#{shortId(p.id)}</span>
       </div>
       {topic && (
         <span className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -373,7 +373,7 @@ function CalendarView({
   now,
   onOpenDay,
 }: {
-  projectId: number;
+  projectId: string;
   view: Exclude<View, "board">;
   anchor: Date;
   onAnchor: (d: Date) => void;
@@ -386,7 +386,7 @@ function CalendarView({
     projectId,
     from: from.toISOString(),
     to: to.toISOString(),
-    accountId: filters.account ? Number(filters.account) : null,
+    accountId: filters.account || null,
     status: filters.status ? [filters.status] : null,
   };
   const state = useGql<{ calendar: GVariant[] }>(CALENDAR, vars);
@@ -459,7 +459,7 @@ function CalendarView({
   );
 }
 
-function VariantChip({ v, projectId, compact }: { v: GVariant; projectId: number; compact?: boolean }) {
+function VariantChip({ v, projectId, compact }: { v: GVariant; projectId: string; compact?: boolean }) {
   const w = whenOf(v);
   return (
     <a
@@ -507,7 +507,7 @@ function MonthGrid({
   anchor: Date;
   today: Date;
   byDay: Map<string, GVariant[]>;
-  projectId: number;
+  projectId: string;
   onOpenDay: (d: Date) => void;
 }) {
   const days: Date[] = [];
@@ -564,7 +564,7 @@ function WeekGrid({
   from: Date;
   today: Date;
   byDay: Map<string, GVariant[]>;
-  projectId: number;
+  projectId: string;
   onOpenDay: (d: Date) => void;
 }) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
@@ -596,7 +596,7 @@ function WeekGrid({
   );
 }
 
-function DayList({ day, list, projectId }: { day: Date; list: GVariant[]; projectId: number }) {
+function DayList({ day, list, projectId }: { day: Date; list: GVariant[]; projectId: string }) {
   if (!list.length) return <EmptyBlock title={`На ${format(day, "d MMMM", { locale: ru })} ничего не запланировано`} />;
   return (
     <ol className="space-y-2">

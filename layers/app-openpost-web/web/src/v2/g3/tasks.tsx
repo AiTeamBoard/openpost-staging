@@ -3,16 +3,16 @@ import * as React from "react";
 import { Bot, CalendarClock, Hand, User, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { NetworkIcon } from "@/components/v2";
-import { formatAgo, isPast } from "@/v2/format";
+import { formatAgo, isPast, shortId } from "@/v2/format";
 import { routes } from "@/v2/routes";
 import { gql, TASK_FIELDS, type GAccount, type GTask } from "./api";
 import { SOURCE_LABELS } from "./ui";
 
-export const CANCEL_TASK = `mutation G3CancelTask($id: Int!) { cancelTask(id: $id) { ${TASK_FIELDS} } }`;
-export const REASSIGN_TASK = `mutation G3ReassignTask($id: Int!, $workerId: Int) { reassignTask(id: $id, workerId: $workerId) { ${TASK_FIELDS} } }`;
-export const COMPLETE_TASK = `mutation G3CompleteTask($id: Int!, $result: JSON) { completeTask(id: $id, result: $result) { ${TASK_FIELDS} } }`;
+export const CANCEL_TASK = `mutation G3CancelTask($id: ID!) { cancelTask(id: $id) { ${TASK_FIELDS} } }`;
+export const REASSIGN_TASK = `mutation G3ReassignTask($id: ID!, $workerId: ID) { reassignTask(id: $id, workerId: $workerId) { ${TASK_FIELDS} } }`;
+export const COMPLETE_TASK = `mutation G3CompleteTask($id: ID!, $result: JSON) { completeTask(id: $id, result: $result) { ${TASK_FIELDS} } }`;
 export const CREATE_TASK = `mutation G3CreateTask($input: CreateTaskInput!) { createTask(input: $input) { ${TASK_FIELDS} } }`;
-const RETRY_PUBLISH = `mutation G3TaskRetryPublish($variantId: Int!) { retryPublish(variantId: $variantId) { id openTaskId } }`;
+const RETRY_PUBLISH = `mutation G3TaskRetryPublish($variantId: ID!) { retryPublish(variantId: $variantId) { id openTaskId } }`;
 
 const SOURCE_ICONS = { plan: CalendarClock, auto: Zap, human: User } as const;
 
@@ -26,7 +26,7 @@ export function SourceBadge({ source, className }: { source: string; className?:
   );
 }
 
-export function AccountIcons({ ids, accounts, max = 5 }: { ids: number[]; accounts: Map<number, GAccount>; max?: number }) {
+export function AccountIcons({ ids, accounts, max = 5 }: { ids: string[]; accounts: Map<string, GAccount>; max?: number }) {
   if (!ids.length) return <span className="text-xs text-muted-foreground">все площадки</span>;
   const shown = ids.slice(0, max);
   return (
@@ -40,7 +40,7 @@ export function AccountIcons({ ids, accounts, max = 5 }: { ids: number[]; accoun
           </span>
         ) : (
           <span key={id} className="text-xs text-muted-foreground">
-            #{id}
+            #{shortId(id)}
           </span>
         );
       })}
@@ -54,7 +54,7 @@ export function WorkerLabel({ task, className }: { task: GTask; className?: stri
   return (
     <span className={cn("inline-flex items-center gap-1 text-xs", className)}>
       <Bot className="h-3.5 w-3.5" aria-hidden />
-      {task.workerName ?? `#${task.workerId ?? task.assignedWorkerId}`}
+      {task.workerName ?? `#${shortId(task.workerId ?? task.assignedWorkerId)}`}
       {task.status === "pending" && task.assignedWorkerId != null && <span className="text-muted-foreground">(назначен)</span>}
     </span>
   );
@@ -103,7 +103,7 @@ export const WORKFLOW_TASK_TEXT: Record<string, string> = {
  */
 export async function retryTask(task: GTask): Promise<string> {
   if (task.type === "publish" && task.variantId != null) {
-    const r = await gql<{ retryPublish: { id: number; openTaskId: number | null } }>(RETRY_PUBLISH, { variantId: task.variantId });
+    const r = await gql<{ retryPublish: { id: string; openTaskId: string | null } }>(RETRY_PUBLISH, { variantId: task.variantId });
     return r.retryPublish.openTaskId ? routes.task(task.projectId, r.retryPublish.openTaskId) : routes.tasks(task.projectId);
   }
   const p = (task.payload ?? {}) as Record<string, unknown>;
@@ -113,7 +113,7 @@ export async function retryTask(task: GTask): Promise<string> {
     title: task.title,
     instructions: task.instructions,
     accountIds: task.accountIds,
-    topicId: typeof p.topicId === "number" ? p.topicId : null,
+    topicId: typeof p.topicId === "string" ? p.topicId : null,
     formats: Array.isArray(p.formats) ? p.formats : null,
     publishAt: typeof p.publishAt === "string" && !isPast(p.publishAt) ? p.publishAt : null,
     references: Array.isArray(p.references) ? p.references : null,

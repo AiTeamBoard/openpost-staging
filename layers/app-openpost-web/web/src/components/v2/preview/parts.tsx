@@ -130,7 +130,7 @@ export function ExpandableText({
  * Where a preview lives next to the video review (editor, approval queue): every video gets a
  * «Правки» button that opens the review of that video.
  */
-export const VideoEditsContext = React.createContext<{ onEdits: (mediaId: number | undefined) => void; openCount?: number } | null>(null);
+export const VideoEditsContext = React.createContext<{ onEdits: (mediaId: string | undefined) => void; openCount?: number } | null>(null);
 
 /** Top-right of a video in a preview: «Скачать оригинал» and (next to the review) «Правки». */
 function VideoActions({ media }: { media: PreviewMedia }) {

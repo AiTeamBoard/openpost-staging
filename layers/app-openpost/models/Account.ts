@@ -1,6 +1,6 @@
+import { newId } from "./ids.js";
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
 import {
-  AutoIncrement,
   BelongsTo,
   Column,
   DataType,
@@ -27,16 +27,16 @@ import { ProjectModel } from "./Project.js";
   underscored: true,
 })
 export class AccountModel extends Model {
-  @AdminizerField({ title: "ID", type: "integer", views: { add: false, edit: false } })
+  @AdminizerField({ title: "ID", type: "string", views: { add: false, edit: false } })
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ProjectModel)
-  @AdminizerField({ title: "Project ID", type: "integer", required: true })
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @AdminizerField({ title: "Project ID", type: "string", required: true })
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   @AdminizerField({ title: "Name", type: "string", required: true })
   @Column({ type: DataType.STRING(255), allowNull: false })
@@ -91,8 +91,8 @@ export class AccountModel extends Model {
 
   /** The audience the account speaks to (models/Audience.ts); null = none chosen. */
   @ForeignKey(() => AudienceModel)
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "audience_id" })
-  declare audienceId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "audience_id" })
+  declare audienceId: string | null;
 
   /**
    * Language of the account's posts — a copy of its audience's language, written only by

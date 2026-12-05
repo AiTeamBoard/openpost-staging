@@ -43,7 +43,7 @@ function fakeSender(opts: { delayMs?: number; fail?: string } = {}) {
 
 async function world() {
   const ownerId = await db.fixtures.user();
-  const projectId = Number((await db.fixtures.project(ownerId)).id);
+  const projectId = String((await db.fixtures.project(ownerId)).id);
   const tg = await AccountModel.create({
     projectId, name: "TG", socialNetwork: "telegram", category: "social", publishMode: "openpost",
     credentials: { botToken: "1:abc", chatId: "@chan" },
@@ -55,7 +55,7 @@ async function world() {
     projectId, name: "a.png", fileUrl: "", mimeType: "image/png", size: 3, metadata: {}, kind: "image", source: "user",
     status: "ready", storagePath: `${projectId}/a.png`,
   } as never);
-  return { projectId, tgId: Number(tg.id), user, mediaId: Number(media.id) };
+  return { projectId, tgId: String(tg.id), user, mediaId: String(media.id) };
 }
 
 async function scheduledVariant(w: Awaited<ReturnType<typeof world>>, scheduledAt: Date | null = null) {

@@ -1,3 +1,4 @@
+import { isId, parseId } from "../models/ids.js";
 import { Op } from "sequelize";
 import { AccountModel } from "../models/Account.js";
 import type { ContentPlanModel } from "../models/ContentPlan.js";
@@ -12,15 +13,15 @@ import { WorkflowError } from "./workflow/contracts.js";
 
 const invalid = (message: string, details: Record<string, unknown>) => new WorkflowError("VALIDATION", message, details);
 
-function idList(value: unknown, field: string): number[] | undefined {
+function idList(value: unknown, field: string): string[] | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw invalid(`${field} must be a list`, { field });
   return [
     ...new Set(
       value.map((v) => {
-        const n = Number(v);
-        if (!Number.isSafeInteger(n) || n <= 0) throw invalid(`${field} must contain positive integers`, { field });
-        return n;
+        const id = parseId(v);
+        if (!id) throw invalid(`${field} must contain ids (uuid)`, { field });
+        return id;
       }),
     ),
   ];
@@ -37,7 +38,7 @@ function text(value: unknown, field: string, max?: number): string | null | unde
 export type PostTypeFields = Partial<{
   name: string;
   description: string | null;
-  accountIds: number[];
+  accountIds: string[];
   isDefault: boolean;
 }>;
 
@@ -60,28 +61,28 @@ export function postTypeFields(input: Record<string, unknown> = {}): PostTypeFie
   return out;
 }
 
-export async function assertAccountsInProject(projectId: number, accountIds: number[] | undefined, field = "accountIds"): Promise<void> {
+export async function assertAccountsInProject(projectId: string, accountIds: string[] | undefined, field = "accountIds"): Promise<void> {
   if (!accountIds?.length) return;
   const rows = await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId }, attributes: ["id"] });
-  const found = new Set(rows.map((r) => Number(r.id)));
+  const found = new Set(rows.map((r) => String(r.id)));
   const foreign = accountIds.filter((a) => !found.has(a));
   if (foreign.length) throw invalid(`Accounts not in this project: ${foreign.join(", ")}`, { field, accountIds: foreign });
 }
 
-export async function findPostType(projectId: number, postTypeId: number, field = "postTypeId"): Promise<PostTypeModel> {
+export async function findPostType(projectId: string, postTypeId: string, field = "postTypeId"): Promise<PostTypeModel> {
   const row = await PostTypeModel.findOne({ where: { id: postTypeId, projectId } });
   if (!row) throw invalid(`Post type ${postTypeId} is not in this project`, { field });
   return row;
 }
 
-function numbers(value: unknown): number[] {
+function storedIds(value: unknown): string[] {
   const arr = typeof value === "string" ? (JSON.parse(value) as unknown) : value;
-  return Array.isArray(arr) ? arr.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0) : [];
+  return Array.isArray(arr) ? arr.filter(isId) : [];
 }
 
-export const postTypeAccountIds = (row: PostTypeModel): number[] => numbers(row.accountIds);
+export const postTypeAccountIds = (row: PostTypeModel): string[] => storedIds(row.accountIds);
 
-export async function createPostType(projectId: number, input: Record<string, unknown>): Promise<PostTypeModel> {
+export async function createPostType(projectId: string, input: Record<string, unknown>): Promise<PostTypeModel> {
   const fields = postTypeFields(input);
   if (!fields.name) throw invalid("name is required", { field: "name" });
   await assertAccountsInProject(projectId, fields.accountIds);
@@ -93,7 +94,7 @@ export async function createPostType(projectId: number, input: Record<string, un
 
 export async function updatePostType(row: PostTypeModel, input: Record<string, unknown>): Promise<PostTypeModel> {
   const fields = postTypeFields(input);
-  await assertAccountsInProject(Number(row.projectId), fields.accountIds);
+  await assertAccountsInProject(String(row.projectId), fields.accountIds);
   await row.update(fields);
   if (fields.isDefault) await clearOtherDefaults(row);
   return row;
@@ -106,23 +107,23 @@ async function clearOtherDefaults(row: PostTypeModel): Promise<void> {
 /** The plan's target account ids, in order: from its post type when bound, else its own list. */
 export async function planAccountIds(
   plan: Pick<ContentPlanModel, "projectId" | "postTypeId" | "accountIds" | "excludedAccountIds">,
-): Promise<number[]> {
-  if (plan.postTypeId == null) return numbers(plan.accountIds);
+): Promise<string[]> {
+  if (plan.postTypeId == null) return storedIds(plan.accountIds);
   const type = await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } });
-  if (!type) return numbers(plan.accountIds);
-  const excluded = new Set(numbers(plan.excludedAccountIds));
+  if (!type) return storedIds(plan.accountIds);
+  const excluded = new Set(storedIds(plan.excludedAccountIds));
   return postTypeAccountIds(type).filter((id) => !excluded.has(id));
 }
 
 /** What the agent gets in a task payload. */
 export function postTypeSnapshot(row: PostTypeModel) {
-  return { id: Number(row.id), name: row.name, description: row.description ?? null };
+  return { id: String(row.id), name: row.name, description: row.description ?? null };
 }
 
 export function postTypeDTO(row: PostTypeModel) {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     description: row.description ?? null,
     accountIds: postTypeAccountIds(row),

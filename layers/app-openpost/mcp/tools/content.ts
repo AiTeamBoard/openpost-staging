@@ -6,20 +6,7 @@ import { MEDIA_KINDS, VARIANT_FORMATS } from "../../models/enums.js";
 import { FORMAT_GUIDE } from "../../services/formats.js";
 import { variantReadiness } from "../../services/readiness.js";
 import type { Actor, RevisionDTO, RevisionInput, VariantDTO } from "../../services/workflow/contracts.js";
-import {
-  bool,
-  defineTool,
-  idSchema,
-  int,
-  intList,
-  invalid,
-  oneOf,
-  paging,
-  pagingSchema,
-  service,
-  str,
-  type Params,
-} from "../util.js";
+import { bool, defineTool, idSchema, idList, invalid, oneOf, paging, pagingSchema, service, str, type Params, uuid, idItemSchema } from "../util.js";
 
 /**
  * Content an agent produces: publications (one per idea) with a variant per platform, immutable
@@ -58,14 +45,14 @@ function revisionOf(p: Params, prefix = ""): RevisionInput {
   return {
     content,
     title: str(p, "title", { nullable: true, max: 500 }) ?? null,
-    mediaIds: intList(p, "mediaIds") ?? [],
+    mediaIds: idList(p, "mediaIds") ?? [],
     note: str(p, "note", { nullable: true }) ?? null,
     video: p.video,
   };
 }
 
 /** The variant's current revision (revisions only grow; the latest is the current one). */
-async function currentRevisionOf(actor: Actor, variantId: number): Promise<RevisionDTO> {
+async function currentRevisionOf(actor: Actor, variantId: string): Promise<RevisionDTO> {
   const revisions = await service("workflow").listRevisions(actor, variantId);
   const current = revisions[revisions.length - 1];
   if (!current) throw invalid("Variant has no revision yet");
@@ -75,9 +62,9 @@ async function currentRevisionOf(actor: Actor, variantId: number): Promise<Revis
 /** New revision (+ optional submit). Returns the revision and, when submitted, the variant. */
 async function writeRevision(
   actor: Actor,
-  variantId: number,
+  variantId: string,
   input: RevisionInput,
-  opts: { taskId?: number; submit?: boolean; comment?: string | null },
+  opts: { taskId?: string; submit?: boolean; comment?: string | null },
 ): Promise<{ revision: RevisionDTO; variant: VariantDTO | null }> {
   const workflow = service("workflow");
   const revision = await workflow.addRevision(actor, variantId, input, { taskId: opts.taskId });
@@ -94,7 +81,7 @@ const revisionProps = {
   title: { type: ["string", "null"], maxLength: 500, description: "Title, for platforms that have one (articles, Dzen, VC…)." },
   mediaIds: {
     type: "array",
-    items: { type: "integer", minimum: 1 },
+    items: idItemSchema,
     description: "Media ids (from `openpost.content.media.uploadSlot` after the PUT) in display order.",
   },
   note: { type: ["string", "null"], description: "Your note to the reviewer: what you did / changed and why." },
@@ -190,9 +177,9 @@ export const contentTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const workflow = service("workflow");
-      const taskId = int(p, "taskId") ?? null;
-      let projectId = int(p, "projectId");
-      let topicId = int(p, "topicId", { nullable: true });
+      const taskId = uuid(p, "taskId") ?? null;
+      let projectId = uuid(p, "projectId");
+      let topicId = uuid(p, "topicId", { nullable: true });
       if (taskId && (!projectId || topicId === undefined)) {
         const context = await workflow.getTask(actor, taskId);
         projectId ??= context.task.projectId;
@@ -204,7 +191,7 @@ export const contentTools: IMcpTool[] = [
         if (!item || typeof item !== "object" || Array.isArray(item)) throw invalid(`variants[${index}] must be an object`);
         const v = item as Params;
         return {
-          accountId: int(v, "accountId", { required: true }),
+          accountId: uuid(v, "accountId", { required: true }),
           format: oneOf(v, "format", VARIANT_FORMATS) ?? null,
           scheduledAt: dateParam(v, "scheduledAt") ?? null,
           revision: revisionOf(v, `variants[${index}].`),
@@ -236,7 +223,7 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").getPublication(actor, int(p, "publicationId", { required: true }));
+      return service("workflow").getPublication(actor, uuid(p, "publicationId", { required: true }));
     },
   }),
 
@@ -248,12 +235,12 @@ export const contentTools: IMcpTool[] = [
       "prototype.waitingAccountIds. Which platforms come next is the human's choice: call it only when they told you.",
     inputSchema: {
       type: "object",
-      properties: { publicationId: idSchema("Publication"), accountIds: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1 } },
+      properties: { publicationId: idSchema("Publication"), accountIds: { type: "array", items: idItemSchema, minItems: 1 } },
       required: ["publicationId", "accountIds"],
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").continuePrototype(actor, int(p, "publicationId", { required: true })!, intList(p, "accountIds") ?? []);
+      return service("workflow").continuePrototype(actor, uuid(p, "publicationId", { required: true })!, idList(p, "accountIds") ?? []);
     },
   }),
 
@@ -279,8 +266,8 @@ export const contentTools: IMcpTool[] = [
     async handler(p, actor) {
       return service("workflow").addVariant(
         actor,
-        int(p, "publicationId", { required: true }),
-        int(p, "accountId", { required: true }),
+        uuid(p, "publicationId", { required: true }),
+        uuid(p, "accountId", { required: true }),
         revisionOf(p),
         { submit: bool(p, "submit") ?? true, format: oneOf(p, "format", VARIANT_FORMATS) ?? null },
       );
@@ -301,7 +288,7 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").setVariantFormat(actor, int(p, "variantId", { required: true }), oneOf(p, "format", VARIANT_FORMATS, { required: true })!);
+      return service("workflow").setVariantFormat(actor, uuid(p, "variantId", { required: true }), oneOf(p, "format", VARIANT_FORMATS, { required: true })!);
     },
   }),
 
@@ -319,7 +306,7 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = int(p, "variantId", { required: true });
+      const variantId = uuid(p, "variantId", { required: true });
       await service("workflow").listRevisions(actor, variantId); // access check
       return variantReadiness(variantId);
     },
@@ -347,10 +334,10 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = int(p, "variantId", { required: true });
+      const variantId = uuid(p, "variantId", { required: true });
       const content = contentParam(p);
       const title = str(p, "title", { nullable: true, max: 500 });
-      const mediaIds = intList(p, "mediaIds");
+      const mediaIds = idList(p, "mediaIds");
       if (content === undefined && title === undefined && mediaIds === undefined && p.video === undefined) {
         throw invalid("Nothing to change: give content, title, mediaIds or video");
       }
@@ -365,7 +352,7 @@ export const contentTools: IMcpTool[] = [
           note: str(p, "note", { nullable: true }) ?? null,
           video: p.video,
         },
-        { taskId: int(p, "taskId") ?? undefined, submit: bool(p, "submit") ?? false, comment: str(p, "comment", { nullable: true }) },
+        { taskId: uuid(p, "taskId") ?? undefined, submit: bool(p, "submit") ?? false, comment: str(p, "comment", { nullable: true }) },
       );
     },
   }),
@@ -383,7 +370,7 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = int(p, "variantId", { required: true });
+      const variantId = uuid(p, "variantId", { required: true });
       const workflow = service("workflow");
       const [revisions, events] = await Promise.all([workflow.listRevisions(actor, variantId), workflow.listEvents(actor, variantId)]);
       return { variantId, revisions, events };
@@ -395,10 +382,10 @@ export const contentTools: IMcpTool[] = [
     group: GROUP,
     description:
       "Reserve an upload for one file (image/video/audio/pdf) and get `uploadUrl`. The file bytes are NOT sent in JSON or " +
-      "through MCP: send them with an HTTP `PUT <OpenPost base URL><uploadUrl>` (e.g. `/api/agent/v1/uploads/42` on " +
+      "through MCP: send them with an HTTP `PUT <OpenPost base URL><uploadUrl>` (e.g. `/api/agent/v1/uploads/<mediaId>` on " +
       "the same host as /mcp), with the same `Authorization: Bearer <your opw_ key>` header, `Content-Type` equal to " +
       "`mimeType`, and the raw bytes as the body. Example: `curl -X PUT -H \"Authorization: Bearer $KEY\" " +
-      "-H \"Content-Type: image/png\" --data-binary @cover.png https://<host>/api/agent/v1/uploads/42`. " +
+      "-H \"Content-Type: image/png\" --data-binary @cover.png https://<host>/api/agent/v1/uploads/<mediaId>`. " +
       "Max `maxBytes`, valid until `expiresAt`, one PUT per slot. After the PUT answers 200, use `mediaId` in " +
       "`mediaIds` (publications.create / variants.upsert / media.attach) or as a publish screenshot. " +
       "Allowed: image/jpeg, image/png, image/webp, image/gif, image/svg+xml, video/mp4, video/webm, video/quicktime, application/pdf.",
@@ -418,7 +405,7 @@ export const contentTools: IMcpTool[] = [
       const size = p.size === undefined || p.size === null ? undefined : Number(p.size);
       if (size !== undefined && (!Number.isInteger(size) || size < 0)) throw invalid("size must be a non-negative integer");
       const slot = await service("media").createUploadSlot(actor, {
-        projectId: int(p, "projectId", { required: true }),
+        projectId: uuid(p, "projectId", { required: true }),
         name: str(p, "name", { required: true, max: 255 }),
         mimeType: str(p, "mimeType", { required: true }),
         size,
@@ -443,7 +430,7 @@ export const contentTools: IMcpTool[] = [
       type: "object",
       properties: {
         variantId: idSchema("Variant"),
-        mediaIds: { type: "array", minItems: 1, items: { type: "integer", minimum: 1 }, description: "Media ids to add, in order." },
+        mediaIds: { type: "array", minItems: 1, items: idItemSchema, description: "Media ids to add, in order." },
         taskId: taskIdProp,
         note: revisionProps.note,
         submit: submitSchema(false),
@@ -452,8 +439,8 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = int(p, "variantId", { required: true });
-      const ids = intList(p, "mediaIds");
+      const variantId = uuid(p, "variantId", { required: true });
+      const ids = idList(p, "mediaIds");
       if (!ids?.length) throw invalid("mediaIds must list at least one id");
       const current = await currentRevisionOf(actor, variantId);
       return writeRevision(
@@ -465,7 +452,7 @@ export const contentTools: IMcpTool[] = [
           mediaIds: [...current.mediaIds, ...ids.filter((id) => !current.mediaIds.includes(id))],
           note: str(p, "note", { nullable: true }) ?? null,
         },
-        { taskId: int(p, "taskId") ?? undefined, submit: bool(p, "submit") ?? false },
+        { taskId: uuid(p, "taskId") ?? undefined, submit: bool(p, "submit") ?? false },
       );
     },
   }),
@@ -480,7 +467,7 @@ export const contentTools: IMcpTool[] = [
       type: "object",
       properties: {
         variantId: idSchema("Variant"),
-        mediaIds: { type: "array", minItems: 1, items: { type: "integer", minimum: 1 }, description: "Media ids to remove." },
+        mediaIds: { type: "array", minItems: 1, items: idItemSchema, description: "Media ids to remove." },
         taskId: taskIdProp,
         note: revisionProps.note,
         submit: submitSchema(false),
@@ -489,8 +476,8 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = int(p, "variantId", { required: true });
-      const ids = intList(p, "mediaIds");
+      const variantId = uuid(p, "variantId", { required: true });
+      const ids = idList(p, "mediaIds");
       if (!ids?.length) throw invalid("mediaIds must list at least one id");
       const current = await currentRevisionOf(actor, variantId);
       const mediaIds = current.mediaIds.filter((id) => !ids.includes(id));
@@ -499,7 +486,7 @@ export const contentTools: IMcpTool[] = [
         actor,
         variantId,
         { content: current.content, title: current.title, mediaIds, note: str(p, "note", { nullable: true }) ?? null },
-        { taskId: int(p, "taskId") ?? undefined, submit: bool(p, "submit") ?? false },
+        { taskId: uuid(p, "taskId") ?? undefined, submit: bool(p, "submit") ?? false },
       );
     },
   }),
@@ -517,7 +504,7 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("media").get(actor, int(p, "mediaId", { required: true }));
+      return service("media").get(actor, uuid(p, "mediaId", { required: true }));
     },
   }),
 
@@ -538,7 +525,7 @@ export const contentTools: IMcpTool[] = [
     async handler(p, actor) {
       const { limit, offset } = paging(p);
       return service("media").list(actor, {
-        projectId: int(p, "projectId", { required: true }),
+        projectId: uuid(p, "projectId", { required: true }),
         kind: oneOf(p, "kind", MEDIA_KINDS),
         limit,
         offset,
@@ -569,12 +556,12 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = int(p, "variantId", { required: true });
-      const accountId = int(p, "accountId", { required: true });
+      const variantId = uuid(p, "variantId", { required: true });
+      const accountId = uuid(p, "accountId", { required: true });
       const workflow = service("workflow");
       const source = await currentRevisionOf(actor, variantId);
       const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId", "accountId"] });
-      const publication = await workflow.getPublication(actor, Number(row!.publicationId));
+      const publication = await workflow.getPublication(actor, String(row!.publicationId));
       const attributes = ["id", "name", "language"];
       const from = row!.accountId == null ? null : await AccountModel.findByPk(row!.accountId, { attributes });
       const target = await AccountModel.findOne({ where: { id: accountId, projectId: publication.projectId }, attributes });
@@ -602,7 +589,7 @@ export const contentTools: IMcpTool[] = [
           accountIds: [accountId],
           publicationId: publication.id,
           variantId: variant.id,
-          assignedWorkerId: int(p, "assignedWorkerId") ?? null,
+          assignedWorkerId: uuid(p, "assignedWorkerId") ?? null,
           payload: { adaptFromVariantId: variantId },
         });
         return { variant, task };
@@ -626,7 +613,7 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = int(p, "variantId", { required: true });
+      const variantId = uuid(p, "variantId", { required: true });
       const raw = str(p, "scheduledAt", { nullable: true });
       if (raw === undefined) throw invalid("scheduledAt is required (null clears it)");
       const scheduledAt = raw === null ? null : new Date(raw);
@@ -648,7 +635,7 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").cancelVariant(actor, int(p, "variantId", { required: true }), str(p, "comment") || undefined);
+      return service("workflow").cancelVariant(actor, uuid(p, "variantId", { required: true }), str(p, "comment") || undefined);
     },
   }),
 
@@ -663,7 +650,7 @@ export const contentTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const mediaId = int(p, "mediaId", { required: true });
+      const mediaId = uuid(p, "mediaId", { required: true });
       await service("media").remove(actor, mediaId);
       return { deleted: true, id: mediaId };
     },

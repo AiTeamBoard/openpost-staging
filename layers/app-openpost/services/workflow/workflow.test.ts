@@ -39,20 +39,20 @@ function makeService() {
 
 async function worker(ownerId: number | null) {
   const w = await AgentWorkerModel.create({ ownerId, name: "bot", keyPrefix: "opw_test", keyHash: randomUUID() });
-  return Number(w.id);
+  return String(w.id);
 }
 
 async function world(opts: { admin?: boolean } = {}) {
   const ownerId = await db.fixtures.user({ isAdmin: opts.admin });
   const project = await db.fixtures.project(ownerId, { agentPrompt: "Пиши дружелюбно", description: "Кофейня" } as never);
-  const projectId = Number(project.id);
+  const projectId = String(project.id);
   const vk = await AccountModel.create({ projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: {}, url: "https://vk.com/x" });
   const tg = await AccountModel.create({ projectId, name: "Telegram", socialNetwork: "telegram", category: "social", credentials: {} });
   const topic = await RubricModel.create({ projectId, name: "Анонс", prompt: "Анонсируй", formats: ["text"] });
   const user: UserActor = { type: "user", userId: ownerId, isAdmin: !!opts.admin };
   const agent: AgentActor = { type: "agent", workerId: await worker(ownerId), ownerId, allowedProjectIds: [] };
   const agent2: AgentActor = { type: "agent", workerId: await worker(ownerId), ownerId, allowedProjectIds: [] };
-  return { ownerId, projectId, vkId: Number(vk.id), tgId: Number(tg.id), topicId: Number(topic.id), user, agent, agent2 };
+  return { ownerId, projectId, vkId: String(vk.id), tgId: String(tg.id), topicId: String(topic.id), user, agent, agent2 };
 }
 
 /** A publication with VK + Telegram variants in pending_review (revision #1 each). */
@@ -77,7 +77,7 @@ async function expectCode(p: Promise<unknown>, code: WorkflowError["code"]) {
   await expect(p).rejects.toMatchObject({ code });
 }
 
-async function actions(variantId: number) {
+async function actions(variantId: string) {
   const rows = await ReviewEventModel.findAll({ where: { variantId }, order: [["id", "ASC"]] });
   return rows.map((r) => r.action as string);
 }
@@ -132,7 +132,7 @@ describe("WorkflowService: happy path", () => {
     const revise = await AgentTaskModel.findByPk(reviseId);
     expect(revise?.type).toBe("revise");
     expect(revise?.instructions).toBe("Короче и с эмодзи");
-    expect(Number(revise?.variantId)).toBe(vk.id);
+    expect(String(revise?.variantId)).toBe(vk.id);
 
     const rctx = await svc.claimTask(w.agent, { types: ["revise"] });
     expect(rctx?.task.id).toBe(reviseId);
@@ -425,14 +425,14 @@ describe("WorkflowService: tasks, claims and leases", () => {
     expect(await tryClaimTask(task.id, w.agent.workerId, now, new Date(T0 + 60_000))).toBe(true);
     expect(await tryClaimTask(task.id, w.agent2.workerId, now, new Date(T0 + 60_000))).toBe(false);
     const row = await AgentTaskModel.findByPk(task.id);
-    expect(Number(row?.workerId)).toBe(w.agent.workerId);
+    expect(String(row?.workerId)).toBe(w.agent.workerId);
     expect(row?.attempt).toBe(1);
   });
 
   it("concurrent claims never hand out the same task twice", async () => {
     const { svc } = makeService();
     const w = await world();
-    const ids: number[] = [];
+    const ids: string[] = [];
     for (let i = 0; i < 3; i++) ids.push((await svc.createTask(w.user, { projectId: w.projectId, type: "generate", title: `t${i}` })).id);
     const workers: AgentActor[] = [];
     for (let i = 0; i < 6; i++) workers.push({ ...w.agent, workerId: await worker(w.ownerId) });
@@ -548,7 +548,7 @@ describe("ProjectAccess and isolation", () => {
     expect(await access.projectIdsFor(admin.user)).toBeNull();
     expect(await access.projectIdsFor({ type: "system" })).toBeNull();
     await expectCode(access.assertProject(b.user, a.projectId), "NOT_FOUND");
-    await expectCode(access.assertProject(admin.user, 999999), "NOT_FOUND");
+    await expectCode(access.assertProject(admin.user, "00000000-0000-0000-0000-000000000000"), "NOT_FOUND");
     await access.assertProject(admin.user, a.projectId);
   });
 
@@ -584,12 +584,12 @@ describe("ProjectAccess and isolation", () => {
     const { svc } = makeService();
     const a = await world();
     const second = await db.fixtures.project(a.ownerId);
-    const p2 = Number(second.id);
+    const p2 = String(second.id);
     const narrow: AgentActor = { ...a.agent, workerId: await worker(a.ownerId), allowedProjectIds: [p2] };
     const access = createProjectAccess();
     expect(await access.projectIdsFor(narrow)).toEqual([p2]);
     expect((await access.projectIdsFor(a.agent))?.sort()).toEqual([a.projectId, p2].sort());
-    const orphan: AgentActor = { type: "agent", workerId: 1, ownerId: null, allowedProjectIds: [] };
+    const orphan: AgentActor = { type: "agent", workerId: "1", ownerId: null, allowedProjectIds: [] };
     expect(await access.projectIdsFor(orphan)).toEqual([]);
 
     const t1 = await svc.createTask(a.user, { projectId: a.projectId, type: "generate", title: "p1" });
@@ -611,9 +611,9 @@ describe("journal", () => {
     await svc.addRevision(w.agent, vk.id, { content: "v2" }, { taskId: r!.task.id });
     await svc.submitForReview(w.agent, vk.id, { taskId: r!.task.id });
     const cur = (await PostVariantModel.findByPk(vk.id))!;
-    await svc.approve(w.user, vk.id, Number(cur.currentRevisionId));
+    await svc.approve(w.user, vk.id, String(cur.currentRevisionId));
     await svc.revokeApproval(w.user, vk.id);
-    await svc.approve(w.user, vk.id, Number(cur.currentRevisionId));
+    await svc.approve(w.user, vk.id, String(cur.currentRevisionId));
     await svc.claimTask(w.agent, { types: ["publish"] });
     await svc.markFailed(w.agent, vk.id, "oops");
     await svc.retryPublish(w.user, vk.id);
@@ -646,7 +646,7 @@ describe("journal", () => {
     const w = await world();
     const { vk } = await pendingPublication(svc, w);
     const before = (await actions(vk.id)).length;
-    await expectCode(svc.approve(w.user, vk.id, 999999), "CONFLICT");
+    await expectCode(svc.approve(w.user, vk.id, "00000000-0000-0000-0000-000000000000"), "CONFLICT");
     await expectCode(svc.markFailed(w.user as Actor, vk.id, "x"), "INVALID_TRANSITION");
     expect((await actions(vk.id)).length).toBe(before);
     expect(await AgentTaskModel.count({ where: { variantId: vk.id } })).toBe(0);
@@ -667,7 +667,7 @@ describe("computeRollup", () => {
 });
 
 describe("review fixes", () => {
-  async function mediaRow(projectId: number, status: "pending" | "ready") {
+  async function mediaRow(projectId: string, status: "pending" | "ready") {
     const row = await MediaFileModel.create({
       projectId,
       name: "m.png",
@@ -680,7 +680,7 @@ describe("review fixes", () => {
       storagePath: status === "ready" ? `${projectId}/x/${randomUUID()}.png` : null,
       metadata: {},
     } as never);
-    return Number(row.id);
+    return String(row.id);
   }
 
   /** VK variant in changes_requested whose revise task is claimed by w.agent (variant now generating). */
@@ -786,14 +786,14 @@ describe("review fixes", () => {
   });
 
   describe("#5 a generation task that ends without submit returns its variant", () => {
-    async function lastEvent(variantId: number) {
+    async function lastEvent(variantId: string) {
       return ReviewEventModel.findOne({ where: { variantId }, order: [["id", "DESC"]] });
     }
-    async function expectReturned(variantId: number, to: string, taskId: number) {
+    async function expectReturned(variantId: string, to: string, taskId: string) {
       expect((await PostVariantModel.findByPk(variantId))?.status).toBe(to);
       const ev = await lastEvent(variantId);
       expect(ev).toMatchObject({ action: "generation_returned", fromStatus: "generating", toStatus: to, actorType: "system" });
-      expect(Number(ev?.taskId)).toBe(taskId);
+      expect(String(ev?.taskId)).toBe(taskId);
     }
 
     it("failTask (no retry)", async () => {
@@ -906,7 +906,7 @@ describe("review fixes", () => {
     const b = await world();
     await expectCode(svc.createTask(a.user, { projectId: a.projectId, type: "generate", title: "x", assignedWorkerId: b.agent.workerId }), "NOT_FOUND");
     await expectCode(svc.createTask(a.agent, { projectId: a.projectId, type: "generate", title: "x", assignedWorkerId: b.agent.workerId }), "NOT_FOUND");
-    await expectCode(svc.createTask(a.user, { projectId: a.projectId, type: "generate", title: "x", assignedWorkerId: 99999999 }), "NOT_FOUND");
+    await expectCode(svc.createTask(a.user, { projectId: a.projectId, type: "generate", title: "x", assignedWorkerId: "99999999" }), "NOT_FOUND");
     expect((await svc.createTask(a.agent, { projectId: a.projectId, type: "generate", title: "x", assignedWorkerId: a.agent2.workerId })).assignedWorkerId).toBe(a.agent2.workerId);
     const admin = (await world({ admin: true })).user;
     expect((await svc.createTask(admin, { projectId: a.projectId, type: "generate", title: "x", assignedWorkerId: b.agent.workerId })).assignedWorkerId).toBe(b.agent.workerId);

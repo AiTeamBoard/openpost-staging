@@ -1,5 +1,5 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
-import { defineTool, idSchema, int, service, str } from "../util.js";
+import { defineTool, idSchema, service, str, uuid } from "../util.js";
 
 /**
  * The agent's side of review. Deliberately no approve / reject / revoke / request-changes tool:
@@ -32,9 +32,9 @@ export const reviewTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = int(p, "variantId", { required: true });
+      const variantId = uuid(p, "variantId", { required: true });
       const variant = await service("workflow").submitForReview(actor, variantId, {
-        taskId: int(p, "taskId") ?? undefined,
+        taskId: uuid(p, "taskId") ?? undefined,
         comment: str(p, "comment", { nullable: true }) ?? undefined,
       });
       // Not an error (the human sees which notes are unanswered), but the agent should know.
@@ -61,7 +61,7 @@ export const reviewTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return service("workflow").addComment(actor, int(p, "variantId", { required: true }), str(p, "comment", { required: true }));
+      return service("workflow").addComment(actor, uuid(p, "variantId", { required: true }), str(p, "comment", { required: true }));
     },
   }),
 ];

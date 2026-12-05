@@ -73,11 +73,11 @@ import { accountDTO, planDTO, projectDTO, topicDTO, workerDTO, type PlanDTO, typ
 
 // ---- shared loaders ------------------------------------------------------------------------
 
-async function assertProject(actor: UserActor, projectId: number): Promise<void> {
+async function assertProject(actor: UserActor, projectId: string): Promise<void> {
   await services().access.assertProject(actor, projectId);
 }
 
-export async function loadProject(actor: UserActor, projectId: number): Promise<ProjectModel> {
+export async function loadProject(actor: UserActor, projectId: string): Promise<ProjectModel> {
   await assertProject(actor, projectId);
   const row = await ProjectModel.findByPk(projectId);
   if (!row) throw notFound("Project");
@@ -85,7 +85,7 @@ export async function loadProject(actor: UserActor, projectId: number): Promise<
 }
 
 /** Loads a project-scoped row and checks the actor may see its project (else NOT_FOUND). */
-async function loadScoped<T extends { projectId: number }>(
+async function loadScoped<T extends { projectId: string }>(
   actor: UserActor,
   what: string,
   find: () => Promise<T | null>,
@@ -93,7 +93,7 @@ async function loadScoped<T extends { projectId: number }>(
   const row = await find();
   if (!row) throw notFound(what);
   try {
-    await assertProject(actor, Number(row.projectId));
+    await assertProject(actor, String(row.projectId));
   } catch (e) {
     if (e instanceof WorkflowError) throw notFound(what);
     throw e;
@@ -101,13 +101,13 @@ async function loadScoped<T extends { projectId: number }>(
   return row;
 }
 
-const loadAccount = (actor: UserActor, accountId: number) => loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
-const loadTopic = (actor: UserActor, topicId: number) => loadScoped(actor, "Topic", () => RubricModel.findByPk(topicId));
-const loadPostType = (actor: UserActor, postTypeId: number) => loadScoped(actor, "Post type", () => PostTypeModel.findByPk(postTypeId));
-const loadAudience = (actor: UserActor, audienceId: number) => loadScoped(actor, "Audience", () => AudienceModel.findByPk(audienceId));
-const loadPlan = (actor: UserActor, planId: number) => loadScoped(actor, "Content plan", () => ContentPlanModel.findByPk(planId));
+const loadAccount = (actor: UserActor, accountId: string) => loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
+const loadTopic = (actor: UserActor, topicId: string) => loadScoped(actor, "Topic", () => RubricModel.findByPk(topicId));
+const loadPostType = (actor: UserActor, postTypeId: string) => loadScoped(actor, "Post type", () => PostTypeModel.findByPk(postTypeId));
+const loadAudience = (actor: UserActor, audienceId: string) => loadScoped(actor, "Audience", () => AudienceModel.findByPk(audienceId));
+const loadPlan = (actor: UserActor, planId: string) => loadScoped(actor, "Content plan", () => ContentPlanModel.findByPk(planId));
 
-async function timezoneOf(projectId: number): Promise<string> {
+async function timezoneOf(projectId: string): Promise<string> {
   const project = await ProjectModel.findByPk(projectId, { attributes: ["id", "timezone"] });
   if (!project) throw notFound("Project");
   return project.timezone || "UTC";
@@ -143,7 +143,7 @@ function projectFields(input: Record<string, unknown> = {}) {
 const OPEN_TASK_STATUSES = ["pending", "claimed"];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-async function projectCounters(projectId: number) {
+async function projectCounters(projectId: string) {
   const since = new Date(Date.now() - 7 * DAY_MS);
   const include = [{ model: PublicationModel, as: "publication", attributes: [], where: { projectId }, required: true }];
   const [tasksOpen, pendingReview, needsHelp, publishedLast7d] = await Promise.all([
@@ -193,7 +193,7 @@ function accountFields(input: Record<string, unknown> = {}) {
 }
 
 /** Account with its credentials, project-checked (the credentials never leave this module). */
-async function loadAccountWithCredentials(actor: UserActor, accountId: number): Promise<AccountModel> {
+async function loadAccountWithCredentials(actor: UserActor, accountId: string): Promise<AccountModel> {
   return loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
 }
 
@@ -260,8 +260,8 @@ function planFields(input: Record<string, unknown> = {}) {
 }
 
 async function assertPlanReferences(
-  projectId: number,
-  fields: { accountIds?: number[]; topicId?: number | null; postTypeId?: number | null; prototypeAccountId?: number | null; chunkIds?: number[] },
+  projectId: string,
+  fields: { accountIds?: string[]; topicId?: string | null; postTypeId?: string | null; prototypeAccountId?: string | null; chunkIds?: string[] },
 ) {
   const { accountIds, topicId, postTypeId, prototypeAccountId, chunkIds } = fields;
   await assertAccountsInProject(projectId, accountIds);
@@ -276,7 +276,7 @@ async function assertPlanReferences(
 
 // ---- workers -------------------------------------------------------------------------------
 
-async function loadWorker(actor: UserActor, workerId: number): Promise<AgentWorkerModel> {
+async function loadWorker(actor: UserActor, workerId: string): Promise<AgentWorkerModel> {
   const row = await AgentWorkerModel.findByPk(workerId);
   if (!row || (!actor.isAdmin && Number(row.ownerId) !== actor.userId)) throw notFound("Worker");
   return row;
@@ -426,13 +426,13 @@ export const configMutations: Record<string, Resolver> = {
     if (timezoneChanged) {
       // Plan crons run in the project's timezone: their next run moves with it.
       const plans = await ContentPlanModel.findAll({ where: { projectId: project.id }, attributes: ["id"] });
-      for (const plan of plans) await services().scheduler.reschedule(Number(plan.id));
+      for (const plan of plans) await services().scheduler.reschedule(String(plan.id));
       // Feedback checks of accounts without their own timezone run in the project's.
       const accounts = await AccountModel.findAll({
         where: { projectId: project.id, timezone: null, feedbackCheck: { [Op.ne]: "off" } },
         attributes: ["id"],
       });
-      for (const account of accounts) await services().scheduler.rescheduleFeedback(Number(account.id));
+      for (const account of accounts) await services().scheduler.rescheduleFeedback(String(account.id));
     }
     return projectDTO(project);
   }),
@@ -458,7 +458,7 @@ export const configMutations: Record<string, Resolver> = {
       credentials: {},
     } as never);
     if (row.feedbackCheck !== "off") {
-      await services().scheduler.rescheduleFeedback(Number(row.id));
+      await services().scheduler.rescheduleFeedback(String(row.id));
       await row.reload();
     }
     return accountDTO(row);
@@ -466,17 +466,17 @@ export const configMutations: Record<string, Resolver> = {
 
   updateAccount: authed(async (actor, args) => {
     const row = await loadAccount(actor, id(args.id));
-    const fields = { ...accountFields(args.input), ...(await accountAudienceInput(Number(row.projectId), (args.input ?? {}).audienceId)) };
+    const fields = { ...accountFields(args.input), ...(await accountAudienceInput(String(row.projectId), (args.input ?? {}).audienceId)) };
     if (fields.publishMode !== undefined || fields.socialNetwork !== undefined) {
       assertPublishMode(fields.socialNetwork ?? row.socialNetwork, fields.publishMode ?? row.publishMode);
     }
     if (fields.publishMode !== undefined && fields.publishMode !== row.publishMode) {
-      await assertNothingInFlight(Number(row.id), "switching who publishes", "publishMode");
+      await assertNothingInFlight(String(row.id), "switching who publishes", "publishMode");
     }
     const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
     await row.update(fields);
     if (feedbackChanged) {
-      await services().scheduler.rescheduleFeedback(Number(row.id));
+      await services().scheduler.rescheduleFeedback(String(row.id));
       await row.reload();
     }
     return accountDTO(row);
@@ -576,19 +576,19 @@ export const configMutations: Record<string, Resolver> = {
     previewOrThrow(fields.cron, project.timezone || "UTC", 1);
     await assertPlanReferences(projectId, fields);
     const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
-    await services().scheduler.reschedule(Number(row.id));
+    await services().scheduler.reschedule(String(row.id));
     await row.reload();
     return planDTO(row);
   }),
 
   updateContentPlan: authed(async (actor, args) => {
     const row = await loadPlan(actor, id(args.id));
-    const projectId = Number(row.projectId);
+    const projectId = String(row.projectId);
     const fields = planFields(args.input);
     if (fields.cron) previewOrThrow(fields.cron, await timezoneOf(projectId), 1);
     await assertPlanReferences(projectId, fields);
     await row.update(fields);
-    await services().scheduler.reschedule(Number(row.id));
+    await services().scheduler.reschedule(String(row.id));
     await row.reload();
     return planDTO(row);
   }),
@@ -632,13 +632,13 @@ export const configMutations: Record<string, Resolver> = {
   }),
 };
 
-async function accountsInOrder(projectId: number, accountIds: number[]) {
+async function accountsInOrder(projectId: string, accountIds: string[]) {
   if (!accountIds.length) return [];
   const rows = await AccountModel.findAll({
     where: { id: { [Op.in]: accountIds }, projectId },
     attributes: { exclude: ["credentials"] },
   });
-  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  const byId = new Map(rows.map((r) => [String(r.id), r]));
   return accountIds.flatMap((a) => (byId.has(a) ? [accountDTO(byId.get(a)!)] : []));
 }
 
@@ -658,21 +658,21 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
   },
 
   Account: {
-    lastPublishedAt: authed(async (_actor, _args, a: { id: number }) => {
+    lastPublishedAt: authed(async (_actor, _args, a: { id: string }) => {
       const last = await PostVariantModel.max("publishedAt", { where: { accountId: a.id, status: "published" } });
       return last ? iso(last as Date) : null;
     }),
-    failedCount: authed((_actor, _args, a: { id: number }) => PostVariantModel.count({ where: { accountId: a.id, status: "failed" } })),
-    senderConfigured: authed(async (_actor, _args, a: { id: number }) => {
+    failedCount: authed((_actor, _args, a: { id: string }) => PostVariantModel.count({ where: { accountId: a.id, status: "failed" } })),
+    senderConfigured: authed(async (_actor, _args, a: { id: string }) => {
       const row = await AccountModel.findByPk(a.id, { attributes: ["id", "socialNetwork", "credentials"] });
       return row ? senderConfigured(row) : false;
     }),
-    storiesConfigured: authed(async (_actor, _args, a: { id: number }) => {
+    storiesConfigured: authed(async (_actor, _args, a: { id: string }) => {
       const row = await AccountModel.findByPk(a.id, { attributes: ["id", "socialNetwork", "credentials"] });
       return !!row && storiesConfigured(row);
     }),
     formats: (a: { socialNetwork: string }) => formatsOf(a.socialNetwork),
-    audience: authed(async (_actor, _args, a: { projectId: number; audienceId: number | null }) => {
+    audience: authed(async (_actor, _args, a: { projectId: string; audienceId: string | null }) => {
       if (a.audienceId == null) return null;
       const row = await AudienceModel.findOne({ where: { id: a.audienceId, projectId: a.projectId } });
       return row ? audienceDTO(row) : null;
@@ -724,14 +724,14 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
   },
 
   PlanRunResult: {
-    task: authed(async (_actor, _args, r: { taskId: number }) => {
+    task: authed(async (_actor, _args, r: { taskId: string }) => {
       const row = await AgentTaskModel.findByPk(r.taskId);
       return row ? toTaskDTO(row) : null;
     }),
   },
 
   Worker: {
-    openTaskCount: authed((_actor, _args, w: { id: number }) =>
+    openTaskCount: authed((_actor, _args, w: { id: string }) =>
       AgentTaskModel.count({ where: { workerId: w.id, status: "claimed" } }),
     ),
   },

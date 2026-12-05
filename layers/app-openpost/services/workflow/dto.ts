@@ -25,9 +25,11 @@ export const iso = (d: Date | string | null | undefined): string | null =>
 
 export const num = (v: unknown): number => Number(v);
 export const numOrNull = (v: unknown): number | null => (v == null ? null : Number(v));
+export const idOf = (v: unknown): string => String(v);
+export const idOrNull = (v: unknown): string | null => (v == null ? null : String(v));
 
 /** JSON columns may come back as strings from some dialects. */
-export function jsonArray(v: unknown): number[] {
+export function jsonArray(v: unknown): string[] {
   let value = v;
   if (typeof value === "string") {
     try {
@@ -36,7 +38,7 @@ export function jsonArray(v: unknown): number[] {
       return [];
     }
   }
-  return Array.isArray(value) ? value.map(Number).filter((n) => Number.isFinite(n)) : [];
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v !== "") : [];
 }
 
 export function jsonObject(v: unknown): Record<string, unknown> {
@@ -53,20 +55,20 @@ export function jsonObject(v: unknown): Record<string, unknown> {
 
 export function toTaskDTO(t: AgentTaskModel): TaskDTO {
   return {
-    id: num(t.id),
-    projectId: num(t.projectId),
+    id: idOf(t.id),
+    projectId: idOf(t.projectId),
     type: t.type,
     status: t.status,
     title: t.title,
     instructions: t.instructions ?? null,
-    planId: numOrNull(t.planId),
-    publicationId: numOrNull(t.publicationId),
-    variantId: numOrNull(t.variantId),
+    planId: idOrNull(t.planId),
+    publicationId: idOrNull(t.publicationId),
+    variantId: idOrNull(t.variantId),
     accountIds: jsonArray(t.accountIds),
     payload: jsonObject(t.payload),
     runAt: iso(t.runAt)!,
-    workerId: numOrNull(t.workerId),
-    assignedWorkerId: numOrNull(t.assignedWorkerId),
+    workerId: idOrNull(t.workerId),
+    assignedWorkerId: idOrNull(t.assignedWorkerId),
     claimedAt: iso(t.claimedAt),
     lockedUntil: iso(t.lockedUntil),
     attempt: num(t.attempt),
@@ -85,10 +87,10 @@ export function toQuestionDTO(q: AgentTaskQuestionModel): TaskQuestionDTO {
   const options = parse(q.options);
   const answer = parse(q.answer);
   return {
-    id: num(q.id),
-    taskId: num(q.taskId),
-    projectId: num(q.projectId),
-    workerId: numOrNull(q.workerId),
+    id: idOf(q.id),
+    taskId: idOf(q.taskId),
+    projectId: idOf(q.projectId),
+    workerId: idOrNull(q.workerId),
     header: q.header ?? null,
     question: q.question,
     options: Array.isArray(options) ? options : [],
@@ -104,8 +106,8 @@ export function toQuestionDTO(q: AgentTaskQuestionModel): TaskQuestionDTO {
 
 export function toTaskLogDTO(e: AgentTaskLogModel): TaskLogEntryDTO {
   return {
-    id: num(e.id),
-    taskId: num(e.taskId),
+    id: idOf(e.id),
+    taskId: idOf(e.taskId),
     attempt: num(e.attempt),
     kind: e.kind,
     level: e.level,
@@ -115,22 +117,22 @@ export function toTaskLogDTO(e: AgentTaskLogModel): TaskLogEntryDTO {
     data: e.data == null ? null : jsonObject(e.data),
     actorType: e.actorType,
     userId: numOrNull(e.userId),
-    workerId: numOrNull(e.workerId),
+    workerId: idOrNull(e.workerId),
     createdAt: iso(e.createdAt)!,
   };
 }
 
 export function toRevisionDTO(r: VariantRevisionModel): RevisionDTO {
   return {
-    id: num(r.id),
-    variantId: num(r.variantId),
+    id: idOf(r.id),
+    variantId: idOf(r.variantId),
     number: num(r.number),
     content: r.content,
     title: r.title ?? null,
     mediaIds: jsonArray(r.mediaIds),
     authorType: r.authorType,
     authorUserId: numOrNull(r.authorUserId),
-    authorWorkerId: numOrNull(r.authorWorkerId),
+    authorWorkerId: idOrNull(r.authorWorkerId),
     note: r.note ?? null,
     video: revisionVideoOf(r.video),
     createdAt: iso(r.createdAt)!,
@@ -139,17 +141,17 @@ export function toRevisionDTO(r: VariantRevisionModel): RevisionDTO {
 
 export function toEventDTO(e: ReviewEventModel): ReviewEventDTO {
   return {
-    id: num(e.id),
-    variantId: num(e.variantId),
-    revisionId: numOrNull(e.revisionId),
+    id: idOf(e.id),
+    variantId: idOf(e.variantId),
+    revisionId: idOrNull(e.revisionId),
     action: e.action,
     fromStatus: e.fromStatus ?? null,
     toStatus: e.toStatus ?? null,
     comment: e.comment ?? null,
     actorType: e.actorType,
     userId: numOrNull(e.userId),
-    workerId: numOrNull(e.workerId),
-    taskId: numOrNull(e.taskId),
+    workerId: idOrNull(e.workerId),
+    taskId: idOrNull(e.taskId),
     data: jsonObject(e.data),
     createdAt: iso(e.createdAt)!,
   };
@@ -157,23 +159,23 @@ export function toEventDTO(e: ReviewEventModel): ReviewEventDTO {
 
 export function toVariantDTO(
   v: PostVariantModel,
-  extra: { currentRevisionNumber: number | null; openTaskId: number | null; publishMode?: VariantDTO["publishMode"] },
+  extra: { currentRevisionNumber: number | null; openTaskId: string | null; publishMode?: VariantDTO["publishMode"] },
 ): VariantDTO {
   return {
-    id: num(v.id),
-    publicationId: num(v.publicationId),
-    accountId: numOrNull(v.accountId),
+    id: idOf(v.id),
+    publicationId: idOf(v.publicationId),
+    accountId: idOrNull(v.accountId),
     status: v.status,
     content: v.content,
     mediaIds: jsonArray(v.mediaIds),
     scheduledAt: iso(v.scheduledAt),
-    currentRevisionId: numOrNull(v.currentRevisionId),
+    currentRevisionId: idOrNull(v.currentRevisionId),
     currentRevisionNumber: extra.currentRevisionNumber,
-    approvedRevisionId: numOrNull(v.approvedRevisionId),
+    approvedRevisionId: idOrNull(v.approvedRevisionId),
     approvedAt: iso(v.approvedAt),
     approvedByUserId: numOrNull(v.approvedByUserId),
     externalUrl: v.externalUrl ?? null,
-    screenshotMediaId: numOrNull(v.screenshotMediaId),
+    screenshotMediaId: idOrNull(v.screenshotMediaId),
     publishedAt: iso(v.publishedAt),
     platformScheduledAt: iso(v.platformScheduledAt),
     publishMode: extra.publishMode ?? "agent",
@@ -209,10 +211,10 @@ export function computeRollup(statuses: VariantStatus[]): PublicationRollup {
 
 export function toPublicationDTO(p: PublicationModel, variants: VariantDTO[]): PublicationDTO {
   return {
-    id: num(p.id),
-    projectId: num(p.projectId),
+    id: idOf(p.id),
+    projectId: idOf(p.projectId),
     name: p.name,
-    topicId: numOrNull(p.rubricId),
+    topicId: idOrNull(p.rubricId),
     scheduledAt: iso(p.scheduledAt),
     rollup: computeRollup(variants.map((v) => v.status)),
     variants,

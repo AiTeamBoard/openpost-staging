@@ -1,3 +1,4 @@
+import { isId } from "../models/ids.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Op } from "sequelize";
 import { AgentWorkerModel } from "../models/AgentWorker.js";
@@ -45,7 +46,7 @@ function newKey(): { key: string; keyHash: string; keyPrefix: string } {
 }
 
 /** JSON columns come back as arrays (or strings on some dialects); BIGINT ids may be strings on Postgres. */
-export function toIdArray(value: unknown): number[] {
+export function toIdArray(value: unknown): string[] {
   let list = value;
   if (typeof list === "string") {
     try {
@@ -55,7 +56,7 @@ export function toIdArray(value: unknown): number[] {
     }
   }
   if (!Array.isArray(list)) return [];
-  return list.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+  return list.filter(isId);
 }
 
 function sameHash(a: string, b: string): boolean {
@@ -67,13 +68,13 @@ function sameHash(a: string, b: string): boolean {
 function agentActorOf(row: AgentWorkerModel): AgentActor {
   return {
     type: "agent",
-    workerId: Number(row.id),
+    workerId: String(row.id),
     ownerId: row.ownerId === null || row.ownerId === undefined ? null : Number(row.ownerId),
     allowedProjectIds: toIdArray(row.allowedProjectIds),
   };
 }
 
-async function loadWorkerFor(actor: UserActor, workerId: number): Promise<AgentWorkerModel> {
+async function loadWorkerFor(actor: UserActor, workerId: string): Promise<AgentWorkerModel> {
   const row = await AgentWorkerModel.findByPk(workerId);
   if (!row) throw notFound("Worker");
   if (!actor.isAdmin && Number(row.ownerId) !== actor.userId) throw notFound("Worker");
@@ -81,13 +82,13 @@ async function loadWorkerFor(actor: UserActor, workerId: number): Promise<AgentW
 }
 
 /** Projects of `ownerId` among `ids`; throws FORBIDDEN naming the ones that are not. */
-async function assertOwnedProjects(ownerId: number, ids: number[], anyOwner: boolean): Promise<void> {
+async function assertOwnedProjects(ownerId: number, ids: string[], anyOwner: boolean): Promise<void> {
   if (!ids.length) return;
   const rows = await ProjectModel.findAll({
     where: anyOwner ? { id: { [Op.in]: ids } } : { id: { [Op.in]: ids }, ownerId },
     attributes: ["id"],
   });
-  const found = new Set(rows.map((row) => Number(row.id)));
+  const found = new Set(rows.map((row) => String(row.id)));
   const missing = ids.filter((id) => !found.has(id));
   if (missing.length) {
     throw forbidden(`Projects not accessible to the key owner: ${missing.join(", ")}`);
@@ -138,7 +139,7 @@ export function createWorkerKeys(): WorkerKeys {
         status: "active",
         allowedProjectIds: allowed,
       } as never);
-      return { workerId: Number(row.id), key };
+      return { workerId: String(row.id), key };
     },
 
     async rotate(actor, workerId) {

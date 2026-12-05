@@ -177,20 +177,20 @@ export type PublicationRollup =
 // ---- DTOs (copied from services/workflow/contracts.ts) -----------------------------------
 
 export interface VariantDTO {
-  id: number;
-  publicationId: number;
-  accountId: number | null;
+  id: string;
+  publicationId: string;
+  accountId: string | null;
   status: VariantStatus;
   content: string;
-  mediaIds: number[];
+  mediaIds: string[];
   scheduledAt: string | null;
-  currentRevisionId: number | null;
+  currentRevisionId: string | null;
   currentRevisionNumber: number | null;
-  approvedRevisionId: number | null;
+  approvedRevisionId: string | null;
   approvedAt: string | null;
   approvedByUserId: number | null;
   externalUrl: string | null;
-  screenshotMediaId: number | null;
+  screenshotMediaId: string | null;
   publishedAt: string | null;
   /** When the post is queued to go out on the platform (status `scheduled`). */
   platformScheduledAt: string | null;
@@ -198,19 +198,19 @@ export interface VariantDTO {
   publishMode: AccountPublishMode;
   errorReason: string | null;
   needsHuman: boolean;
-  openTaskId: number | null;
+  openTaskId: string | null;
 }
 
 export interface RevisionDTO {
-  id: number;
-  variantId: number;
+  id: string;
+  variantId: string;
   number: number;
   content: string;
   title: string | null;
-  mediaIds: number[];
+  mediaIds: string[];
   authorType: ActorType;
   authorUserId: number | null;
-  authorWorkerId: number | null;
+  authorWorkerId: string | null;
   note: string | null;
   /** Video edit data from the agent (seconds). */
   video?: RevisionVideo | null;
@@ -223,46 +223,46 @@ export interface RevisionVideo {
 }
 
 export interface ReviewEventDTO {
-  id: number;
-  variantId: number;
-  revisionId: number | null;
+  id: string;
+  variantId: string;
+  revisionId: string | null;
   action: ReviewAction;
   fromStatus: VariantStatus | null;
   toStatus: VariantStatus | null;
   comment: string | null;
   actorType: ActorType;
   userId: number | null;
-  workerId: number | null;
-  taskId: number | null;
+  workerId: string | null;
+  taskId: string | null;
   data: Record<string, unknown>;
   createdAt: string;
 }
 
 export interface PublicationDTO {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
-  topicId: number | null;
+  topicId: string | null;
   scheduledAt: string | null;
   rollup: PublicationRollup;
   variants: VariantDTO[];
 }
 
 export interface TaskDTO {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   type: TaskType;
   status: TaskStatus;
   title: string;
   instructions: string | null;
-  planId: number | null;
-  publicationId: number | null;
-  variantId: number | null;
-  accountIds: number[];
+  planId: string | null;
+  publicationId: string | null;
+  variantId: string | null;
+  accountIds: string[];
   payload: Record<string, unknown>;
   runAt: string;
-  workerId: number | null;
-  assignedWorkerId: number | null;
+  workerId: string | null;
+  assignedWorkerId: string | null;
   claimedAt: string | null;
   lockedUntil: string | null;
   attempt: number;
@@ -274,9 +274,9 @@ export interface TaskDTO {
 }
 
 export interface MediaDTO {
-  id: number;
-  projectId: number;
-  variantId: number | null;
+  id: string;
+  projectId: string;
+  variantId: string | null;
   name: string;
   kind: string;
   source: string;
@@ -320,7 +320,7 @@ export function downloadUrlOf(m: Pick<MediaDTO, "url">): string {
 
 /** A media item as the previews need it (resolved from mediaIds → MediaDTO). */
 export interface PreviewMedia {
-  id?: number;
+  id?: string;
   url: string;
   kind: MediaKind;
   /** Poster for videos / thumbnail for images. */

@@ -8,6 +8,7 @@ import {
   getUserFromRequest,
   type AuthUser,
 } from "../app-openpost/services/AuthService.js";
+import { translateLink } from "./legacyLinks.js";
 import { G1_PAGES } from "./v2pages/g1.js";
 import { G2_PAGES } from "./v2pages/g2.js";
 import { G3_PAGES } from "./v2pages/g3.js";
@@ -126,11 +127,27 @@ export default class AppOpenPostFrontend extends AppInertiajs {
     this.registerRootPublicFiles();
   }
 
+  /** The uuid a former numeric id got (table `legacy_ids`, migration v18). */
+  private async formerId(entity: string, oldId: number): Promise<string | null> {
+    const [rows] = (await this.appManager.sequelize.query("SELECT new_id FROM legacy_ids WHERE entity = ? AND old_id = ? AND NOT dangling", {
+      replacements: [entity, oldId],
+    })) as [Array<{ new_id: string }>, unknown];
+    return rows[0] ? String(rows[0].new_id) : null;
+  }
+
   /** v1 pages are replaced by v2: old links (bookmarks, notifications) land on the new screens. */
   private registerLegacyRedirects(): void {
     const app = this.appManager.app;
-    // Links sent before the paths named their models: /p/1/publications/12?variant=4 and the like.
-    app.get(/^\/p\/[^/]+(\/.*)?$/, (req: Request, res: Response) => res.redirect(302, currentPath(req.originalUrl)));
+    // Links sent before the paths named their models and before ids became uuids.
+    app.use((req: Request, res: Response, next: express.NextFunction) => {
+      if (req.method !== "GET" || !/^\/(p|project)\//.test(req.path)) {
+        next();
+        return;
+      }
+      void translateLink(req.originalUrl, (entity, oldId) => this.formerId(entity, oldId))
+        .then((url) => (url === req.originalUrl ? next() : res.redirect(302, url)))
+        .catch((error) => next(error));
+    });
     app.get("/v2", (_req: Request, res: Response) => res.redirect(301, "/"));
     app.get("/projects/:id/calendar", (req: Request, res: Response) =>
       res.redirect(301, `/project/${encodeURIComponent(String(req.params.id))}/content/month`),
@@ -153,32 +170,6 @@ export default class AppOpenPostFrontend extends AppInertiajs {
       });
     }
   }
-}
-
-/** Former `?key=<id>` of a screen → the model it is named by in the path now. */
-const FORMER_PARAMS: Record<string, [key: string, model: string]> = {
-  accounts: ["account", "account"],
-  topics: ["topic", "topic"],
-  chunks: ["chunk", "chunk"],
-  media: ["media", "media-file"],
-  published: ["shot", "variant"],
-  plans: ["plan", "content-plan"],
-};
-
-/** `/p/1/publications/12` → `/project/1/publication/12`, `/p/1/topics?topic=3` → `/project/1/topics/topic/3`. */
-export function currentPath(url: string): string {
-  const parsed = new URL(url, "http://local");
-  let path = parsed.pathname
-    .replace(/^\/p\//, "/project/")
-    .replace(/^(\/project\/[^/]+)\/publications\//, "$1/publication/")
-    .replace(/^(\/project\/[^/]+)\/tasks\/(?!new\b)/, "$1/task/");
-  const [key, model] = FORMER_PARAMS[/^\/project\/[^/]+\/([^/]+)$/.exec(path)?.[1] ?? ""] ?? [];
-  const id = key ? parsed.searchParams.get(key) : null;
-  if (id && /^\d+$/.test(id)) {
-    path += `/${model}/${id}`;
-    parsed.searchParams.delete(key);
-  }
-  return `${path}${parsed.search}`;
 }
 
 /** Where to go after signing in: only a path on this site, never another host. */

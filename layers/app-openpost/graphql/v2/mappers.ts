@@ -5,7 +5,7 @@ import type { ContentPlanModel } from "../../models/ContentPlan.js";
 import type { ProjectModel } from "../../models/Project.js";
 import type { RubricModel } from "../../models/Rubric.js";
 import { normalizePublishMode } from "../../models/enums.js";
-import { iso, jsonArray, numOrNull } from "../../services/workflow/dto.js";
+import { iso, jsonArray, idOrNull, numOrNull } from "../../services/workflow/dto.js";
 
 /**
  * Model rows → plain GraphQL objects. Fields are picked explicitly, so secrets
@@ -32,7 +32,7 @@ export function telegramChatIdsOf(settings: unknown): string[] {
 
 export function projectDTO(row: ProjectModel) {
   return {
-    id: Number(row.id),
+    id: String(row.id),
     name: row.name,
     description: row.description ?? null,
     agentPrompt: row.agentPrompt ?? null,
@@ -47,8 +47,8 @@ export type ProjectDTO = ReturnType<typeof projectDTO>;
 
 export function accountDTO(row: AccountModel) {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     socialNetwork: row.socialNetwork,
     category: row.category,
@@ -57,7 +57,7 @@ export function accountDTO(row: AccountModel) {
     cadence: row.cadence ?? null,
     isActive: Boolean(row.isActive),
     publishMode: normalizePublishMode(row.publishMode),
-    audienceId: numOrNull(row.audienceId),
+    audienceId: idOrNull(row.audienceId),
     language: row.language ?? null,
     timezone: row.timezone ?? null,
     postTime: row.postTime ?? null,
@@ -72,8 +72,8 @@ export type AccountDTO = ReturnType<typeof accountDTO>;
 
 export function topicDTO(row: RubricModel) {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     color: row.color ?? null,
     prompt: row.prompt ?? null,
@@ -86,17 +86,17 @@ export function topicDTO(row: RubricModel) {
 
 export function planDTO(row: ContentPlanModel) {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     isActive: Boolean(row.isActive),
     cron: row.cron,
     brief: row.brief,
-    topicId: numOrNull(row.topicId),
-    postTypeId: numOrNull(row.postTypeId),
+    topicId: idOrNull(row.topicId),
+    postTypeId: idOrNull(row.postTypeId),
     excludedAccountIds: jsonArray(row.excludedAccountIds),
     variantFormats: variantFormatsOf(row.variantFormats),
-    prototypeAccountId: row.prototypeAccountId == null ? null : Number(row.prototypeAccountId),
+    prototypeAccountId: row.prototypeAccountId == null ? null : String(row.prototypeAccountId),
     accountIds: jsonArray(row.accountIds),
     chunkIds: jsonArray(row.chunkIds),
     formats: stringList(row.formats),
@@ -114,7 +114,7 @@ export const ONLINE_WINDOW_MS = 5 * 60 * 1000;
 export function workerDTO(row: AgentWorkerModel, now = Date.now()) {
   const lastSeen = row.lastSeenAt ? new Date(row.lastSeenAt).getTime() : null;
   return {
-    id: Number(row.id),
+    id: String(row.id),
     name: row.name,
     keyPrefix: row.keyPrefix,
     status: row.status,

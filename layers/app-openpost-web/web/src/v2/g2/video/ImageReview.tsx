@@ -4,7 +4,7 @@
  * style), a file to put here — and sends the open marks to the agent (= На доработку). The same notes
  * as the video review (openpost.video.notes.*), without a timeline.
  */
-import { setUrlModels, setUrlParams, urlId } from "@/v2/url";
+import { asId, setUrlModels, setUrlParams, urlId } from "@/v2/url";
 import * as React from "react";
 import { ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -28,9 +28,9 @@ export function imageNotesOf(v: GVariantFull): GVideoNote[] {
 
 export interface ImageReviewProps {
   variant: GVariantFull;
-  projectId: number;
-  userNames: Record<number, string>;
-  workerNames: Record<number, string>;
+  projectId: string;
+  userNames: Record<string, string>;
+  workerNames: Record<string, string>;
   reload: () => Promise<void>;
   header?: React.ReactNode;
   onSendEdits?: (comment: string) => Promise<void>;
@@ -44,14 +44,14 @@ const pct = (v: number) => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
 export function ImageReview({ variant, projectId, userNames, workerNames, reload, header, onSendEdits, sendDisabledReason }: ImageReviewProps) {
   const images = imagesOfVariant(variant);
   const notes = React.useMemo(() => imageNotesOf(variant), [variant]);
-  const [imageId, setImageId] = React.useState<number | null>(() => {
+  const [imageId, setImageId] = React.useState<string | null>(() => {
     const note = notes.find((n) => n.id === urlId("note"));
-    const linked = note?.mediaId ?? Number(new URLSearchParams(window.location.search).get("image"));
+    const linked = note?.mediaId ?? asId(new URLSearchParams(window.location.search).get("image"));
     return images.find((m) => m.id === linked)?.id ?? images[0]?.id ?? null;
   });
   const image = images.find((m) => m.id === imageId) ?? images[0] ?? null;
   const [draft, setDraft] = React.useState<NoteDraft | null>(null);
-  const [selectedId, setSelectedId] = React.useState<number | null>(() => notes.find((n) => n.id === urlId("note"))?.id ?? null);
+  const [selectedId, setSelectedId] = React.useState<string | null>(() => notes.find((n) => n.id === urlId("note"))?.id ?? null);
   React.useEffect(() => {
     setUrlModels({ note: selectedId });
     setUrlParams({ image: image && image.id !== images[0]?.id ? image.id : null });
@@ -65,14 +65,14 @@ export function ImageReview({ variant, projectId, userNames, workerNames, reload
 
   // Number the marks of each picture in placing order: «1», «2»…; the whole picture = «фон».
   const labels = React.useMemo(() => {
-    const out = new Map<number, string>();
-    const counters = new Map<number, number>();
-    for (const n of [...notes].sort((a, b) => a.id - b.id)) {
+    const out = new Map<string, string>();
+    const counters = new Map<string, number>();
+    for (const n of [...notes].sort((a, b) => a.id.localeCompare(b.id))) {
       if (n.kind === "comment" && n.props.fullFrame) {
         out.set(n.id, "фон");
         continue;
       }
-      const key = n.mediaId ?? 0;
+      const key = n.mediaId ?? "";
       const next = (counters.get(key) ?? 0) + 1;
       counters.set(key, next);
       const onOther = images.length > 1 && n.mediaId != null ? ` · картинка ${images.findIndex((m) => m.id === n.mediaId) + 1 || "старая"}` : "";
@@ -253,9 +253,9 @@ function MarkCanvas({
 }: {
   image: GMedia;
   notes: GVideoNote[];
-  labels: Map<number, string>;
+  labels: Map<string, string>;
   draft: NoteDraft | null;
-  selectedId: number | null;
+  selectedId: string | null;
   canEdit: boolean;
   onPlace: (a: Point, b: Point | null) => void;
   onPick: (n: GVideoNote) => void;

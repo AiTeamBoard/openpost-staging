@@ -29,20 +29,20 @@ export function NewPublicationPage({ server }: { server: V2ServerProps }) {
   );
 }
 
-function NewPublication({ projectId }: { projectId: number }) {
+function NewPublication({ projectId }: { projectId: string }) {
   const [accounts, setAccounts] = React.useState<GAccount[] | null>(null);
   const [topics, setTopics] = React.useState<GTopic[]>([]);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [name, setName] = React.useState("");
-  const [topicId, setTopicId] = React.useState<number | null>(null);
+  const [topicId, setTopicId] = React.useState<string | null>(null);
   const [scheduledAt, setScheduledAt] = React.useState("");
-  const [selected, setSelected] = React.useState<number[]>([]);
-  const [postTypeId, setPostTypeId] = React.useState<number | null>(null);
+  const [selected, setSelected] = React.useState<string[]>([]);
+  const [postTypeId, setPostTypeId] = React.useState<string | null>(null);
   const choices = usePlatformChoices(projectId);
   const typesApplied = React.useRef(false);
   const [draft, setDraft] = React.useState<DraftContent>({ title: "", content: "", mediaIds: [] });
-  const [mediaById, setMediaById] = React.useState<Record<number, GMedia>>({});
-  const [previewId, setPreviewId] = React.useState<number | null>(null);
+  const [mediaById, setMediaById] = React.useState<Record<string, GMedia>>({});
+  const [previewId, setPreviewId] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
   const [busy, setBusy] = React.useState<"draft" | "submit" | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -150,7 +150,7 @@ function NewPublication({ projectId }: { projectId: number }) {
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="grid gap-1.5">
             <Label htmlFor="new-pub-topic">Тема (необязательно)</Label>
-            <NativeSelect id="new-pub-topic" value={topicId ?? ""} onChange={(e) => setTopicId(e.target.value ? Number(e.target.value) : null)}>
+            <NativeSelect id="new-pub-topic" value={topicId ?? ""} onChange={(e) => setTopicId(e.target.value ? e.target.value : null)}>
               <option value="">Без темы</option>
               {topics.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -273,7 +273,7 @@ function NewPublication({ projectId }: { projectId: number }) {
                 <Segmented
                   label="Предпросмотр площадки"
                   value={String(previewAcc?.id ?? "")}
-                  onChange={(v) => setPreviewId(Number(v))}
+                  onChange={(v) => setPreviewId(v)}
                   items={chosen.map((a) => ({ value: String(a.id), label: a.name }))}
                 />
               </div>

@@ -10,9 +10,9 @@ describe("worker keys", () => {
   let ownerId: number;
   let otherId: number;
   let owner: UserActor;
-  let p1: number;
-  let p2: number;
-  let foreignProject: number;
+  let p1: string;
+  let p2: string;
+  let foreignProject: string;
 
   beforeAll(async () => {
     db = await createTestDb();
@@ -98,20 +98,20 @@ describe("worker keys", () => {
 
   describe("an agent issuing keys", () => {
     it("issues for its own owner; a restricted agent only for a subset of its projects", async () => {
-      const restricted: AgentActor = { type: "agent", workerId: 1, ownerId, allowedProjectIds: [p1] };
+      const restricted: AgentActor = { type: "agent", workerId: "1", ownerId, allowedProjectIds: [p1] };
       const inherited = await keys.issue(restricted, { name: "helper" });
       expect((await keys.resolve(inherited.key))!.allowedProjectIds).toEqual([p1]); // never "all"
       expect((await AgentWorkerModel.findByPk(inherited.workerId))!.ownerId).toBe(ownerId);
       await expect(keys.issue(restricted, { name: "h", allowedProjectIds: [p1, p2] })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-      const unrestricted: AgentActor = { type: "agent", workerId: 1, ownerId, allowedProjectIds: [] };
+      const unrestricted: AgentActor = { type: "agent", workerId: "1", ownerId, allowedProjectIds: [] };
       const all = await keys.issue(unrestricted, { name: "h" });
       expect((await keys.resolve(all.key))!.allowedProjectIds).toEqual([]);
       await expect(keys.issue(unrestricted, { name: "h", allowedProjectIds: [foreignProject] })).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
 
     it("an ownerless agent cannot issue", async () => {
-      await expect(keys.issue({ type: "agent", workerId: 1, ownerId: null, allowedProjectIds: [] }, { name: "h" })).rejects.toMatchObject({
+      await expect(keys.issue({ type: "agent", workerId: "1", ownerId: null, allowedProjectIds: [] }, { name: "h" })).rejects.toMatchObject({
         code: "FORBIDDEN",
       });
     });

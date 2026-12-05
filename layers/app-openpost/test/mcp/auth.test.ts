@@ -23,8 +23,8 @@ describe("MCP auth: header-only keys", () => {
   let ownerId: number;
   let adminUserId: number;
   let workerKey: string;
-  let workerId: number;
-  let projectId: number;
+  let workerId: string;
+  let projectId: string;
 
   beforeAll(async () => {
     process.env.MCP_ENABLED = "true";
@@ -111,7 +111,7 @@ describe("MCP auth: header-only keys", () => {
   it("accepts a worker key as Authorization: Bearer", async () => {
     const res = await me({ headers: { authorization: `Bearer ${workerKey}` } });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { result: { actor: { type: string; workerId: number }; projects: Array<{ id: number }> } };
+    const body = (await res.json()) as { result: { actor: { type: string; workerId: string }; projects: Array<{ id: string }> } };
     expect(body.result.actor).toMatchObject({ type: "agent", workerId });
     expect(body.result.projects.map((p) => p.id)).toEqual([projectId]);
   });

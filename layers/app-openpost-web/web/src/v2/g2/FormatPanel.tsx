@@ -93,7 +93,7 @@ const ICONS = {
 };
 
 /** «Можно отправить?»: loads on open and whenever the revision or format changes. */
-export function ReadinessPanel({ variant, projectId, dirty }: { variant: GVariantFull; projectId: number; dirty: boolean }) {
+export function ReadinessPanel({ variant, projectId, dirty }: { variant: GVariantFull; projectId: string; dirty: boolean }) {
   const [data, setData] = React.useState<GReadiness | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);

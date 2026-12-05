@@ -1,4 +1,5 @@
-import { AutoIncrement, BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import { AgentTaskModel } from "./AgentTask.js";
 
 export const QUESTION_STATUSES = ["open", "answered", "cancelled"] as const;
@@ -24,20 +25,20 @@ export interface QuestionAnswer {
 @Table({ tableName: "agent_task_questions", timestamps: true, underscored: true })
 export class AgentTaskQuestionModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => AgentTaskModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "task_id" })
-  declare taskId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "task_id" })
+  declare taskId: string;
 
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   /** The worker that asked. */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "worker_id" })
-  declare workerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "worker_id" })
+  declare workerId: string | null;
 
   /** Short chip: «Слайд 6». */
   @Column({ type: DataType.STRING(64), allowNull: true })

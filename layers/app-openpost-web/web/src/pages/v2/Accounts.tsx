@@ -30,7 +30,7 @@ import { PublishModeSection } from "@/v2/g1/sender";
 import { PostTypesSection } from "@/v2/postTypes";
 import { AudienceSelect, AudiencesSection, audienceLabel, useAudiences } from "@/v2/audiences";
 
-const QUERY = `query G1Accounts($projectId: Int!) { accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } } }`;
+const QUERY = `query G1Accounts($projectId: ID!) { accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } } }`;
 
 const CATEGORY_HINTS: Record<AccountCategory, string> = {
   listing: "2ГИС, Яндекс Карты, Google, каталоги (Product Hunt, SourceForge…): агент обновляет карточку.",
@@ -49,7 +49,7 @@ interface AccountDraft {
   postingDescription: string;
   cadence: string;
   isActive: boolean;
-  audienceId: number | null;
+  audienceId: string | null;
   timezone: string;
   postTime: string;
   feedbackCheck: FeedbackCheck;
@@ -103,7 +103,7 @@ function AccountDialog({
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  projectId: number;
+  projectId: string;
   account: AccountRow | null;
   initialCategory?: AccountCategory;
   onSaved: () => void;
@@ -150,9 +150,9 @@ function AccountDialog({
     };
     try {
       if (account) {
-        await gql(`mutation G1UpdateAccount($id: Int!, $input: AccountInput!) { updateAccount(id: $id, input: $input) { id } }`, { id: account.id, input });
+        await gql(`mutation G1UpdateAccount($id: ID!, $input: AccountInput!) { updateAccount(id: $id, input: $input) { id } }`, { id: account.id, input });
       } else {
-        await gql(`mutation G1CreateAccount($projectId: Int!, $input: AccountInput!) { createAccount(projectId: $projectId, input: $input) { id } }`, {
+        await gql(`mutation G1CreateAccount($projectId: ID!, $input: AccountInput!) { createAccount(projectId: $projectId, input: $input) { id } }`, {
           projectId,
           input,
         });
@@ -450,7 +450,7 @@ function AccountCard({
 // ---- page --------------------------------------------------------------------------------
 
 export default function AccountsPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId);
+  const projectId = String(props.projectId);
   const { data, error, loading, reload, setData } = useGql<{ accountGroups: AccountGroupRow[] }>(QUERY, { projectId }, [projectId]);
   const [dialog, setDialog] = React.useState<{ account: AccountRow | null; category?: AccountCategory } | null>(null);
   const [deleting, setDeleting] = React.useState<AccountRow | null>(null);
@@ -461,12 +461,12 @@ export default function AccountsPage(props: V2ServerProps) {
   const openAccount = React.useCallback((account: AccountRow) => setDialog({ account }), []);
   useUrlEntity("account", allAccounts, dialog?.account?.id ?? null, openAccount);
 
-  const patch = (id: number, p: Partial<AccountRow>) =>
+  const patch = (id: string, p: Partial<AccountRow>) =>
     setData((d) => (d ? { accountGroups: d.accountGroups.map((g) => ({ ...g, accounts: g.accounts.map((a) => (a.id === id ? { ...a, ...p } : a)) })) } : d));
 
   const toggle = async (account: AccountRow, isActive: boolean) => {
     try {
-      await gql(`mutation G1ToggleAccount($id: Int!, $input: AccountInput!) { updateAccount(id: $id, input: $input) { id } }`, {
+      await gql(`mutation G1ToggleAccount($id: ID!, $input: AccountInput!) { updateAccount(id: $id, input: $input) { id } }`, {
         id: account.id,
         input: { isActive },
       });
@@ -565,7 +565,7 @@ export default function AccountsPage(props: V2ServerProps) {
         destructive
         onConfirm={async () => {
           if (!deleting) return;
-          await gql(`mutation G1DeleteAccount($id: Int!) { deleteAccount(id: $id) }`, { id: deleting.id });
+          await gql(`mutation G1DeleteAccount($id: ID!) { deleteAccount(id: $id) }`, { id: deleting.id });
           toast.success("Площадка удалена");
           await reload();
         }}

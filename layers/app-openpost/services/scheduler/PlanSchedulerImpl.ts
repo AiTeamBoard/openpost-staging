@@ -247,7 +247,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     const accounts = ids.length
       ? await AccountModel.findAll({ where: { id: { [Op.in]: ids }, projectId: plan.projectId, isActive: true } })
       : [];
-    const byId = new Map(accounts.map((a) => [Number(a.id), a]));
+    const byId = new Map(accounts.map((a) => [String(a.id), a]));
     const activeIds = ids.filter((id) => byId.has(id));
     const humanIds = activeIds.filter((id) => byId.get(id)!.publishMode === "human");
     const accountIds = activeIds.filter((id) => !humanIds.includes(id));
@@ -280,7 +280,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     project: ProjectModel,
     at: Date,
     trigger: "cron" | "manual",
-    accountIds: number[],
+    accountIds: string[],
   ): Promise<CreateTaskInput> {
 
     const topic = plan.topicId ? await RubricModel.findOne({ where: { id: plan.topicId, projectId: plan.projectId } }) : null;
@@ -288,9 +288,9 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     const timezone = project.timezone || "UTC";
     const formats = (plan.formats ?? []) as ContentFormat[];
     // The plan's chunks that still exist and are active (a deleted one must not break the run).
-    const wanted = Array.isArray(plan.chunkIds) ? plan.chunkIds.map(Number) : [];
+    const wanted = Array.isArray(plan.chunkIds) ? plan.chunkIds.map(String) : [];
     const chunkIds = wanted.length
-      ? (await ChunkModel.findAll({ where: { id: { [Op.in]: wanted }, projectId: plan.projectId, isActive: true }, attributes: ["id"] })).map((c) => Number(c.id))
+      ? (await ChunkModel.findAll({ where: { id: { [Op.in]: wanted }, projectId: plan.projectId, isActive: true }, attributes: ["id"] })).map((c) => String(c.id))
       : [];
 
     return {
@@ -301,10 +301,10 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       instructions: plan.brief,
       accountIds,
       // A prototype that is gone or switched off: the first platform takes its place.
-      prototypeAccountId: accountIds.includes(Number(plan.prototypeAccountId)) ? Number(plan.prototypeAccountId) : null,
+      prototypeAccountId: accountIds.includes(String(plan.prototypeAccountId)) ? String(plan.prototypeAccountId) : null,
       // Only the accounts of this run: the post type may have changed since the plan was saved.
       variantFormats: Object.fromEntries(
-        Object.entries(variantFormatsOf(plan.variantFormats)).filter(([id]) => accountIds.includes(Number(id))),
+        Object.entries(variantFormatsOf(plan.variantFormats)).filter(([id]) => accountIds.includes(String(id))),
       ),
       topicId: topic ? topic.id : null,
       formats,
@@ -317,7 +317,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
           cron: plan.cron,
           brief: plan.brief,
           topicId: plan.topicId,
-          postTypeId: postType ? Number(postType.id) : null,
+          postTypeId: postType ? String(postType.id) : null,
           accountIds,
           formats,
         },
@@ -390,7 +390,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       attributes: ["id", "accountIds"],
       where: { projectId: account.projectId, type: "check_feedback", status: { [Op.in]: ["pending", "claimed"] } },
     });
-    if (open.some((task) => (Array.isArray(task.accountIds) ? task.accountIds : []).map(Number).includes(Number(account.id)))) {
+    if (open.some((task) => (Array.isArray(task.accountIds) ? task.accountIds : []).map(String).includes(String(account.id)))) {
       log.info(`[scheduler] account ${account.id}: previous feedback check still open, run skipped`);
       return 0;
     }
@@ -398,7 +398,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     const since = account.feedbackLastAt ? new Date(account.feedbackLastAt) : null;
     const where = account.url ? ` (${account.url})` : "";
     await deps.workflow().createTask(SYSTEM, {
-      projectId: Number(account.projectId),
+      projectId: String(account.projectId),
       type: "check_feedback",
       title: `Отзывы и комментарии: ${account.name}`.slice(0, 255),
       instructions:
@@ -407,10 +407,10 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
         "Сами ничего не отвечайте и не публикуйте. Завершите задание (openpost.tasks.complete) с result: " +
         "{ summary, newCount, needsReplyCount, items: [{ kind, url, author, text, rating, postedAt, tone, needsReply, suggestedReply }] }. " +
         "Если нового нет — newCount: 0 и пустой items.",
-      accountIds: [Number(account.id)],
+      accountIds: [String(account.id)],
       payload: {
         trigger: "feedback",
-        accountId: Number(account.id),
+        accountId: String(account.id),
         feedbackCheck: account.feedbackCheck,
         since: since ? since.toISOString() : null,
         url: account.url ?? null,
@@ -507,7 +507,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
 
     tick,
 
-    async runNow(actor: Actor, planId: number): Promise<PlanRunResult> {
+    async runNow(actor: Actor, planId: string): Promise<PlanRunResult> {
       const plan = await ContentPlanModel.findByPk(planId);
       if (!plan) throw notFound("Content plan");
       await deps.access().assertProject(actor, plan.projectId);
@@ -528,7 +528,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       return job.nextRuns(n, from ?? now()).map((d) => d.toISOString());
     },
 
-    async reschedule(planId: number): Promise<void> {
+    async reschedule(planId: string): Promise<void> {
       const plan = await ContentPlanModel.findByPk(planId);
       if (!plan) throw notFound("Content plan");
       if (!plan.isActive) {
@@ -540,7 +540,7 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       await ContentPlanModel.update({ nextRunAt: next }, { where: { id: plan.id } });
     },
 
-    async rescheduleFeedback(accountId: number): Promise<void> {
+    async rescheduleFeedback(accountId: string): Promise<void> {
       const account = await AccountModel.findByPk(accountId, { attributes: { exclude: ["credentials"] } });
       if (!account) throw notFound("Account");
       if (!account.isActive || !feedbackCron(account.feedbackCheck)) {

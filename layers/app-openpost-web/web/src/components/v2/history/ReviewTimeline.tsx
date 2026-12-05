@@ -26,7 +26,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { ActorType, ReviewEventDTO, RevisionDTO } from "@/v2/types";
 import { ACTOR_LABELS, reviewActionMeta } from "@/v2/statuses";
-import { formatShortDateTime } from "@/v2/format";
+import { formatShortDateTime, shortId } from "@/v2/format";
 import { TONE_BADGE_CLASSES } from "../status/tones";
 
 const ACTION_ICONS: Record<string, LucideIcon> = {
@@ -55,7 +55,7 @@ const ACTOR_ICONS: Record<ActorType, LucideIcon> = { user: User, agent: Bot, sys
 export interface ActorRef {
   actorType: ActorType;
   userId: number | null;
-  workerId: number | null;
+  workerId: string | null;
 }
 
 export interface ReviewTimelineProps {
@@ -63,20 +63,20 @@ export interface ReviewTimelineProps {
   /** For «Ревизия N» chips; events point at revisionId. */
   revisions?: Pick<RevisionDTO, "id" | "number">[];
   /** Names for users/agents. Fallback: «Человек #3», «Агент #7», «Система». */
-  userNames?: Record<number, string>;
-  workerNames?: Record<number, string>;
+  userNames?: Record<string, string>;
+  workerNames?: Record<string, string>;
   /** Highlights the chip of the selected revision. */
-  selectedRevisionId?: number | null;
+  selectedRevisionId?: string | null;
   /** Click on «Ревизия N» → show its preview and diff. */
-  onSelectRevision?: (revisionId: number) => void;
+  onSelectRevision?: (revisionId: string) => void;
   /** Newest first (default: oldest first, as a story). */
   newestFirst?: boolean;
   className?: string;
 }
 
-export function actorDisplayName(ref: ActorRef, userNames?: Record<number, string>, workerNames?: Record<number, string>): string {
+export function actorDisplayName(ref: ActorRef, userNames?: Record<string, string>, workerNames?: Record<string, string>): string {
   if (ref.actorType === "user") return (ref.userId !== null && userNames?.[ref.userId]) || `Человек${ref.userId !== null ? ` #${ref.userId}` : ""}`;
-  if (ref.actorType === "agent") return (ref.workerId !== null && workerNames?.[ref.workerId]) || `Агент${ref.workerId !== null ? ` #${ref.workerId}` : ""}`;
+  if (ref.actorType === "agent") return (ref.workerId !== null && workerNames?.[ref.workerId]) || `Агент${ref.workerId !== null ? ` #${shortId(ref.workerId)}` : ""}`;
   return "Система";
 }
 
@@ -97,7 +97,7 @@ export function ReviewTimeline({
 }: ReviewTimelineProps) {
   const revNumber = React.useMemo(() => new Map((revisions ?? []).map((r) => [r.id, r.number])), [revisions]);
   const sorted = React.useMemo(() => {
-    const list = [...events].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
+    const list = [...events].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || String(a.id).localeCompare(String(b.id)));
     return newestFirst ? list.reverse() : list;
   }, [events, newestFirst]);
 
@@ -143,10 +143,10 @@ export function ReviewTimeline({
                         selected && "border-primary bg-primary/10",
                       )}
                     >
-                      Ревизия {num ?? `#${ev.revisionId}`}
+                      Ревизия {num ?? `#${shortId(ev.revisionId)}`}
                     </button>
                   ) : (
-                    <span className="rounded border px-1.5 py-px text-xs text-muted-foreground">Ревизия {num ?? `#${ev.revisionId}`}</span>
+                    <span className="rounded border px-1.5 py-px text-xs text-muted-foreground">Ревизия {num ?? `#${shortId(ev.revisionId)}`}</span>
                   )
                 )}
               </div>

@@ -39,13 +39,13 @@ async function expectCode(p: Promise<unknown>, code: WorkflowError["code"]) {
 async function world() {
   const ownerId = await db.fixtures.user();
   const project = await db.fixtures.project(ownerId);
-  const projectId = Number(project.id);
+  const projectId = String(project.id);
   const shorts = await AccountModel.create({ projectId, name: "Shorts", socialNetwork: "youtube", category: "social", credentials: {} });
   const worker = await AgentWorkerModel.create({ ownerId, name: "bot", keyPrefix: "opw_test", keyHash: randomUUID() });
   const user: UserActor = { type: "user", userId: ownerId, isAdmin: false };
-  const agent: AgentActor = { type: "agent", workerId: Number(worker.id), ownerId, allowedProjectIds: [] };
+  const agent: AgentActor = { type: "agent", workerId: String(worker.id), ownerId, allowedProjectIds: [] };
   const media = async (kind: "video" | "image" | "audio", name: string) =>
-    Number(
+    String(
       (
         await MediaFileModel.create({
           projectId,
@@ -61,7 +61,7 @@ async function world() {
         } as never)
       ).id,
     );
-  return { projectId, shortsId: Number(shorts.id), user, agent, media };
+  return { projectId, shortsId: String(shorts.id), user, agent, media };
 }
 
 describe("revision video data", () => {
@@ -154,7 +154,7 @@ describe("video notes: review → revise → answers", () => {
     expect(task!.instructions).toContain("Правки на видео (4)");
     expect(task!.instructions).toContain(`#${c.id} 0:03–0:05 · замечание: Убрать логотип в углу`);
     expect(task!.instructions).toContain("вставить текст «−20% до 31.12»");
-    expect((task!.payload as { videoNoteIds: number[] }).videoNoteIds).toHaveLength(4);
+    expect((task!.payload as { videoNoteIds: string[] }).videoNoteIds).toHaveLength(4);
 
     // the agent may not answer before it claims the task
     await expectCode(notes.resolve(w.agent, c.id, { status: "done" }), "FORBIDDEN");
@@ -200,8 +200,8 @@ describe("video notes: review → revise → answers", () => {
 
   it("an edit applies to every platform with the same video, unless marked for one platform", async () => {
     const w = await world();
-    const vk = Number((await AccountModel.create({ projectId: w.projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: {} })).id);
-    const tg = Number((await AccountModel.create({ projectId: w.projectId, name: "TG", socialNetwork: "telegram", category: "social", credentials: {} })).id);
+    const vk = String((await AccountModel.create({ projectId: w.projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: {} })).id);
+    const tg = String((await AccountModel.create({ projectId: w.projectId, name: "TG", socialNetwork: "telegram", category: "social", credentials: {} })).id);
     const access = createProjectAccess();
     const workflow = createWorkflowService({ access });
     const notes = createVideoNotesService({ access });
@@ -238,7 +238,7 @@ describe("video notes: review → revise → answers", () => {
     // sending from Shorts → revise tasks for Shorts and VK (same shared edits), Telegram untouched
     await workflow.requestChanges(w.user, shorts, "");
     const tasks = await AgentTaskModel.findAll({ where: { publicationId: pub.id, type: "revise" }, order: [["id", "ASC"]] });
-    expect(tasks.map((x) => Number(x.variantId))).toEqual([shorts, vkV]);
+    expect(tasks.map((x) => String(x.variantId))).toEqual([shorts, vkV]);
     expect(tasks[0].instructions).toContain("[только для этой площадки]");
     expect(tasks[0].instructions).toContain("VK (#");
     expect(tasks[1].instructions).toContain("Общие правки видео, отправлены вместе с вариантом «Shorts»");
@@ -280,9 +280,9 @@ describe("video notes: review → revise → answers", () => {
     const variantId = pub.variants[0].id;
 
     await expectCode(notes.add(w.user, variantId, { kind: "chunk", startSec: 1 }), "VALIDATION");
-    await expectCode(notes.add(w.user, variantId, { kind: "chunk", startSec: 1, props: { chunkId: Number(foreign.id) } }), "VALIDATION");
-    const n = await notes.add(w.user, variantId, { kind: "chunk", startSec: 12, text: "Поставь логотип в правый верхний угол", props: { chunkId: Number(logo.id), x: 90, y: 8 } });
-    expect(n).toMatchObject({ kind: "chunk", chunk: { id: Number(logo.id), name: "Логотип", kind: "logo" }, props: { chunkId: Number(logo.id), x: 90, y: 8 } });
+    await expectCode(notes.add(w.user, variantId, { kind: "chunk", startSec: 1, props: { chunkId: String(foreign.id) } }), "VALIDATION");
+    const n = await notes.add(w.user, variantId, { kind: "chunk", startSec: 12, text: "Поставь логотип в правый верхний угол", props: { chunkId: String(logo.id), x: 90, y: 8 } });
+    expect(n).toMatchObject({ kind: "chunk", chunk: { id: String(logo.id), name: "Логотип", kind: "logo" }, props: { chunkId: String(logo.id), x: 90, y: 8 } });
     expect(noteLine(n)).toContain("используй чанк «Логотип»");
 
     // Only the chunk edit: no comment needed.
@@ -311,7 +311,7 @@ describe("video notes: review → revise → answers", () => {
     const note = await notes.add(w.user, pub.variants[0].id, { kind: "comment", startSec: 0, text: "x" });
     await expectCode(notes.list(stranger, pub.variants[0].id), "NOT_FOUND");
     await expectCode(notes.get(stranger, note.id), "NOT_FOUND");
-    expect(noteLine(note)).toMatch(/^#\d+ 0:00 · замечание: x$/);
+    expect(noteLine(note)).toMatch(/^#[0-9a-f-]{36} 0:00 · замечание: x$/);
   });
 });
 

@@ -2,6 +2,7 @@
  * G2 (review queue, publication editor, history): GraphQL v2 documents and the shapes they return.
  * Source of truth: layers/app-openpost/graphql/v2/schema.ts.
  */
+import { asId } from "@/v2/url";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
 import type { AccountPublishMode, ActorType, MediaDTO, ReviewEventDTO, RevisionDTO, VariantStatus } from "@/v2/types";
 import type { VariantFormat } from "@/v2/formats";
@@ -11,7 +12,7 @@ import type { VariantFormat } from "@/v2/formats";
 export type GMedia = MediaDTO;
 
 export interface GAccount {
-  id: number;
+  id: string;
   name: string;
   socialNetwork: string;
   category: string;
@@ -23,11 +24,11 @@ export interface GAccount {
   /** Language of the account's posts — its audience's (ru, en, es…); null = not set. */
   language?: string | null;
   /** Who the account speaks to; null = no audience. */
-  audience?: { id: number; name: string; language: string | null } | null;
+  audience?: { id: string; name: string; language: string | null } | null;
 }
 
 export interface GTopic {
-  id: number;
+  id: string;
   name: string;
   color: string | null;
 }
@@ -39,20 +40,20 @@ export interface GRevision extends RevisionDTO {
 export type GEvent = ReviewEventDTO;
 
 export interface GVariant {
-  id: number;
-  publicationId: number;
-  accountId: number | null;
+  id: string;
+  publicationId: string;
+  accountId: string | null;
   account: GAccount | null;
   status: VariantStatus;
   content: string;
-  mediaIds: number[];
+  mediaIds: string[];
   media: GMedia[];
   scheduledAt: string | null;
   effectiveScheduledAt: string | null;
-  currentRevisionId: number | null;
+  currentRevisionId: string | null;
   currentRevisionNumber: number | null;
   currentRevision: GRevision | null;
-  approvedRevisionId: number | null;
+  approvedRevisionId: string | null;
   approvedAt: string | null;
   approvedByUserId: number | null;
   externalUrl: string | null;
@@ -66,7 +67,7 @@ export interface GVariant {
   format: VariantFormat;
   errorReason: string | null;
   needsHuman: boolean;
-  openTaskId: number | null;
+  openTaskId: string | null;
   waitingSince: string | null;
 }
 
@@ -81,8 +82,8 @@ export interface GVariantFull extends GVariant {
 }
 
 export interface GNoteAudience {
-  variantId: number;
-  accountId: number | null;
+  variantId: string;
+  accountId: string | null;
   accountName: string;
   socialNetwork: string | null;
 }
@@ -108,50 +109,50 @@ export interface VideoNoteProps {
   audioMode?: AudioMode;
   duckDb?: number;
   /** chunk: the chunk of the project to use there. */
-  chunkId?: number;
+  chunkId?: string;
 }
 
 export interface GVideoNoteMessage {
   actorType: ActorType;
   userId: number | null;
-  workerId: number | null;
+  workerId: string | null;
   text: string;
   status: VideoNoteStatus | "reopened" | null;
-  revisionId: number | null;
+  revisionId: string | null;
   at: string;
 }
 
 export interface GVideoNote {
-  id: number;
+  id: string;
   /** video: timecoded; image: a mark on a picture (no time). */
   mediaKind: "video" | "image" | null;
-  variantId: number;
-  publicationId: number | null;
+  variantId: string;
+  publicationId: string | null;
   /** For every platform with this video (true) or only for `variantId`. */
   shared: boolean;
   /** Platforms the edit applies to. */
   audience: GNoteAudience[];
-  revisionId: number | null;
+  revisionId: string | null;
   revisionNumber: number | null;
-  mediaId: number | null;
+  mediaId: string | null;
   kind: VideoNoteKind;
   startSec: number;
   endSec: number | null;
   text: string | null;
-  assetMediaId: number | null;
+  assetMediaId: string | null;
   asset: GMedia | null;
   /** kind chunk: the chunk (null if deleted since). */
-  chunk: { id: number; name: string; kind: string } | null;
+  chunk: { id: string; name: string; kind: string } | null;
   props: VideoNoteProps;
   status: VideoNoteStatus;
   reply: string | null;
-  resolvedRevisionId: number | null;
+  resolvedRevisionId: string | null;
   newStartSec: number | null;
   newEndSec: number | null;
   thread: GVideoNoteMessage[];
   authorType: ActorType;
   authorUserId: number | null;
-  authorWorkerId: number | null;
+  authorWorkerId: string | null;
   frameUrl: string | null;
   endFrameUrl: string | null;
   createdAt: string;
@@ -163,8 +164,8 @@ export interface VideoNoteInput {
   startSec?: number;
   endSec?: number | null;
   text?: string | null;
-  assetMediaId?: number | null;
-  mediaId?: number | null;
+  assetMediaId?: string | null;
+  mediaId?: string | null;
   props?: VideoNoteProps;
   shared?: boolean;
 }
@@ -175,63 +176,63 @@ export interface GWaveform {
 }
 
 /** Sound waves of the variant's media (all revisions), by media id. Fetched apart: they are bulky. */
-export function fetchWaveforms(variantId: number) {
-  return graphqlRequest<{ variant: { revisions: Array<{ media: Array<{ id: number; waveform: GWaveform | null }> }> } }>(
-    `query G2Waveforms($id: Int!) { variant(id: $id) { revisions { media { id waveform { bucketSec peaks } } } } }`,
+export function fetchWaveforms(variantId: string) {
+  return graphqlRequest<{ variant: { revisions: Array<{ media: Array<{ id: string; waveform: GWaveform | null }> }> } }>(
+    `query G2Waveforms($id: ID!) { variant(id: $id) { revisions { media { id waveform { bucketSec peaks } } } } }`,
     { id: variantId },
   ).then((d) => {
-    const out: Record<number, GWaveform> = {};
+    const out: Record<string, GWaveform> = {};
     for (const r of d.variant.revisions) for (const m of r.media) if (m.waveform) out[m.id] = m.waveform;
     return out;
   });
 }
 
 export const videoNoteMutations = {
-  add: (variantId: number, input: VideoNoteInput) =>
+  add: (variantId: string, input: VideoNoteInput) =>
     graphqlRequest<{ addVideoNote: GVideoNote }>(
-      `mutation G2AddNote($variantId: Int!, $input: VideoNoteInput!) { addVideoNote(variantId: $variantId, input: $input) { ${VIDEO_NOTE} } }`,
+      `mutation G2AddNote($variantId: ID!, $input: VideoNoteInput!) { addVideoNote(variantId: $variantId, input: $input) { ${VIDEO_NOTE} } }`,
       { variantId, input },
     ).then((d) => d.addVideoNote),
-  update: (id: number, input: VideoNoteInput) =>
+  update: (id: string, input: VideoNoteInput) =>
     graphqlRequest<{ updateVideoNote: GVideoNote }>(
-      `mutation G2UpdateNote($id: Int!, $input: VideoNoteInput!) { updateVideoNote(id: $id, input: $input) { ${VIDEO_NOTE} } }`,
+      `mutation G2UpdateNote($id: ID!, $input: VideoNoteInput!) { updateVideoNote(id: $id, input: $input) { ${VIDEO_NOTE} } }`,
       { id, input },
     ).then((d) => d.updateVideoNote),
-  remove: (id: number) => graphqlRequest(`mutation G2DeleteNote($id: Int!) { deleteVideoNote(id: $id) }`, { id }),
-  resolve: (id: number, status: "done" | "declined", reply?: string | null) =>
-    graphqlRequest(`mutation G2ResolveNote($id: Int!, $status: String!, $reply: String) { resolveVideoNote(id: $id, status: $status, reply: $reply) { id status } }`, {
+  remove: (id: string) => graphqlRequest(`mutation G2DeleteNote($id: ID!) { deleteVideoNote(id: $id) }`, { id }),
+  resolve: (id: string, status: "done" | "declined", reply?: string | null) =>
+    graphqlRequest(`mutation G2ResolveNote($id: ID!, $status: String!, $reply: String) { resolveVideoNote(id: $id, status: $status, reply: $reply) { id status } }`, {
       id,
       status,
       reply: reply ?? null,
     }),
-  reopen: (id: number, comment?: string | null) =>
-    graphqlRequest(`mutation G2ReopenNote($id: Int!, $comment: String) { reopenVideoNote(id: $id, comment: $comment) { id status } }`, {
+  reopen: (id: string, comment?: string | null) =>
+    graphqlRequest(`mutation G2ReopenNote($id: ID!, $comment: String) { reopenVideoNote(id: $id, comment: $comment) { id status } }`, {
       id,
       comment: comment ?? null,
     }),
-  reply: (id: number, text: string) =>
-    graphqlRequest(`mutation G2ReplyNote($id: Int!, $text: String!) { replyVideoNote(id: $id, text: $text) { id } }`, { id, text }),
+  reply: (id: string, text: string) =>
+    graphqlRequest(`mutation G2ReplyNote($id: ID!, $text: String!) { replyVideoNote(id: $id, text: $text) { id } }`, { id, text }),
 };
 
 export interface GPublication {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
-  topicId: number | null;
+  topicId: string | null;
   topic: GTopic | null;
   scheduledAt: string | null;
   rollup: string;
   variants: GVariantFull[];
-  prototype?: { accountId: number; approved: boolean; waitingAccountIds: number[]; queuedAccountIds: number[] } | null;
+  prototype?: { accountId: string; approved: boolean; waitingAccountIds: string[]; queuedAccountIds: string[] } | null;
 }
 
 export interface GQueueGroup {
-  publication: { id: number; name: string; topic: GTopic | null; scheduledAt: string | null };
+  publication: { id: string; name: string; topic: GTopic | null; scheduledAt: string | null };
   variants: GVariant[];
 }
 
 export interface GWorker {
-  id: number;
+  id: string;
   name: string;
 }
 
@@ -284,9 +285,9 @@ export function errorMessage(e: unknown): string {
 
 // ---- queries -----------------------------------------------------------------------------
 
-export function fetchReviewQueue(projectId: number, filter: { accountId?: number | null; topicId?: number | null }) {
+export function fetchReviewQueue(projectId: string, filter: { accountId?: string | null; topicId?: string | null }) {
   return graphqlRequest<{ reviewQueue: { groups: GQueueGroup[]; total: number } }>(
-    `query G2Queue($projectId: Int!, $filter: ReviewQueueFilterInput) {
+    `query G2Queue($projectId: ID!, $filter: ReviewQueueFilterInput) {
       reviewQueue(projectId: $projectId, filter: $filter) {
         total
         groups { publication { id name scheduledAt topic { id name color } } variants { ${VARIANT} } }
@@ -296,9 +297,9 @@ export function fetchReviewQueue(projectId: number, filter: { accountId?: number
   ).then((d) => d.reviewQueue);
 }
 
-export function fetchProjectRefs(projectId: number) {
-  return graphqlRequest<{ accounts: GAccount[]; topics: GTopic[]; project: { id: number; name: string; timezone: string } | null }>(
-    `query G2Refs($projectId: Int!) {
+export function fetchProjectRefs(projectId: string) {
+  return graphqlRequest<{ accounts: GAccount[]; topics: GTopic[]; project: { id: string; name: string; timezone: string } | null }>(
+    `query G2Refs($projectId: ID!) {
       project(id: $projectId) { id name timezone }
       accounts(projectId: $projectId) { ${ACCOUNT} }
       topics(projectId: $projectId) { id name color }
@@ -311,9 +312,9 @@ export function fetchWorkers() {
   return graphqlRequest<{ workers: GWorker[] }>(`query G2Workers { workers { id name } }`).then((d) => d.workers);
 }
 
-export function fetchPublication(id: number) {
+export function fetchPublication(id: string) {
   return graphqlRequest<{ publication: GPublication }>(
-    `query G2Publication($id: Int!) {
+    `query G2Publication($id: ID!) {
       publication(id: $id) { id projectId name topicId topic { id name color } scheduledAt rollup prototype { accountId approved waitingAccountIds queuedAccountIds } variants { ${VARIANT_FULL} } }
     }`,
     { id },
@@ -321,13 +322,13 @@ export function fetchPublication(id: number) {
 }
 
 /** One variant with revisions, journal and video notes (the queue's video review). */
-export function fetchVariantFull(id: number) {
-  return graphqlRequest<{ variant: GVariantFull }>(`query G2VariantFull($id: Int!) { variant(id: $id) { ${VARIANT_FULL} } }`, { id }).then((d) => d.variant);
+export function fetchVariantFull(id: string) {
+  return graphqlRequest<{ variant: GVariantFull }>(`query G2VariantFull($id: ID!) { variant(id: $id) { ${VARIANT_FULL} } }`, { id }).then((d) => d.variant);
 }
 
-export function fetchMediaLibrary(projectId: number, kind?: string | null) {
+export function fetchMediaLibrary(projectId: string, kind?: string | null) {
   return graphqlRequest<{ media: { items: GMedia[]; total: number }; mediaUploadInfo: MediaUploadInfo }>(
-    `query G2Media($projectId: Int!, $kind: String) {
+    `query G2Media($projectId: ID!, $kind: String) {
       media(projectId: $projectId, kind: $kind, limit: 200) { total items { ${MEDIA} } }
       mediaUploadInfo(projectId: $projectId) { url method maxImageBytes maxVideoBytes allowedMimeTypes }
     }`,
@@ -348,84 +349,84 @@ export interface MediaUploadInfo {
 const V = `variant { id status currentRevisionId }`;
 
 export const mutations = {
-  approve: (variantId: number, expectedRevisionId: number) =>
-    graphqlRequest(`mutation G2Approve($variantId: Int!, $rev: Int!) { approveVariant(variantId: $variantId, expectedRevisionId: $rev) { id status } }`, {
+  approve: (variantId: string, expectedRevisionId: string) =>
+    graphqlRequest(`mutation G2Approve($variantId: ID!, $rev: ID!) { approveVariant(variantId: $variantId, expectedRevisionId: $rev) { id status } }`, {
       variantId,
       rev: expectedRevisionId,
     }),
-  requestChanges: (variantId: number, comment: string, chunks?: Array<{ chunkId: number; note: string | null }>) =>
+  requestChanges: (variantId: string, comment: string, chunks?: Array<{ chunkId: string; note: string | null }>) =>
     graphqlRequest(
-      `mutation G2Changes($variantId: Int!, $comment: String, $chunks: [ChunkRequestInput!]) { requestChanges(variantId: $variantId, comment: $comment, chunks: $chunks) { id status } }`,
+      `mutation G2Changes($variantId: ID!, $comment: String, $chunks: [ChunkRequestInput!]) { requestChanges(variantId: $variantId, comment: $comment, chunks: $chunks) { id status } }`,
       { variantId, comment, chunks: chunks?.length ? chunks : null },
     ),
-  reject: (variantId: number, comment: string | undefined, redo: boolean) =>
+  reject: (variantId: string, comment: string | undefined, redo: boolean) =>
     graphqlRequest(
-      `mutation G2Reject($variantId: Int!, $comment: String, $redo: Boolean) { rejectVariant(variantId: $variantId, comment: $comment, redo: $redo) { id status } }`,
+      `mutation G2Reject($variantId: ID!, $comment: String, $redo: Boolean) { rejectVariant(variantId: $variantId, comment: $comment, redo: $redo) { id status } }`,
       { variantId, comment: comment ?? null, redo },
     ),
-  revoke: (variantId: number, comment?: string) =>
-    graphqlRequest(`mutation G2Revoke($variantId: Int!, $comment: String) { revokeApproval(variantId: $variantId, comment: $comment) { id status } }`, {
+  revoke: (variantId: string, comment?: string) =>
+    graphqlRequest(`mutation G2Revoke($variantId: ID!, $comment: String) { revokeApproval(variantId: $variantId, comment: $comment) { id status } }`, {
       variantId,
       comment: comment ?? null,
     }),
-  submit: (variantId: number, comment?: string) =>
-    graphqlRequest(`mutation G2Submit($variantId: Int!, $comment: String) { submitVariant(variantId: $variantId, comment: $comment) { id status } }`, {
+  submit: (variantId: string, comment?: string) =>
+    graphqlRequest(`mutation G2Submit($variantId: ID!, $comment: String) { submitVariant(variantId: $variantId, comment: $comment) { id status } }`, {
       variantId,
       comment: comment ?? null,
     }),
-  saveRevision: (input: { variantId: number; content: string; title: string | null; mediaIds: number[]; note?: string | null; approve: boolean }) =>
-    graphqlRequest<{ saveVariantRevision: { revision: { id: number; number: number }; variant: { id: number; status: string } } }>(
-      `mutation G2Save($variantId: Int!, $content: String!, $title: String, $mediaIds: [Int!], $note: String, $approve: Boolean) {
+  saveRevision: (input: { variantId: string; content: string; title: string | null; mediaIds: string[]; note?: string | null; approve: boolean }) =>
+    graphqlRequest<{ saveVariantRevision: { revision: { id: string; number: number }; variant: { id: string; status: string } } }>(
+      `mutation G2Save($variantId: ID!, $content: String!, $title: String, $mediaIds: [ID!], $note: String, $approve: Boolean) {
         saveVariantRevision(variantId: $variantId, content: $content, title: $title, mediaIds: $mediaIds, note: $note, approve: $approve) {
           revision { id number } ${V}
         }
       }`,
       { ...input, note: input.note ?? null },
     ),
-  comment: (variantId: number, comment: string) =>
-    graphqlRequest(`mutation G2Comment($variantId: Int!, $comment: String!) { addVariantComment(variantId: $variantId, comment: $comment) { id } }`, {
+  comment: (variantId: string, comment: string) =>
+    graphqlRequest(`mutation G2Comment($variantId: ID!, $comment: String!) { addVariantComment(variantId: $variantId, comment: $comment) { id } }`, {
       variantId,
       comment,
     }),
-  cancel: (variantId: number, comment?: string) =>
-    graphqlRequest(`mutation G2Cancel($variantId: Int!, $comment: String) { cancelVariant(variantId: $variantId, comment: $comment) { id status } }`, {
+  cancel: (variantId: string, comment?: string) =>
+    graphqlRequest(`mutation G2Cancel($variantId: ID!, $comment: String) { cancelVariant(variantId: $variantId, comment: $comment) { id status } }`, {
       variantId,
       comment: comment ?? null,
     }),
-  schedule: (variantId: number, scheduledAt: string | null) =>
+  schedule: (variantId: string, scheduledAt: string | null) =>
     graphqlRequest(
-      `mutation G2Schedule($variantId: Int!, $scheduledAt: String) { setVariantSchedule(variantId: $variantId, scheduledAt: $scheduledAt) { id scheduledAt } }`,
+      `mutation G2Schedule($variantId: ID!, $scheduledAt: String) { setVariantSchedule(variantId: $variantId, scheduledAt: $scheduledAt) { id scheduledAt } }`,
       { variantId, scheduledAt },
     ),
   addVariant: (input: {
-    publicationId: number;
-    accountId: number;
+    publicationId: string;
+    accountId: string;
     content: string;
     title: string | null;
-    mediaIds: number[];
+    mediaIds: string[];
     submit: boolean;
     format?: VariantFormat | null;
   }) =>
-    graphqlRequest<{ addVariant: { id: number } }>(
-      `mutation G2AddVariant($publicationId: Int!, $accountId: Int!, $content: String!, $title: String, $mediaIds: [Int!], $submit: Boolean, $format: String) {
+    graphqlRequest<{ addVariant: { id: string } }>(
+      `mutation G2AddVariant($publicationId: ID!, $accountId: ID!, $content: String!, $title: String, $mediaIds: [ID!], $submit: Boolean, $format: String) {
         addVariant(publicationId: $publicationId, accountId: $accountId, content: $content, title: $title, mediaIds: $mediaIds, submit: $submit, format: $format) { id }
       }`,
       { ...input, format: input.format ?? null },
     ).then((d) => d.addVariant),
-  setFormat: (variantId: number, format: VariantFormat) =>
-    graphqlRequest<{ setVariantFormat: { id: number; format: VariantFormat } }>(
-      `mutation G2SetFormat($variantId: Int!, $format: String!) { setVariantFormat(variantId: $variantId, format: $format) { id format } }`,
+  setFormat: (variantId: string, format: VariantFormat) =>
+    graphqlRequest<{ setVariantFormat: { id: string; format: VariantFormat } }>(
+      `mutation G2SetFormat($variantId: ID!, $format: String!) { setVariantFormat(variantId: $variantId, format: $format) { id format } }`,
       { variantId, format },
     ).then((d) => d.setVariantFormat),
   createPublication: (input: {
-    projectId: number;
+    projectId: string;
     name: string;
-    topicId: number | null;
+    topicId: string | null;
     scheduledAt: string | null;
     submit: boolean;
-    variants: Array<{ accountId: number; content: string; title: string | null; mediaIds: number[]; format?: VariantFormat | null }>;
+    variants: Array<{ accountId: string; content: string; title: string | null; mediaIds: string[]; format?: VariantFormat | null }>;
   }) =>
-    graphqlRequest<{ createPublication: { id: number; variants: Array<{ id: number }> } }>(
+    graphqlRequest<{ createPublication: { id: string; variants: Array<{ id: string }> } }>(
       `mutation G2CreatePublication($input: CreatePublicationInput!) { createPublication(input: $input) { id variants { id } } }`,
       { input },
     ).then((d) => d.createPublication),
@@ -441,7 +442,7 @@ export interface GReadinessCheck {
 }
 
 export interface GReadiness {
-  variantId: number;
+  variantId: string;
   format: VariantFormat;
   formatLabel: string;
   publishMode: AccountPublishMode;
@@ -451,16 +452,16 @@ export interface GReadiness {
 }
 
 /** Content vs format + the bot's rights for this format (Telegram API call on the server). */
-export async function fetchReadiness(variantId: number): Promise<GReadiness> {
+export async function fetchReadiness(variantId: string): Promise<GReadiness> {
   const d = await graphqlRequest<{ publishReadiness: GReadiness }>(
-    `query G2Readiness($variantId: Int!) { publishReadiness(variantId: $variantId) { variantId format formatLabel publishMode ok sender checks { group ok level text } } }`,
+    `query G2Readiness($variantId: ID!) { publishReadiness(variantId: $variantId) { variantId format formatLabel publishMode ok sender checks { group ok level text } } }`,
     { variantId },
   );
   return d.publishReadiness;
 }
 
 /** Raw upload: POST bytes to /api/media/upload?projectId=&name= with the file's Content-Type. */
-export async function uploadMedia(projectId: number, file: File): Promise<GMedia> {
+export async function uploadMedia(projectId: string, file: File): Promise<GMedia> {
   const url = `/api/media/upload?projectId=${encodeURIComponent(String(projectId))}&name=${encodeURIComponent(file.name)}`;
   const res = await fetch(url, {
     method: "POST",
@@ -501,14 +502,11 @@ export function fromLocalInput(value: string): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-export function numParam(v: unknown): number | null {
-  const n = Number(Array.isArray(v) ? v[0] : v);
-  return Number.isSafeInteger(n) && n > 0 ? n : null;
-}
+export const idParam = (v: unknown): string | null => asId(v);
 
-export function continuePrototype(publicationId: number, accountIds: number[]) {
-  return graphqlRequest<{ continuePrototype: { id: number } }>(
-    `mutation G2ContinuePrototype($publicationId: Int!, $accountIds: [Int!]!) {
+export function continuePrototype(publicationId: string, accountIds: string[]) {
+  return graphqlRequest<{ continuePrototype: { id: string } }>(
+    `mutation G2ContinuePrototype($publicationId: ID!, $accountIds: [ID!]!) {
       continuePrototype(publicationId: $publicationId, accountIds: $accountIds) { id }
     }`,
     { publicationId, accountIds },

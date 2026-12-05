@@ -4,20 +4,7 @@ import { RubricModel } from "../../models/Rubric.js";
 import { CONTENT_FORMATS } from "../../models/enums.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
-import {
-  defineTool,
-  defined,
-  enumList,
-  idSchema,
-  int,
-  invalid,
-  iso,
-  paging,
-  pagingSchema,
-  str,
-  stringArray,
-  type Params,
-} from "../util.js";
+import { defineTool, defined, enumList, idSchema, invalid, iso, paging, pagingSchema, str, stringArray, type Params, uuid } from "../util.js";
 
 /** Topics (RubricModel, "Темы"): announcement, case study, promo… each with its own prompt. */
 
@@ -28,8 +15,8 @@ const GROUP_DESCRIPTION =
 
 export function topicDTO(row: RubricModel) {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     color: row.color ?? null,
     prompt: row.prompt ?? null,
@@ -40,10 +27,10 @@ export function topicDTO(row: RubricModel) {
   };
 }
 
-async function loadTopic(actor: Actor, id: number): Promise<RubricModel> {
+async function loadTopic(actor: Actor, id: string): Promise<RubricModel> {
   const row = await RubricModel.findByPk(id);
   if (!row) throw notFound("Topic");
-  await assertProject(actor, Number(row.projectId));
+  await assertProject(actor, String(row.projectId));
   return row;
 }
 
@@ -85,7 +72,7 @@ export const topicsTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const { limit, offset } = paging(p);
-      const where = await projectScope(actor, int(p, "projectId"));
+      const where = await projectScope(actor, uuid(p, "projectId"));
       const { rows, count } = await RubricModel.findAndCountAll({ where, order: [["id", "ASC"]], limit, offset });
       return { items: rows.map(topicDTO), total: count };
     },
@@ -102,7 +89,7 @@ export const topicsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const projectId = int(p, "projectId", { required: true });
+      const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
       if (!(await ProjectModel.findByPk(projectId, { attributes: ["id"] }))) throw notFound("Project");
       const fields = fieldsOf(p);
@@ -123,7 +110,7 @@ export const topicsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadTopic(actor, int(p, "id", { required: true }));
+      const row = await loadTopic(actor, uuid(p, "id", { required: true }));
       const fields = fieldsOf(p);
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       await row.update(fields);
@@ -142,8 +129,8 @@ export const topicsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadTopic(actor, int(p, "id", { required: true }));
-      const id = Number(row.id);
+      const row = await loadTopic(actor, uuid(p, "id", { required: true }));
+      const id = String(row.id);
       await row.destroy();
       return { deleted: true, id };
     },

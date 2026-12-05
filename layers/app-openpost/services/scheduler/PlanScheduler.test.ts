@@ -19,7 +19,7 @@ function fakeWorkflow() {
       if (failFor?.(input)) throw new Error("boom");
       calls.push({ actor, input });
       seq += 1;
-      return { id: seq, projectId: input.projectId } as TaskDTO;
+      return { id: String(seq), projectId: input.projectId } as TaskDTO;
     },
     async expireLeases(now?: Date) {
       expired.push(now!);
@@ -29,7 +29,7 @@ function fakeWorkflow() {
   return { wf, calls, expired, failOn: (fn: (input: CreateTaskInput) => boolean) => (failFor = fn) };
 }
 
-const access = (allowedProjectIds: number[]): ProjectAccess => ({
+const access = (allowedProjectIds: string[]): ProjectAccess => ({
   async projectIdsFor() {
     return allowedProjectIds;
   },
@@ -41,11 +41,11 @@ const access = (allowedProjectIds: number[]): ProjectAccess => ({
 
 describe("PlanScheduler", () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
-  let projectId: number;
-  let accA: number;
-  let accB: number;
-  let accOff: number;
-  let topicId: number;
+  let projectId: string;
+  let accA: string;
+  let accB: string;
+  let accOff: string;
+  let topicId: string;
 
   beforeAll(async () => {
     db = await createTestDb();
@@ -203,7 +203,7 @@ describe("PlanScheduler", () => {
     const s = make(wf, now);
     const user: Actor = { type: "user", userId: 1, isAdmin: false };
     const res = await s.runNow(user, p.id);
-    expect(res).toEqual({ planId: p.id, taskId: 1, ranAt: now.toISOString() });
+    expect(res).toEqual({ planId: p.id, taskId: "1", ranAt: now.toISOString() });
     expect(calls).toHaveLength(1);
     expect(calls[0].actor).toBe(user);
     expect(calls[0].input).toMatchObject({ type: "generate", planId: p.id, title: "Блог — 08.12.2026 12:30" });
@@ -217,7 +217,7 @@ describe("PlanScheduler", () => {
     const p = await plan({ nextRunAt: null });
     const s = createPlanScheduler({ workflow: () => wf, access: () => access([]), log: silent });
     await expect(s.runNow({ type: "user", userId: 2, isAdmin: false }, p.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(s.runNow({ type: "system" }, 999999)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(s.runNow({ type: "system" }, "00000000-0000-0000-0000-000000000000")).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(calls).toHaveLength(0);
   });
 
@@ -313,9 +313,9 @@ describe("cronFromSchedule / scheduleFromCron", () => {
 
 describe("PlanScheduler v4: human accounts and feedback checks", () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
-  let projectId: number;
-  let agentAcc: number;
-  let humanAcc: number;
+  let projectId: string;
+  let agentAcc: string;
+  let humanAcc: string;
 
   beforeAll(async () => {
     db = await createTestDb();

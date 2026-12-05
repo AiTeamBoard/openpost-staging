@@ -1,3 +1,4 @@
+import { isId } from "../../models/ids.js";
 import { randomUUID } from "node:crypto";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
@@ -17,7 +18,7 @@ import {
   type UploadSlot,
 } from "../workflow/contracts.js";
 import { TOO_LARGE } from "./LocalDiskStorage.js";
-import { avMetaOf } from "../video/processor.js";
+import { avMetaOf, derivedKeyOf } from "../video/processor.js";
 import { VideoNoteModel } from "../../models/VideoNote.js";
 import { ChunkModel, ChunkVersionModel } from "../../models/Chunk.js";
 
@@ -90,31 +91,31 @@ function cleanName(name: string): string {
   return n.slice(0, 255);
 }
 
-export function mediaUrl(id: number): string {
+export function mediaUrl(id: string): string {
   return `/media/${id}`;
 }
 
 export function toMediaDTO(row: MediaFileModel): MediaDTO {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
-    variantId: row.variantId == null ? null : Number(row.variantId),
+    id: String(row.id),
+    projectId: String(row.projectId),
+    variantId: row.variantId == null ? null : String(row.variantId),
     name: row.name,
     kind: row.kind,
     source: row.source,
     mimeType: row.mimeType,
     size: Number(row.size),
     status: row.status,
-    url: mediaUrl(Number(row.id)),
+    url: mediaUrl(String(row.id)),
     previewUrl: row.previewUrl ?? null,
     generationPrompt: row.generationPrompt ?? null,
-    av: avSummaryOf(row.metadata, Number(row.id)),
+    av: avSummaryOf(row.metadata, String(row.id)),
     createdAt: new Date(row.createdAt).toISOString(),
   };
 }
 
 /** metadata.av without the bulky waveform: what lists and the agent need about a video/audio file. */
-export function avSummaryOf(metadata: unknown, mediaId?: number): MediaAvSummary | null {
+export function avSummaryOf(metadata: unknown, mediaId?: string): MediaAvSummary | null {
   const av = avMetaOf(metadata);
   if (!av) return null;
   const p = av.proxy;
@@ -141,8 +142,8 @@ export interface MediaServiceDeps {
   now?: () => Date;
   /** A file became ready (video/audio → ffmpeg processing, services/video). */
   onReady?: (media: MediaDTO) => void;
-  /** A media row was deleted (drop its derived files). */
-  onRemoved?: (mediaId: number) => void;
+  /** A media row was deleted (drop its derived files, kept under `derivedKey`). */
+  onRemoved?: (mediaId: string, derivedKey: string) => void;
 }
 
 export function createMediaService(deps: MediaServiceDeps): MediaService {
@@ -159,16 +160,16 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
 
   const sourceOf = (actor: Actor) => (actor.type === "agent" ? "agent" : "user");
 
-  function newStoragePath(projectId: number, ext: string): string {
+  function newStoragePath(projectId: string, ext: string): string {
     const d = now();
     const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
     return `${projectId}/${ym}/${randomUUID()}.${ext}`;
   }
 
-  async function load(actor: Actor, mediaId: number): Promise<MediaFileModel> {
-    const row = Number.isInteger(mediaId) && mediaId > 0 ? await MediaFileModel.findByPk(mediaId) : null;
+  async function load(actor: Actor, mediaId: string): Promise<MediaFileModel> {
+    const row = isId(mediaId) ? await MediaFileModel.findByPk(mediaId) : null;
     if (!row) throw notFound("Media");
-    await access.assertProject(actor, Number(row.projectId));
+    await access.assertProject(actor, String(row.projectId));
     return row;
   }
 
@@ -200,8 +201,8 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
           upload: { expiresAt, maxBytes, plannedPath: newStoragePath(input.projectId, ext), declaredSize: input.size ?? null },
         },
       } as never);
-      await row.update({ fileUrl: mediaUrl(Number(row.id)) });
-      return { mediaId: Number(row.id), uploadUrl: `/api/agent/v1/uploads/${row.id}`, method: "PUT", maxBytes, expiresAt };
+      await row.update({ fileUrl: mediaUrl(String(row.id)) });
+      return { mediaId: String(row.id), uploadUrl: `/api/agent/v1/uploads/${row.id}`, method: "PUT", maxBytes, expiresAt };
     },
 
     async receiveUpload(actor, mediaId, body, contentType): Promise<MediaDTO> {
@@ -214,7 +215,7 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       if (contentType && normalizeMime(contentType) !== row.mimeType) {
         throw new WorkflowError("VALIDATION", `Content-Type ${normalizeMime(contentType)} does not match the slot (${row.mimeType})`);
       }
-      const id = Number(row.id);
+      const id = String(row.id);
       // Claim the slot in the DB (works across processes): only one PUT may write to it.
       const [claimed] = await MediaFileModel.update({ status: UPLOADING }, { where: { id, status: "pending" } });
       if (claimed !== 1) throw new WorkflowError("CONFLICT", "Upload already in progress or slot already used");
@@ -223,7 +224,7 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
         const ext = MEDIA_MIME_TYPES[row.mimeType]?.ext ?? "bin";
         // A fresh path per attempt: a failed attempt's leftovers never collide with the next one.
         const maxBytes = Math.min(upload.maxBytes ?? Infinity, maxBytesFor(row.kind, row.mimeType));
-        stored = await storage.put(newStoragePath(Number(row.projectId), ext), body, { maxBytes });
+        stored = await storage.put(newStoragePath(String(row.projectId), ext), body, { maxBytes });
         const { upload: _drop, ...restMeta } = (row.metadata ?? {}) as Record<string, unknown>;
         const [count] = await MediaFileModel.update(
           { status: "ready", size: stored.size, storagePath: stored.storagePath, metadata: { ...restMeta, uploadedAt: now().toISOString() } },
@@ -258,7 +259,7 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
           storagePath: stored.storagePath,
           metadata: {},
         } as never);
-        await row.update({ fileUrl: mediaUrl(Number(row.id)) });
+        await row.update({ fileUrl: mediaUrl(String(row.id)) });
         return ready(toMediaDTO(row));
       } catch (err) {
         await storage.remove(stored.storagePath).catch(() => undefined);
@@ -289,24 +290,24 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       const row = await load(actor, mediaId);
       // Revisions are immutable: a file any revision (or a publish screenshot) points to must stay,
       // otherwise an approved post would silently lose media.
-      if (await isMediaInUse(Number(row.id), Number(row.projectId))) {
+      if (await isMediaInUse(String(row.id), String(row.projectId))) {
         throw new WorkflowError("CONFLICT", "Media is used in a post revision or as a publish screenshot", { reason: "in_use" });
       }
       const storagePath = row.storagePath;
       await row.destroy();
       if (storagePath) await storage.remove(storagePath);
-      deps.onRemoved?.(Number(row.id));
+      deps.onRemoved?.(String(row.id), derivedKeyOf(String(row.id), row.metadata));
     },
   };
 }
 
-async function isMediaInUse(mediaId: number, projectId: number): Promise<boolean> {
+async function isMediaInUse(mediaId: string, projectId: string): Promise<boolean> {
   // A file of any chunk version: tasks pinned to that version still need it.
   const chunkVersions = await ChunkVersionModel.findAll({
     attributes: ["mediaIds"],
     include: [{ model: ChunkModel, as: "chunk", attributes: [], where: { projectId }, required: true }],
   });
-  if (chunkVersions.some((v) => Array.isArray(v.mediaIds) && v.mediaIds.some((x) => Number(x) === mediaId))) return true;
+  if (chunkVersions.some((v) => Array.isArray(v.mediaIds) && v.mediaIds.some((x) => x === mediaId))) return true;
   const inProject = {
     model: PublicationModel,
     as: "publication",
@@ -318,8 +319,8 @@ async function isMediaInUse(mediaId: number, projectId: number): Promise<boolean
     attributes: ["id", "mediaIds", "screenshotMediaId"],
     include: [inProject],
   });
-  const has = (ids: unknown) => Array.isArray(ids) && ids.some((x) => Number(x) === mediaId);
-  if (variants.some((v) => Number(v.screenshotMediaId) === mediaId || has(v.mediaIds))) return true;
+  const has = (ids: unknown) => Array.isArray(ids) && ids.some((x) => x === mediaId);
+  if (variants.some((v) => String(v.screenshotMediaId) === mediaId || has(v.mediaIds))) return true;
   if (variants.length === 0) return false;
   // An insert of a video review note (the agent still needs the file).
   if (await VideoNoteModel.count({ where: { assetMediaId: mediaId, variantId: variants.map((v) => v.id) } })) return true;
@@ -331,7 +332,7 @@ async function isMediaInUse(mediaId: number, projectId: number): Promise<boolean
 }
 
 /** For the GET route: the storage path of a media row (access must be checked by the caller). */
-export async function storagePathOf(mediaId: number): Promise<string | null> {
+export async function storagePathOf(mediaId: string): Promise<string | null> {
   const row = await MediaFileModel.findByPk(mediaId, { attributes: ["id", "storagePath", "status"] });
   return row && row.status === "ready" ? row.storagePath : null;
 }

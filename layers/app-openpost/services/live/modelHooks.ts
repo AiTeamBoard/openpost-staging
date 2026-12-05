@@ -1,3 +1,4 @@
+import { parseId } from "../../models/ids.js";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
@@ -55,25 +56,25 @@ function targets(): Target[] {
   ];
 }
 
-function scalarId(v: unknown): number | null {
-  const n = typeof v === "string" ? Number(v) : v;
-  return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : null;
+/** Only a plain id: a `where` may hold an operator object instead. */
+function scalarId(v: unknown): string | null {
+  return parseId(v);
 }
 
-async function projectOfPublication(id: number | null): Promise<number | null> {
+async function projectOfPublication(id: string | null): Promise<string | null> {
   if (!id) return null;
   const row = await PublicationModel.findByPk(id, { attributes: ["id", "projectId"] });
   return scalarId(row?.get("projectId"));
 }
 
-async function projectOfVariant(id: number | null): Promise<number | null> {
+async function projectOfVariant(id: string | null): Promise<string | null> {
   if (!id) return null;
   const row = await PostVariantModel.findByPk(id, { attributes: ["id", "publicationId"] });
   return projectOfPublication(scalarId(row?.get("publicationId")));
 }
 
 /** projectId from the row's own attributes (or a `where`), walking up publication/variant. */
-export async function resolveProjectId(entity: LiveEntity, attrs: Attrs): Promise<number | null> {
+export async function resolveProjectId(entity: LiveEntity, attrs: Attrs): Promise<string | null> {
   if (entity === "worker") return null;
   if (entity === "project") return scalarId(attrs.id);
   const direct = scalarId(attrs.projectId);

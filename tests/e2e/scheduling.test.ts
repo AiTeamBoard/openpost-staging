@@ -76,13 +76,13 @@ describe.skipIf(!ENABLED)("e2e v3: platform scheduling and OpenPost's Telegram s
 
     const { createProject } = await app.gql(`mutation { createProject(input: { name: "E2E v3", timezone: "Europe/Moscow" }) { id } }`);
     ids.project = createProject.id;
-    const account = `mutation($p: Int!, $input: AccountInput!) { createAccount(projectId: $p, input: $input) { id publishMode senderConfigured } }`;
+    const account = `mutation($p: ID!, $input: AccountInput!) { createAccount(projectId: $p, input: $input) { id publishMode senderConfigured } }`;
     ids.vk = (await app.gql(account, { p: ids.project, input: { name: "VK", socialNetwork: "vk", url: "https://vk.com/e2e" } })).createAccount.id;
     const tgAcc = await app.gql(account, { p: ids.project, input: { name: "TG", socialNetwork: "telegram", publishMode: "openpost" } });
     expect(tgAcc.createAccount).toMatchObject({ publishMode: "openpost", senderConfigured: false });
     ids.tg = tgAcc.createAccount.id;
 
-    const { issueWorkerKey } = await app.gql(`mutation($p: [Int!]) { issueWorkerKey(name: "fake", allowedProjectIds: $p) { key } }`, { p: [ids.project] });
+    const { issueWorkerKey } = await app.gql(`mutation($p: [ID!]) { issueWorkerKey(name: "fake", allowedProjectIds: $p) { key } }`, { p: [ids.project] });
     const common = { url: app.base, key: issueWorkerKey.key, projectId: ids.project, log: () => undefined, schedule: ["vk"] };
     agent = new FakeAgent({ ...common, scheduleDelayMs: 1000 });
     lateAgent = new FakeAgent({ ...common, scheduleDelayMs: 3600_000 });
@@ -99,11 +99,11 @@ describe.skipIf(!ENABLED)("e2e v3: platform scheduling and OpenPost's Telegram s
       { input: { projectId: ids.project, name, submit: true, variants: [{ accountId: ids.vk, content: `${name}: текст` }] } },
     );
     const v = createPublication.variants[0];
-    await app.gql(`mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`, { v: v.id, r: v.currentRevisionId });
+    await app.gql(`mutation($v: ID!, $r: ID!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`, { v: v.id, r: v.currentRevisionId });
     return v.id as number;
   }
 
-  const variant = async (id: number) => (await app.gql(`query($id: Int!) { variant(id: $id) { ${V} } }`, { id })).variant;
+  const variant = async (id: string) => (await app.gql(`query($id: ID!) { variant(id: $id) { ${V} } }`, { id })).variant;
 
   it("VK: the agent schedules on the platform (now+1s), then verifies → published", async () => {
     const id = await vkPost("Отложка VK");
@@ -116,7 +116,7 @@ describe.skipIf(!ENABLED)("e2e v3: platform scheduling and OpenPost's Telegram s
 
     // In the calendar at its platform time.
     const at = Date.parse(scheduled.platformScheduledAt);
-    const { calendar } = await app.gql(`query($p: Int!, $f: String!, $t: String!) { calendar(projectId: $p, from: $f, to: $t) { id status } }`, {
+    const { calendar } = await app.gql(`query($p: ID!, $f: String!, $t: String!) { calendar(projectId: $p, from: $f, to: $t) { id status } }`, {
       p: ids.project,
       f: new Date(at - 60_000).toISOString(),
       t: new Date(at + 60_000).toISOString(),
@@ -135,7 +135,7 @@ describe.skipIf(!ENABLED)("e2e v3: platform scheduling and OpenPost's Telegram s
   it("revoking a post the agent queued → unschedule task; the agent completes it", async () => {
     const id = await vkPost("Отменим");
     expect((await lateAgent.step(["publish"]))?.outcome).toMatchObject({ kind: "scheduled" });
-    const { revokeApproval } = await app.gql(`mutation($v: Int!) { revokeApproval(variantId: $v, comment: "не сейчас") { status platformScheduledAt } }`, { v: id });
+    const { revokeApproval } = await app.gql(`mutation($v: ID!) { revokeApproval(variantId: $v, comment: "не сейчас") { status platformScheduledAt } }`, { v: id });
     expect(revokeApproval).toEqual({ status: "pending_review", platformScheduledAt: null });
     expect(await lateAgent.step(["verify"])).toBeNull(); // the verify task is cancelled
     const step = await lateAgent.step(["unschedule"]);
@@ -147,10 +147,10 @@ describe.skipIf(!ENABLED)("e2e v3: platform scheduling and OpenPost's Telegram s
   });
 
   it.skipIf(!PUBLISHER_WIRED)("Telegram (publishMode=openpost): bot check, approve → scheduled → sent by OpenPost → published with a t.me link", async () => {
-    const bad = await app.gql(`mutation($a: Int!) { setTelegramSender(accountId: $a, botToken: "1:wrong", chatId: "@e2e_coffee") { ok error } }`, { a: ids.tg });
+    const bad = await app.gql(`mutation($a: ID!) { setTelegramSender(accountId: $a, botToken: "1:wrong", chatId: "@e2e_coffee") { ok error } }`, { a: ids.tg });
     expect(bad.setTelegramSender.ok).toBe(false);
     expect(bad.setTelegramSender.error).toContain("токен");
-    const good = await app.gql(`mutation($a: Int!) { setTelegramSender(accountId: $a, botToken: "42:e2e-token", chatId: "@e2e_coffee") { ok label error } }`, { a: ids.tg });
+    const good = await app.gql(`mutation($a: ID!) { setTelegramSender(accountId: $a, botToken: "42:e2e-token", chatId: "@e2e_coffee") { ok label error } }`, { a: ids.tg });
     expect(good.setTelegramSender).toEqual({ ok: true, label: "@e2e_bot → E2E кофейня", error: null });
 
     // A photo uploaded by the user.
@@ -160,7 +160,7 @@ describe.skipIf(!ENABLED)("e2e v3: platform scheduling and OpenPost's Telegram s
       body: new Uint8Array((await import("../../devtools/fakeAgent.js")).generatePng("tg")),
     });
     expect(upload.status).toBeLessThan(300);
-    const media = (await upload.json()) as { id: number };
+    const media = (await upload.json()) as { id: string };
 
     const { createPublication } = await app.gql(
       `mutation($input: CreatePublicationInput!) { createPublication(input: $input) { id variants { id currentRevisionId } } }`,
@@ -169,7 +169,7 @@ describe.skipIf(!ENABLED)("e2e v3: platform scheduling and OpenPost's Telegram s
     const v = createPublication.variants[0];
     const sendsBefore = tg.calls.filter((c) => c.method === "sendPhoto").length;
     const { approveVariant } = await app.gql(
-      `mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status publishMode openTaskId } }`,
+      `mutation($v: ID!, $r: ID!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status publishMode openTaskId } }`,
       { v: v.id, r: v.currentRevisionId },
     );
     expect(approveVariant).toEqual({ status: "scheduled", publishMode: "openpost", openTaskId: null });

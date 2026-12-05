@@ -14,7 +14,7 @@ describe("Telegram notifier", () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
   let ownerId: number;
   let project: ProjectModel;
-  let accountId: number;
+  let accountId: string;
   let warn: ReturnType<typeof vi.fn>;
   let error: ReturnType<typeof vi.fn>;
 
@@ -53,11 +53,11 @@ describe("Telegram notifier", () => {
     return PublicationModel.create({ projectId, name } as never);
   }
 
-  async function variant(pubId: number, content = "Текст поста про новое меню", status: VariantStatus = "pending_review", accId: number | null = accountId) {
+  async function variant(pubId: string, content = "Текст поста про новое меню", status: VariantStatus = "pending_review", accId: string | null = accountId) {
     return PostVariantModel.create({ publicationId: pubId, accountId: accId, content, status } as never);
   }
 
-  async function event(variantId: number, action: ReviewAction, extra: Partial<ReviewEventModel> = {}) {
+  async function event(variantId: string, action: ReviewAction, extra: Partial<ReviewEventModel> = {}) {
     const toStatus: Partial<Record<ReviewAction, VariantStatus>> = {
       submitted: "pending_review",
       published: "published",

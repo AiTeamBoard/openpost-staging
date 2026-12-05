@@ -18,7 +18,7 @@ import { toast } from "@/components/ui/sonner";
 import { TaskStatusBadge, TaskTypeBadge } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { routes } from "@/v2/routes";
-import { formatShortDateTime } from "@/v2/format";
+import { formatShortDateTime, shortId } from "@/v2/format";
 import type { TaskStatus, TaskType } from "@/v2/types";
 import {
   errorText,
@@ -49,12 +49,12 @@ interface PlanDraft {
   monthDay: number;
   cron: string;
   brief: string;
-  topicId: number | null;
-  postTypeId: number | null;
+  topicId: string | null;
+  postTypeId: string | null;
   /** Selected platforms (with a post type: its platforms minus the skipped ones). */
-  accountIds: number[];
-  prototypeAccountId: number | null;
-  chunkIds: number[];
+  accountIds: string[];
+  prototypeAccountId: string | null;
+  chunkIds: string[];
   formats: string[];
   formatPicks: FormatPicks;
 }
@@ -104,7 +104,7 @@ interface Preview {
 }
 
 /** Live «Ближайшие запуски» through previewCron (debounced). */
-function useCronPreview(projectId: number, draft: PlanDraft) {
+function useCronPreview(projectId: string, draft: PlanDraft) {
   const [preview, setPreview] = React.useState<Preview | null>(null);
   const [error, setError] = React.useState<unknown>(null);
   const [loading, setLoading] = React.useState(false);
@@ -126,7 +126,7 @@ function useCronPreview(projectId: number, draft: PlanDraft) {
     setLoading(true);
     const t = setTimeout(() => {
       gql<{ previewCron: Preview }>(
-        `query G1PreviewCron($projectId: Int!, $cron: String, $schedule: PlanScheduleInput) {
+        `query G1PreviewCron($projectId: ID!, $cron: String, $schedule: PlanScheduleInput) {
           previewCron(projectId: $projectId, cron: $cron, schedule: $schedule, count: 3) { cron schedule { frequency time weekdays monthDay } nextRuns }
         }`,
         vars,
@@ -154,9 +154,9 @@ function useCronPreview(projectId: number, draft: PlanDraft) {
 
 // ---- run history -------------------------------------------------------------------------
 
-function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: number; planId: number; reloadKey: number; timezone: string }) {
+function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: string; planId: string; reloadKey: number; timezone: string }) {
   const { data, error, loading, reload } = useGql<{ contentPlan: { runs: TaskRow[] } | null }>(
-    `query G1PlanRuns($id: Int!) { contentPlan(id: $id) { runs(limit: 50) { ${TASK_FIELDS} } } }`,
+    `query G1PlanRuns($id: ID!) { contentPlan(id: $id) { runs(limit: 50) { ${TASK_FIELDS} } } }`,
     { id: planId },
     [planId, reloadKey],
   );
@@ -186,7 +186,7 @@ function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: num
                 <div className="flex items-center gap-2">
                   <TaskTypeBadge type={t.type as TaskType} size="sm" iconOnly />
                   <a href={routes.task(projectId, t.id)} className="font-medium text-sky-700 dark:text-sky-300 hover:underline">
-                    #{t.id} {t.title}
+                    #{shortId(t.id)} {t.title}
                   </a>
                 </div>
               </td>
@@ -199,7 +199,7 @@ function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: num
                   <span className="text-red-700 dark:text-red-300">{t.lastError}</span>
                 ) : t.publicationId ? (
                   <a href={routes.publication(projectId, t.publicationId)} className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline">
-                    Публикация #{t.publicationId} <ExternalLink className="h-3 w-3" aria-hidden />
+                    Публикация #{shortId(t.publicationId)} <ExternalLink className="h-3 w-3" aria-hidden />
                   </a>
                 ) : t.finishedAt ? (
                   <span className="text-muted-foreground">завершено {formatShortDateTime(t.finishedAt)}</span>
@@ -218,7 +218,7 @@ function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: num
 // ---- editor ------------------------------------------------------------------------------
 
 export interface PlanEditorProps {
-  projectId: number;
+  projectId: string;
   timezone: string;
   /** null = new plan. */
   plan: PlanRow | null;
@@ -274,7 +274,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
     });
 
   const setTopic = (value: string) => {
-    const topicId = value === "none" ? null : Number(value);
+    const topicId = value === "none" ? null : value;
     const topic = topics.find((t) => t.id === topicId);
     // A new topic brings its formats; no topic, nothing marked.
     setDraft((d) => ({ ...d, topicId, formats: topic?.formats ?? [], formatPicks: {} }));
@@ -312,14 +312,14 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
     try {
       if (plan) {
         const r = await gql<{ updateContentPlan: PlanRow }>(
-          `mutation G1UpdatePlan($id: Int!, $input: ContentPlanInput!) { updateContentPlan(id: $id, input: $input) { ${PLAN_FIELDS} } }`,
+          `mutation G1UpdatePlan($id: ID!, $input: ContentPlanInput!) { updateContentPlan(id: $id, input: $input) { ${PLAN_FIELDS} } }`,
           { id: plan.id, input },
         );
         toast.success("План сохранён");
         onSaved(r.updateContentPlan, false);
       } else {
         const r = await gql<{ createContentPlan: PlanRow }>(
-          `mutation G1CreatePlan($projectId: Int!, $input: ContentPlanInput!) { createContentPlan(projectId: $projectId, input: $input) { ${PLAN_FIELDS} } }`,
+          `mutation G1CreatePlan($projectId: ID!, $input: ContentPlanInput!) { createContentPlan(projectId: $projectId, input: $input) { ${PLAN_FIELDS} } }`,
           { projectId, input },
         );
         toast.success("План создан");
@@ -336,8 +336,8 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
     if (!plan) return;
     setRunning(true);
     try {
-      const r = await gql<{ runPlanNow: { taskId: number } }>(`mutation G1RunPlan($id: Int!) { runPlanNow(id: $id) { taskId ranAt } }`, { id: plan.id });
-      toast.success(`Создано задание #${r.runPlanNow.taskId}`, {
+      const r = await gql<{ runPlanNow: { taskId: string } }>(`mutation G1RunPlan($id: ID!) { runPlanNow(id: $id) { taskId ranAt } }`, { id: plan.id });
+      toast.success(`Создано задание #${shortId(r.runPlanNow.taskId)}`, {
         action: { label: "Открыть", onClick: () => window.location.assign(routes.task(projectId, r.runPlanNow.taskId)) },
       });
       setRunsKey((k) => k + 1);
@@ -599,7 +599,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
         destructive
         onConfirm={async () => {
           if (!plan) return;
-          await gql(`mutation G1DeletePlan($id: Int!) { deleteContentPlan(id: $id) }`, { id: plan.id });
+          await gql(`mutation G1DeletePlan($id: ID!) { deleteContentPlan(id: $id) }`, { id: plan.id });
           toast.success("План удалён");
           onDeleted();
         }}

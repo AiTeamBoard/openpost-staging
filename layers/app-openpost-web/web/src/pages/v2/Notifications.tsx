@@ -6,12 +6,12 @@ import { Button } from "@/components/ui/button";
 import { NetworkIcon, TONE_BADGE_CLASSES } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
-import { formatAgo, formatShortDateTime } from "@/v2/format";
+import { formatAgo, formatShortDateTime, shortId } from "@/v2/format";
 import type { Tone } from "@/v2/statuses";
 import { NOTIFICATION_FIELDS, qList, qStr, syncQuery, useGql, type GNotification } from "@/v2/g3/api";
 import { EmptyBlock, ErrorBlock, LoadingBlock, NOTIFICATION_KIND_LABELS, Spinner } from "@/v2/g3/ui";
 
-const QUERY = `query G3Notifications($limit: Int, $projectId: Int, $kinds: [String!]) {
+const QUERY = `query G3Notifications($limit: Int, $projectId: ID, $kinds: [String!]) {
   notifications(limit: $limit, projectId: $projectId, kinds: $kinds) { ${NOTIFICATION_FIELDS} }
   projects { id name }
 }`;
@@ -30,11 +30,11 @@ const STEP = 50;
 const MAX = 200;
 
 export default function NotificationsPage(props: V2ServerProps) {
-  const projectId = props.projectId ?? (Number(props.params.projectId) || null);
+  const projectId = props.projectId ?? (String(props.params.projectId) || null);
   const [all, setAll] = React.useState(qStr(props.query, "all") === "1" || projectId == null);
   const [kinds, setKinds] = React.useState<string[]>(qList(props.query, "kinds").filter((k) => KINDS.includes(k)));
   const [limit, setLimit] = React.useState(STEP);
-  const state = useGql<{ notifications: GNotification[]; projects: Array<{ id: number; name: string }> }>(QUERY, {
+  const state = useGql<{ notifications: GNotification[]; projects: Array<{ id: string; name: string }> }>(QUERY, {
     limit,
     projectId: all ? null : projectId,
     kinds: kinds.length ? kinds : null,
@@ -114,7 +114,7 @@ export default function NotificationsPage(props: V2ServerProps) {
                 const href =
                   n.taskId != null
                     ? routes.task(n.projectId, n.taskId)
-                    : routes.publication(n.projectId, n.publicationId ?? 0, n.variantId ?? undefined);
+                    : routes.publication(n.projectId, n.publicationId ?? "", n.variantId ?? undefined);
                 return (
                   <li key={n.key}>
                     <a href={href} className="flex gap-3 px-4 py-3 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none">
@@ -127,12 +127,12 @@ export default function NotificationsPage(props: V2ServerProps) {
                           <span className="text-muted-foreground" title={formatShortDateTime(n.createdAt)}>
                             {formatAgo(n.createdAt, props.now)}
                           </span>
-                          {all && <span className="text-xs text-muted-foreground">· {projectNames.get(n.projectId) ?? `проект #${n.projectId}`}</span>}
+                          {all && <span className="text-xs text-muted-foreground">· {projectNames.get(n.projectId) ?? `проект #${shortId(n.projectId)}`}</span>}
                         </span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-sm">
                           {n.socialNetwork && <NetworkIcon network={n.socialNetwork} size="xs" decorative />}
                           <span className="truncate">
-                            {n.taskId != null ? `Задание #${n.taskId}: ${n.taskTitle ?? ""}` : n.publicationName}
+                            {n.taskId != null ? `Задание #${shortId(n.taskId)}: ${n.taskTitle ?? ""}` : n.publicationName}
                             {n.taskId != null && n.publicationName ? ` · ${n.publicationName}` : ""}
                             {n.accountName ? ` · ${n.accountName}` : ""}
                           </span>

@@ -1,4 +1,5 @@
-import { AutoIncrement, BelongsTo, Column, DataType, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, ForeignKey, Model, PrimaryKey, Table, Default } from "sequelize-typescript";
 import { ProjectModel } from "./Project.js";
 
 /**
@@ -10,13 +11,13 @@ import { ProjectModel } from "./Project.js";
 @Table({ tableName: "audiences", timestamps: true, underscored: true })
 export class AudienceModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ProjectModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   @Column({ type: DataType.STRING(255), allowNull: false })
   declare name: string;

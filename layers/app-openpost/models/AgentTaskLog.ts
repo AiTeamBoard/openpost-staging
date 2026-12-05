@@ -1,4 +1,5 @@
-import { AutoIncrement, BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import type { ActorType } from "./enums.js";
 import { AgentTaskModel } from "./AgentTask.js";
 
@@ -19,17 +20,17 @@ export type TaskLogLevel = (typeof TASK_LOG_LEVELS)[number];
 @Table({ tableName: "agent_task_logs", timestamps: true, updatedAt: false, underscored: true })
 export class AgentTaskLogModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => AgentTaskModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "task_id" })
-  declare taskId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "task_id" })
+  declare taskId: string;
 
   /** Denormalized for live updates and project scoping. */
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   /** The task's attempt this entry belongs to (0 = before the first claim). */
   @Default(0)
@@ -62,8 +63,8 @@ export class AgentTaskLogModel extends Model {
   @Column({ type: DataType.INTEGER, allowNull: true, field: "user_id" })
   declare userId: number | null;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "worker_id" })
-  declare workerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "worker_id" })
+  declare workerId: string | null;
 
   @BelongsTo(() => AgentTaskModel, { foreignKey: "taskId", as: "task" })
   declare task?: AgentTaskModel;

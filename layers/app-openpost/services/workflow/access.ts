@@ -11,7 +11,7 @@ import { WorkflowError, notFound, type Actor, type ProjectAccess } from "./contr
  * An inaccessible project is reported as NOT_FOUND so its existence doesn't leak.
  */
 export function createProjectAccess(): ProjectAccess {
-  async function projectIdsFor(actor: Actor): Promise<number[] | null> {
+  async function projectIdsFor(actor: Actor): Promise<string[] | null> {
     if (!actor || typeof actor !== "object") throw new WorkflowError("FORBIDDEN", "No actor");
     switch (actor.type) {
       case "system":
@@ -19,24 +19,24 @@ export function createProjectAccess(): ProjectAccess {
       case "user": {
         if (actor.isAdmin) return null;
         const rows = await ProjectModel.findAll({ attributes: ["id"], where: { ownerId: actor.userId } });
-        return rows.map((r) => Number(r.id));
+        return rows.map((r) => String(r.id));
       }
       case "agent": {
         if (actor.ownerId == null) return [];
         const where: Record<string | symbol, unknown> = { ownerId: actor.ownerId };
-        const allowed = (actor.allowedProjectIds ?? []).map(Number);
+        const allowed = (actor.allowedProjectIds ?? []).map(String);
         if (allowed.length > 0) where.id = { [Op.in]: allowed };
         const rows = await ProjectModel.findAll({ attributes: ["id"], where });
-        return rows.map((r) => Number(r.id));
+        return rows.map((r) => String(r.id));
       }
       default:
         throw new WorkflowError("FORBIDDEN", "Unknown actor type");
     }
   }
 
-  async function assertProject(actor: Actor, projectId: number): Promise<void> {
+  async function assertProject(actor: Actor, projectId: string): Promise<void> {
     const ids = await projectIdsFor(actor);
-    const id = Number(projectId);
+    const id = String(projectId);
     if (ids === null) {
       if (!(await ProjectModel.findByPk(id, { attributes: ["id"] }))) throw notFound("Project");
       return;

@@ -1,3 +1,4 @@
+import { NIL_ID } from "../../models/ids.js";
 import { randomUUID } from "node:crypto";
 import type { VariantFormat } from "../../models/enums.js";
 import { normalizeFormat } from "../formats.js";
@@ -9,7 +10,7 @@ import { PostVariantModel } from "../../models/PostVariant.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { VariantRevisionModel } from "../../models/VariantRevision.js";
 import type { Actor, PlatformPostResult } from "./contracts.js";
-import { jsonArray, jsonObject, num, numOrNull } from "./dto.js";
+import { jsonArray, jsonObject, idOf, idOrNull } from "./dto.js";
 import { journal, move, runTx, sendMarkerOf, setSendMarker } from "./WorkflowServiceImpl.js";
 
 /**
@@ -40,22 +41,22 @@ const SYSTEM: Actor = { type: "system" };
 export const SEND_LEASE_MS = 10 * 60 * 1000;
 
 export interface SendJob {
-  variantId: number;
+  variantId: string;
   token: string;
   network: string;
-  accountId: number;
+  accountId: string;
   credentials: Record<string, unknown>;
-  revisionId: number;
+  revisionId: string;
   /** post | short | video | story | video_note */
   format: VariantFormat;
   text: string;
   title: string | null;
   /** storagePath relative to MEDIA_ROOT, in order. */
-  media: Array<{ id: number; storagePath: string; mimeType: string; kind: string; name: string }>;
+  media: Array<{ id: string; storagePath: string; mimeType: string; kind: string; name: string }>;
 }
 
 /** Variant ids due for OpenPost's sender at `now`, oldest due first. */
-export async function dueForSender(now: Date, limit = 50): Promise<number[]> {
+export async function dueForSender(now: Date, limit = 50): Promise<string[]> {
   const rows = await PostVariantModel.findAll({
     attributes: ["id"],
     where: { status: { [Op.in]: ["scheduled", "publishing"] }, platformScheduledAt: { [Op.lte]: now } },
@@ -63,7 +64,7 @@ export async function dueForSender(now: Date, limit = 50): Promise<number[]> {
     order: [["platformScheduledAt", "ASC"], ["id", "ASC"]],
     limit,
   });
-  return rows.map((r) => num(r.id));
+  return rows.map((r) => idOf(r.id));
 }
 
 async function failLocked(t: Transaction, variant: PostVariantModel, reason: string, data: Record<string, unknown> = {}) {
@@ -77,7 +78,7 @@ async function failLocked(t: Transaction, variant: PostVariantModel, reason: str
  * Claims a due variant for sending (see the module comment). Returns null when it is not due any
  * more, another instance holds it, or it was failed here (stale claim, revision guard, no media).
  */
-export async function claimForSend(variantId: number, now: Date, leaseMs = SEND_LEASE_MS): Promise<SendJob | null> {
+export async function claimForSend(variantId: string, now: Date, leaseMs = SEND_LEASE_MS): Promise<SendJob | null> {
   return runTx(async (t) => {
     const variant = await PostVariantModel.findByPk(variantId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!variant || (variant.status !== "scheduled" && variant.status !== "publishing")) return null;
@@ -102,7 +103,7 @@ export async function claimForSend(variantId: number, now: Date, leaseMs = SEND_
     }
 
     // Guard: exactly what the human approved.
-    if (variant.approvedRevisionId == null || numOrNull(variant.approvedRevisionId) !== numOrNull(variant.currentRevisionId)) {
+    if (variant.approvedRevisionId == null || idOrNull(variant.approvedRevisionId) !== idOrNull(variant.currentRevisionId)) {
       await failLocked(t, variant, "Утверждённая ревизия не совпадает с текущей — нужно утвердить пост заново.");
       return null;
     }
@@ -115,11 +116,11 @@ export async function claimForSend(variantId: number, now: Date, leaseMs = SEND_
     const mediaIds = jsonArray(revision.mediaIds);
     const files = mediaIds.length
       ? await MediaFileModel.findAll({
-          where: { id: { [Op.in]: mediaIds }, projectId: publication?.projectId ?? -1, status: "ready" },
+          where: { id: { [Op.in]: mediaIds }, projectId: publication?.projectId ?? NIL_ID, status: "ready" },
           transaction: t,
         })
       : [];
-    const byId = new Map(files.map((f) => [num(f.id), f]));
+    const byId = new Map(files.map((f) => [idOf(f.id), f]));
     const missing = mediaIds.filter((id) => !byId.get(id)?.storagePath);
     if (missing.length) {
       await failLocked(t, variant, `Медиафайлы не найдены: ${missing.join(", ")}`, { mediaIds: missing });
@@ -140,22 +141,22 @@ export async function claimForSend(variantId: number, now: Date, leaseMs = SEND_
     await variant.reload({ transaction: t });
     // The claim in the journal (status unchanged).
     await journal(t, {
-      variantId: num(variant.id),
+      variantId: idOf(variant.id),
       action: "publish_started",
       from: variant.status,
       to: variant.status,
       actor: SYSTEM,
-      revisionId: numOrNull(variant.currentRevisionId),
+      revisionId: idOrNull(variant.currentRevisionId),
       data: { sender: "openpost", token, network: account.socialNetwork },
     });
 
     return {
-      variantId: num(variant.id),
+      variantId: idOf(variant.id),
       token,
       network: account.socialNetwork,
-      accountId: num(account.id),
+      accountId: idOf(account.id),
       credentials: jsonObject(account.credentials),
-      revisionId: num(revision.id),
+      revisionId: idOf(revision.id),
       format: normalizeFormat(variant.format),
       text: revision.content ?? "",
       title: revision.title ?? null,

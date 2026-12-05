@@ -26,14 +26,14 @@ export type LiveEntity =
 export interface LiveChange {
   entity: LiveEntity;
   /** null = unknown/global (workers, bulk writes without a project): delivered to everyone. */
-  projectId: number | null;
+  projectId: string | null;
 }
 
 /** What a subscriber receives: changes coalesced over a short window, deduplicated. */
 export interface LiveBatch {
   entities: LiveEntity[];
   /** Projects touched in this batch; `null` inside means «some change without a project». */
-  projectIds: Array<number | null>;
+  projectIds: Array<string | null>;
 }
 
 export interface LiveBus {

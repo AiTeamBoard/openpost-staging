@@ -18,11 +18,11 @@ import type { PlanDTO } from "./mappers.js";
 
 /** «Чанки» for the UI: list, edit (a content change = a new version), roll back, preview for a new task. */
 
-async function loadChunk(actor: UserActor, chunkId: number): Promise<ChunkModel> {
+async function loadChunk(actor: UserActor, chunkId: string): Promise<ChunkModel> {
   const row = await ChunkModel.findByPk(chunkId);
   if (!row) throw notFound("Chunk");
   try {
-    await services().access.assertProject(actor, Number(row.projectId));
+    await services().access.assertProject(actor, String(row.projectId));
   } catch (e) {
     if (e instanceof WorkflowError) throw notFound("Chunk");
     throw e;
@@ -80,7 +80,7 @@ export const chunkMutations: Record<string, Resolver> = {
 
   setChunkVersion: authed(async (actor, args) => {
     const row = await loadChunk(actor, id(args.id));
-    await setCurrentChunkVersion(row, id(args.version, "version"));
+    await setCurrentChunkVersion(row, Number(args.version));
     return chunkDTO(row);
   }),
 

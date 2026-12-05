@@ -8,6 +8,8 @@ description: Work OpenPost tasks as its agent — claim a task, plan its stages,
 API: `POST $OP/mcp/call/<tool>` with a JSON body and the header `Authorization: Bearer $OPENPOST_KEY`.
 Never put the key in a URL, a file or the log. Full guide: `openpost.help.workflow` — read it once per session.
 
+Все id (проекты, задания, посты, площадки, медиа и т. д.) — строки UUID, например `"0192f3a1-7c2e-7a41-9b0d-5e6f1a2b3c4d"`; берите их из ответов инструментов и не придумывайте. Номера, записанные до перехода на UUID, инструменты не принимают (исключение — `ownerId`, это пользователь, он остаётся числом).
+
 ## The loop
 
 1. `openpost.tasks.claim` → `null`? Wait 1–5 minutes and claim again.

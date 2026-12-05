@@ -84,18 +84,18 @@ function Card({ title, children, className }: { title?: string; children: React.
 
 // ---- previews ----------------------------------------------------------------------------
 
-const PREVIEW_CASES: Array<{ title: string; network: SocialNetwork; content: string; postTitle?: string; mediaIds: number[] }> = [
-  { title: "Telegram: альбом из 3 фото", network: "telegram", content: SHORT_TEXT, mediaIds: [101, 102, 103] },
-  { title: "Telegram: подпись длиннее 1024 при медиа", network: "telegram", content: CAPTION_OVER_TEXT, mediaIds: [101] },
-  { title: "VK: длинный текст, 12 фото (лимит 10)", network: "vk", content: LONG_TEXT, mediaIds: [101, 102, 103, 104, 105, 101, 102, 103, 104, 105, 101, 102] },
-  { title: "OK: пост группы", network: "ok", content: LONG_TEXT, mediaIds: [103, 104] },
-  { title: "Дзен: статья", network: "dzen", content: ARTICLE_TEXT, postTitle: ARTICLE_TITLE, mediaIds: [103, 101] },
+const PREVIEW_CASES: Array<{ title: string; network: SocialNetwork; content: string; postTitle?: string; mediaIds: string[] }> = [
+  { title: "Telegram: альбом из 3 фото", network: "telegram", content: SHORT_TEXT, mediaIds: ["101", "102", "103"] },
+  { title: "Telegram: подпись длиннее 1024 при медиа", network: "telegram", content: CAPTION_OVER_TEXT, mediaIds: ["101"] },
+  { title: "VK: длинный текст, 12 фото (лимит 10)", network: "vk", content: LONG_TEXT, mediaIds: ["101", "102", "103", "104", "105", "101", "102", "103", "104", "105", "101", "102"] },
+  { title: "OK: пост группы", network: "ok", content: LONG_TEXT, mediaIds: ["103", "104"] },
+  { title: "Дзен: статья", network: "dzen", content: ARTICLE_TEXT, postTitle: ARTICLE_TITLE, mediaIds: ["103", "101"] },
   { title: "VC: статья без заголовка", network: "vc", content: ARTICLE_TEXT, mediaIds: [] },
-  { title: "YouTube Shorts: видео", network: "youtube", content: SHORT_TEXT, postTitle: "Летнее меню за 30 секунд", mediaIds: [106] },
-  { title: "YouTube Shorts: нет видео", network: "youtube", content: SHORT_TEXT, mediaIds: [101] },
-  { title: "2ГИС: карточка организации", network: "twogis", content: SHORT_TEXT, postTitle: "Летнее меню", mediaIds: [103, 101, 102, 104] },
+  { title: "YouTube Shorts: видео", network: "youtube", content: SHORT_TEXT, postTitle: "Летнее меню за 30 секунд", mediaIds: ["106"] },
+  { title: "YouTube Shorts: нет видео", network: "youtube", content: SHORT_TEXT, mediaIds: ["101"] },
+  { title: "2ГИС: карточка организации", network: "twogis", content: SHORT_TEXT, postTitle: "Летнее меню", mediaIds: ["103", "101", "102", "104"] },
   { title: "Яндекс Карты: без фото", network: "yandex_maps", content: LONG_TEXT, mediaIds: [] },
-  { title: "X: больше 280 символов", network: "twitter", content: LONG_TEXT, mediaIds: [102] },
+  { title: "X: больше 280 символов", network: "twitter", content: LONG_TEXT, mediaIds: ["102"] },
   { title: "Instagram: без медиа", network: "instagram", content: SHORT_TEXT, mediaIds: [] },
 ];
 
@@ -241,7 +241,7 @@ function ApprovalDemo({ label, initial, dirty, failApprove, push }: { label: str
 
 export default function KitPage() {
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
-  const [selectedRevisionId, setSelectedRevisionId] = React.useState<number>(9002);
+  const [selectedRevisionId, setSelectedRevisionId] = React.useState<string>("9002");
   const { log, push } = useActionLog();
   const [notifications, setNotifications] = React.useState(FIXTURE_NOTIFICATIONS);
 
@@ -252,7 +252,7 @@ export default function KitPage() {
   return (
     <AppShellV2
       projects={FIXTURE_PROJECTS}
-      currentProjectId={1}
+      currentProjectId="1"
       activeSection="review"
       counts={{ tasks: 2, review: 5, published: 1 }}
       title="UI kit v2"
@@ -396,24 +396,24 @@ export default function KitPage() {
             <ApprovalDemo label="На согласовании, время ещё не наступило" initial={fixtureVariant()} push={push} />
             <ApprovalDemo
               label="На согласовании, время публикации прошло (модал при утверждении)"
-              initial={fixtureVariant({ id: 511, scheduledAt: "2026-11-30T08:00:00.000Z" })}
+              initial={fixtureVariant({ id: "511", scheduledAt: "2026-11-30T08:00:00.000Z" })}
               push={push}
             />
-            <ApprovalDemo label="Утвердить падает с ошибкой (CONFLICT)" initial={fixtureVariant({ id: 512 })} failApprove push={push} />
-            <ApprovalDemo label="Утверждено → можно отозвать" initial={fixtureVariant({ id: 513, status: "approved", approvedRevisionId: 9003 })} push={push} />
+            <ApprovalDemo label="Утвердить падает с ошибкой (CONFLICT)" initial={fixtureVariant({ id: "512" })} failApprove push={push} />
+            <ApprovalDemo label="Утверждено → можно отозвать" initial={fixtureVariant({ id: "513", status: "approved", approvedRevisionId: "9003" })} push={push} />
             <ApprovalDemo
               label="Запланировано на площадке агентом → отозвать (будет задание «Снять с площадки»)"
-              initial={fixtureVariant({ id: 517, status: "scheduled", approvedRevisionId: 9003, platformScheduledAt: "2026-12-01T07:00:00.000Z", publishMode: "agent" })}
+              initial={fixtureVariant({ id: "517", status: "scheduled", approvedRevisionId: "9003", platformScheduledAt: "2026-12-01T07:00:00.000Z", publishMode: "agent" })}
               push={push}
             />
             <ApprovalDemo
               label="Запланировано в очереди OpenPost → отозвать"
-              initial={fixtureVariant({ id: 518, status: "scheduled", approvedRevisionId: 9003, platformScheduledAt: "2026-12-01T07:00:00.000Z", publishMode: "openpost" })}
+              initial={fixtureVariant({ id: "518", status: "scheduled", approvedRevisionId: "9003", platformScheduledAt: "2026-12-01T07:00:00.000Z", publishMode: "openpost" })}
               push={push}
             />
-            <ApprovalDemo label="На доработке" initial={fixtureVariant({ id: 514, status: "changes_requested" })} push={push} />
-            <ApprovalDemo label="Пост вручную: черновик с правкой" initial={fixtureVariant({ id: 515, status: "draft", currentRevisionNumber: 1 })} dirty push={push} />
-            <ApprovalDemo label="Опубликовано (всё недоступно)" initial={fixtureVariant({ id: 516, status: "published" })} push={push} />
+            <ApprovalDemo label="На доработке" initial={fixtureVariant({ id: "514", status: "changes_requested" })} push={push} />
+            <ApprovalDemo label="Пост вручную: черновик с правкой" initial={fixtureVariant({ id: "515", status: "draft", currentRevisionNumber: 1 })} dirty push={push} />
+            <ApprovalDemo label="Опубликовано (всё недоступно)" initial={fixtureVariant({ id: "516", status: "published" })} push={push} />
           </div>
           <Card title="Лог вызовов">
             {log.length === 0 ? (

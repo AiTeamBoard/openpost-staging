@@ -1,6 +1,6 @@
+import { newId } from "./ids.js";
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
 import {
-  AutoIncrement,
   BelongsTo,
   Column,
   DataType,
@@ -25,16 +25,16 @@ import { PublicationModel } from "./Publication.js";
   underscored: true,
 })
 export class RubricModel extends Model {
-  @AdminizerField({ title: "ID", type: "integer", views: { add: false, edit: false } })
+  @AdminizerField({ title: "ID", type: "string", views: { add: false, edit: false } })
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ProjectModel)
-  @AdminizerField({ title: "Project ID", type: "integer", required: true })
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @AdminizerField({ title: "Project ID", type: "string", required: true })
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   @AdminizerField({ title: "Name", type: "string", required: true })
   @Column({ type: DataType.STRING(255), allowNull: false })

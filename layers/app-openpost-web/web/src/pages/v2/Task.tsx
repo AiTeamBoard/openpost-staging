@@ -1,4 +1,5 @@
 /* 6. Карточка задания (UI-v2 §6). Route /p/:projectId/tasks/:taskId */
+import { asId } from "@/v2/url";
 import { formatLabel, normalizeFormat } from "@/v2/formats";
 import * as React from "react";
 import { AlertTriangle, Ban, CheckCheck, ChevronDown, ExternalLink, Link2, RotateCcw, Shuffle } from "lucide-react";
@@ -9,7 +10,7 @@ import { NetworkBadge, ReviewTimeline, TaskStatusBadge, TaskTypeBadge, VariantSt
 import { navigate } from "@/lib/navigation";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
-import { formatAgo, formatLongDateTime, formatShortDateTime } from "@/v2/format";
+import { formatAgo, formatLongDateTime, formatShortDateTime, shortId } from "@/v2/format";
 import type { VariantStatus } from "@/v2/types";
 import {
   errorText,
@@ -42,7 +43,7 @@ import { QUESTION_FIELDS, QuestionCard, type GTaskQuestion } from "@/v2/g3/Quest
 import { TASK_LOG_FIELDS, TaskAlertBadge, TaskLog, TaskProgressPanel, taskAlert, useNow, type GTaskLogEntry } from "@/v2/g3/TaskProgress";
 import { CONNECTION_LABELS, ConfirmDialog, EmptyBlock, ErrorBlock, FORMAT_LABELS, LoadingBlock, Section, Spinner } from "@/v2/g3/ui";
 
-const QUERY = `query G3Task($id: Int!) {
+const QUERY = `query G3Task($id: ID!) {
   task(id: $id) {
     task { ${TASK_FIELDS} }
     project { id name agentPrompt }
@@ -62,26 +63,26 @@ const QUERY = `query G3Task($id: Int!) {
 
 interface Ctx {
   task: GTask;
-  project: { id: number; name: string; agentPrompt: string | null };
-  topic: { id: number; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
+  project: { id: string; name: string; agentPrompt: string | null };
+  topic: { id: string; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
   accounts: GAccount[];
   variant: {
-    id: number;
+    id: string;
     status: VariantStatus;
-    publicationId: number;
+    publicationId: string;
     platformScheduledAt: string | null;
     publishMode: string;
     externalUrl: string | null;
     account: GAccount | null;
   } | null;
-  currentRevision: { id: number; number: number; content: string; createdAt: string; authorType: string } | null;
+  currentRevision: { id: string; number: number; content: string; createdAt: string; authorType: string } | null;
   lastFeedback: string | null;
   publication: {
-    id: number;
+    id: string;
     name: string;
     rollup: string;
     scheduledAt: string | null;
-    variants: Array<{ id: number; status: VariantStatus; account: GAccount | null; currentRevisionNumber: number | null; errorReason: string | null; externalUrl: string | null }>;
+    variants: Array<{ id: string; status: VariantStatus; account: GAccount | null; currentRevisionNumber: number | null; errorReason: string | null; externalUrl: string | null }>;
   } | null;
   events: GReviewEvent[];
   log: GTaskLogEntry[];
@@ -90,9 +91,9 @@ interface Ctx {
 }
 
 export default function TaskPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId ?? props.params.projectId);
-  const taskId = Number(props.params.taskId);
-  const state = useGql<{ task: Ctx; workers: GWorker[] }>(QUERY, Number.isSafeInteger(taskId) && taskId > 0 ? { id: taskId } : null);
+  const projectId = String(props.projectId ?? props.params.projectId);
+  const taskId = asId(props.params.taskId);
+  const state = useGql<{ task: Ctx; workers: GWorker[] }>(QUERY, taskId ? { id: taskId } : null);
   const ctx = state.data?.task;
   const title = ctx ? ctx.task.title : "Задание";
 
@@ -101,7 +102,7 @@ export default function TaskPage(props: V2ServerProps) {
       <a href={routes.tasks(projectId)} className="mb-3 inline-block text-sm text-muted-foreground hover:underline">
         ← Задания
       </a>
-      {!Number.isSafeInteger(taskId) || taskId <= 0 ? (
+      {!taskId ? (
         <EmptyBlock title="Неверный номер задания" />
       ) : state.error && !state.data ? (
         <ErrorBlock message={state.error} onRetry={state.reload} />
@@ -118,10 +119,10 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
   const { task } = ctx;
   const payload = (task.payload ?? {}) as Record<string, unknown>;
   const references = Array.isArray(payload.references) ? (payload.references as string[]) : [];
-  const refMedia = Array.isArray(payload.referenceMediaIds) ? (payload.referenceMediaIds as number[]) : [];
+  const refMedia = Array.isArray(payload.referenceMediaIds) ? (payload.referenceMediaIds as string[]) : [];
   const formats = Array.isArray(payload.formats) ? (payload.formats as string[]) : [];
   const publishAt = typeof payload.publishAt === "string" ? payload.publishAt : null;
-  const waiting = (payload.prototype as { restAccountIds?: number[] } | undefined)?.restAccountIds?.length ?? 0;
+  const waiting = (payload.prototype as { restAccountIds?: string[] } | undefined)?.restAccountIds?.length ?? 0;
   const stale = isLeaseStale(task, now);
   const workerNames = workerNameMap(workers);
   const currentWorker = workers.find((w) => w.id === (task.workerId ?? task.assignedWorkerId));
@@ -141,11 +142,11 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
         <div className="flex flex-wrap items-center gap-2">
           <TaskTypeBadge type={task.type} />
           <h1 className="min-w-0 text-lg font-semibold">{task.title}</h1>
-          <span className="text-sm text-muted-foreground">#{task.id}</span>
+          <span className="text-sm text-muted-foreground">#{shortId(task.id)}</span>
           <SourceBadge source={task.source} />
           {task.planId != null && (
             <a href={routes.plans(task.projectId)} className="text-xs text-sky-700 dark:text-sky-300 hover:underline">
-              план #{task.planId}
+              план #{shortId(task.planId)}
             </a>
           )}
           <div className="ml-auto">
@@ -165,7 +166,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
             </div>
           </Item>
           <Item label="Агент">
-            {task.workerName ?? (task.assignedWorkerId != null ? `#${task.assignedWorkerId}` : "любой")}
+            {task.workerName ?? (task.assignedWorkerId != null ? `#${shortId(task.assignedWorkerId)}` : "любой")}
             {task.status === "pending" && task.assignedWorkerId != null && <span className="text-muted-foreground"> (назначен)</span>}
             {currentWorker && <span className="text-muted-foreground"> · {CONNECTION_LABELS[currentWorker.connection] ?? currentWorker.connection}</span>}
           </Item>
@@ -208,7 +209,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
       {ctx.questions.length > 0 && (
         <Section title="Вопросы агента" count={ctx.questions.length}>
           <div className="space-y-2">
-            {[...ctx.questions].sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || b.id - a.id).map((q) => (
+            {[...ctx.questions].sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || b.id.localeCompare(a.id)).map((q) => (
               <QuestionCard key={q.id} q={q} onAnswered={onReload} />
             ))}
           </div>
@@ -302,7 +303,7 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
                   <div className="mt-2 flex flex-wrap gap-2">
                     {refMedia.map((id) => (
                       <a key={id} href={`/media/${id}`} target="_blank" rel="noopener noreferrer" className="block h-16 w-16 overflow-hidden rounded border bg-muted">
-                        <img src={`/media/${id}`} alt={`Референс #${id}`} className="h-full w-full object-cover" loading="lazy" />
+                        <img src={`/media/${id}`} alt={`Референс #${shortId(id)}`} className="h-full w-full object-cover" loading="lazy" />
                       </a>
                     ))}
                   </div>
@@ -385,7 +386,7 @@ function ResultBlock({ ctx }: { ctx: Ctx }) {
       {publication && (
         <div>
           <a href={routes.publication(task.projectId, publication.id)} className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-300 hover:underline">
-            Публикация #{publication.id} · {publication.name} <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+            Публикация #{shortId(publication.id)} · {publication.name} <ExternalLink className="h-3.5 w-3.5" aria-hidden />
           </a>
           {publication.scheduledAt && <p className="text-xs text-muted-foreground">на {formatShortDateTime(publication.scheduledAt)}</p>}
           <ul className="mt-2 divide-y rounded-md border">
@@ -405,7 +406,7 @@ function ResultBlock({ ctx }: { ctx: Ctx }) {
       )}
       {!publication && ctx.variant && (
         <a href={routes.publication(task.projectId, ctx.variant.publicationId, ctx.variant.id)} className="flex items-center gap-2 text-sky-700 dark:text-sky-300 hover:underline">
-          Вариант #{ctx.variant.id} <VariantStatusBadge status={ctx.variant.status} publishMode={ctx.variant.publishMode} size="sm" />
+          Вариант #{shortId(ctx.variant.id)} <VariantStatusBadge status={ctx.variant.status} publishMode={ctx.variant.publishMode} size="sm" />
         </a>
       )}
       {ctx.currentRevision && (
@@ -445,7 +446,7 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
       setBusy(null);
     }
   };
-  const reassign = (workerId: number | null) =>
+  const reassign = (workerId: string | null) =>
     run("reassign", async () => {
       await gql(REASSIGN_TASK, { id: task.id, workerId });
       onChanged();

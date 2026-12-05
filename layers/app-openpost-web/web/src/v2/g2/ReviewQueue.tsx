@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { ApprovalBar, FormatBadge, MediaThumb, NetworkIcon, PostPreviewPanel, VideoEditsContext } from "@/components/v2";
 import { FORMAT_META } from "@/v2/formats";
-import { formatAgo, formatLongDateTime } from "@/v2/format";
+import { formatAgo, formatLongDateTime, shortId } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
 import { setUrlModels, setUrlParams, urlId } from "@/v2/url";
@@ -25,7 +25,7 @@ import {
   fetchVariantFull,
   fetchWorkers,
   mutations,
-  numParam,
+  idParam,
   type GAccount,
   type GQueueGroup,
   type GTopic,
@@ -56,25 +56,25 @@ export function ReviewQueuePage({ server }: { server: V2ServerProps }) {
   );
 }
 
-function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: number }) {
+function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: string }) {
   const reloadShell = useReloadShell();
-  const [accountId, setAccountId] = React.useState<number | null>(numParam(server.query.account));
-  const [topicId, setTopicId] = React.useState<number | null>(numParam(server.query.topic));
+  const [accountId, setAccountId] = React.useState<string | null>(idParam(server.query.account));
+  const [topicId, setTopicId] = React.useState<string | null>(idParam(server.query.topic));
   const [groups, setGroups] = React.useState<GQueueGroup[] | null>(null);
   const [total, setTotal] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
   const [accounts, setAccounts] = React.useState<GAccount[]>([]);
   const [topics, setTopics] = React.useState<GTopic[]>([]);
-  const [workerNames, setWorkerNames] = React.useState<Record<number, string>>({});
-  const [selectedId, setSelectedId] = React.useState<number | null>(numParam(server.query.variant));
+  const [workerNames, setWorkerNames] = React.useState<Record<string, string>>({});
+  const [selectedId, setSelectedId] = React.useState<string | null>(idParam(server.query.variant));
   /** `?variant=` of the link, until the first load has looked for it. */
-  const linkedId = React.useRef(numParam(server.query.variant));
+  const linkedId = React.useRef(idParam(server.query.variant));
   /** The version the link names: kept in the address and pointed out when it is no longer the current one. */
-  const [linked] = React.useState(() => ({ variant: numParam(server.query.variant), revision: numParam(server.query.revision) }));
+  const [linked] = React.useState(() => ({ variant: idParam(server.query.variant), revision: idParam(server.query.revision) }));
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
   /** Video variants: timeline review (default) or the post preview. */
   const [panel, setPanel] = React.useState<Panel>(server.query.panel === "post" ? "post" : "video");
-  const [userNames] = React.useState<Record<number, string>>(() => {
+  const [userNames] = React.useState<Record<string, string>>(() => {
     const id = Number(server.user.id);
     return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
   });
@@ -225,7 +225,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
 
   const filters = (
     <div className="flex flex-wrap items-center gap-2">
-      <NativeSelect aria-label="Площадка" value={accountId ?? ""} onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : null)}>
+      <NativeSelect aria-label="Площадка" value={accountId ?? ""} onChange={(e) => setAccountId(e.target.value ? e.target.value : null)}>
         <option value="">Все площадки</option>
         {accounts.map((a) => (
           <option key={a.id} value={a.id}>
@@ -233,7 +233,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
           </option>
         ))}
       </NativeSelect>
-      <NativeSelect aria-label="Тема" value={topicId ?? ""} onChange={(e) => setTopicId(e.target.value ? Number(e.target.value) : null)}>
+      <NativeSelect aria-label="Тема" value={topicId ?? ""} onChange={(e) => setTopicId(e.target.value ? e.target.value : null)}>
         <option value="">Все темы</option>
         {topics.map((t) => (
           <option key={t.id} value={t.id}>
@@ -276,7 +276,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
                       {g.publication.topic.name}
                     </span>
                   )}
-                  <span className="ml-auto text-xs text-muted-foreground">#{g.publication.id}</span>
+                  <span className="ml-auto text-xs text-muted-foreground">#{shortId(g.publication.id)}</span>
                 </div>
                 <ul>
                   {g.variants.map((v) => (
@@ -325,7 +325,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
 }
 
 /** Shorts, videos and video notes open on their video review (the post is the video). */
-function editorHref(projectId: number, v: GVariant): string {
+function editorHref(projectId: string, v: GVariant): string {
   const video = FORMAT_META[v.format]?.videoFirst && hasVideoNow(v);
   return `${routes.publication(projectId, v.publicationId, v.id)}?from=review${video ? "&video=1" : ""}`;
 }
@@ -344,7 +344,7 @@ function QueueRow({
   topic: GTopic | null;
   selected: boolean;
   now: string;
-  workerNames: Record<number, string>;
+  workerNames: Record<string, string>;
   onSelect: () => void;
   /** Video variants: open the video review with its edits. */
   onEdits: () => void;
@@ -455,15 +455,15 @@ function QuickReview({
   /** The link names an older version than the one shown. */
   outdated: boolean;
   row: Row;
-  projectId: number;
+  projectId: string;
   mode: PreviewMode;
   setMode: (m: PreviewMode) => void;
   position: string;
   decide: (fn: () => Promise<unknown>, success: string) => Promise<void>;
   panel: Panel;
   setPanel: (p: Panel) => void;
-  userNames: Record<number, string>;
-  workerNames: Record<number, string>;
+  userNames: Record<string, string>;
+  workerNames: Record<string, string>;
 }) {
   const v = row.variant;
   const network = networkOf(v);
@@ -473,7 +473,7 @@ function QuickReview({
   const mediaIds = rev?.mediaIds ?? v.mediaIds;
   const withVideo = hasVideoNow(v);
   const showVideo = withVideo && panel === "video";
-  const [focusMediaId, setFocusMediaId] = React.useState<number | null>(null);
+  const [focusMediaId, setFocusMediaId] = React.useState<string | null>(null);
 
   // The video review needs the whole variant (revisions, notes): loaded here, refreshed live.
   const [full, setFull] = React.useState<GVariantFull | null>(null);

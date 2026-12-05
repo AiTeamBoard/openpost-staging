@@ -22,7 +22,7 @@ describe("v2 schema", () => {
     const variant = await PostVariantModel.create({ publicationId: pub.id, accountId: account.id, content: "x", status: "pending_review" } as never);
     const rev = await VariantRevisionModel.create({ variantId: variant.id, number: 1, content: "x", authorType: "agent" } as never);
     const task = await AgentTaskModel.create({ projectId: project.id, type: "generate", title: "t", runAt: new Date(), planId: plan.id } as never);
-    expect(rev.id).toBeGreaterThan(0);
+    expect(rev.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(task.status).toBe("pending");
     expect((await PostVariantModel.findByPk(variant.id))!.needsHuman).toBe(false);
   });

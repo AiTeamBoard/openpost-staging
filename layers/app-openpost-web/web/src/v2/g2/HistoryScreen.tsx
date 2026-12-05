@@ -1,4 +1,5 @@
 /* Screen 9 «История версий» on its own route (the editor has the same panel as a tab). */
+import { shortId } from "@/v2/format";
 import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
 import { ArrowLeft } from "lucide-react";
@@ -9,13 +10,13 @@ import { networkMeta } from "@/v2/networks";
 import { routes } from "@/v2/routes";
 import { setUrlModels, setUrlParams } from "@/v2/url";
 import type { V2ServerProps } from "@/v2/V2Page";
-import { errorMessage, fetchPublication, fetchWorkers, mutations, numParam, type GMedia, type GPublication, type GRevision } from "./api";
+import { errorMessage, fetchPublication, fetchWorkers, mutations, idParam, type GMedia, type GPublication, type GRevision } from "./api";
 import { G2Page, useReloadShell } from "./G2Page";
 import { HistoryPanel } from "./HistoryPanel";
 import { ErrorState, LoadingState, networkOf } from "./ui";
 
 export function HistoryScreenPage({ server }: { server: V2ServerProps }) {
-  const publicationId = numParam(server.params.publicationId);
+  const publicationId = idParam(server.params.publicationId);
   return (
     <G2Page server={server} section="review" title="История версий">
       {publicationId && server.projectId ? (
@@ -29,12 +30,12 @@ export function HistoryScreenPage({ server }: { server: V2ServerProps }) {
 
 const EDITABLE = new Set(["draft", "generating", "pending_review", "changes_requested", "approved"]);
 
-function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerProps; projectId: number; publicationId: number }) {
+function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerProps; projectId: string; publicationId: string }) {
   const reloadShell = useReloadShell();
   const [pub, setPub] = React.useState<GPublication | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [activeId, setActiveId] = React.useState<number | null>(numParam(server.query.variant));
-  const [workerNames, setWorkerNames] = React.useState<Record<number, string>>({});
+  const [activeId, setActiveId] = React.useState<string | null>(idParam(server.query.variant));
+  const [workerNames, setWorkerNames] = React.useState<Record<string, string>>({});
 
   const load = React.useCallback(async () => {
     try {
@@ -59,7 +60,7 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
     if (shown) setUrlModels({ publication: publicationId, account: shown.accountId, variant: shown.id });
   }, [activeId, pub, publicationId]);
 
-  const userNames = React.useMemo<Record<number, string>>(() => {
+  const userNames = React.useMemo<Record<string, string>>(() => {
     const id = Number(server.user.id);
     return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
   }, [server.user]);
@@ -70,7 +71,7 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
   const variant = pub.variants.find((v) => v.id === activeId) ?? pub.variants[0];
   if (!variant) return <ErrorState message="В публикации нет вариантов" />;
 
-  const mediaById: Record<number, GMedia> = {};
+  const mediaById: Record<string, GMedia> = {};
   for (const v of pub.variants) for (const r of v.revisions) for (const m of r.media) mediaById[m.id] = m;
 
   const restore = async (r: GRevision) => {
@@ -99,7 +100,7 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
           К редактору
         </a>
         <h1 className="text-lg font-semibold">
-          Публикация #{pub.id} · {pub.name}
+          Публикация #{shortId(pub.id)} · {pub.name}
         </h1>
       </div>
       <div role="tablist" aria-label="Площадки" className="flex flex-wrap gap-1.5">

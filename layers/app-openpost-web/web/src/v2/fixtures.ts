@@ -22,15 +22,15 @@ function svgDataUri(label: string, from: string, to: string, w = 800, h = 600): 
 }
 
 export const FIXTURE_MEDIA: MediaDTO[] = [
-  { id: 101, name: "Окрошка", kind: "image", color: ["#f59e0b", "#ef4444"] },
-  { id: 102, name: "Лимонад", kind: "image", color: ["#22c55e", "#0ea5e9"] },
-  { id: 103, name: "Терраса", kind: "image", color: ["#6366f1", "#ec4899"] },
-  { id: 104, name: "Десерт", kind: "image", color: ["#f472b6", "#a855f7"] },
-  { id: 105, name: "Шеф", kind: "image", color: ["#14b8a6", "#334155"] },
-  { id: 106, name: "Видео меню", kind: "video", color: ["#0f172a", "#7c3aed"] },
+  { id: "101", name: "Окрошка", kind: "image", color: ["#f59e0b", "#ef4444"] },
+  { id: "102", name: "Лимонад", kind: "image", color: ["#22c55e", "#0ea5e9"] },
+  { id: "103", name: "Терраса", kind: "image", color: ["#6366f1", "#ec4899"] },
+  { id: "104", name: "Десерт", kind: "image", color: ["#f472b6", "#a855f7"] },
+  { id: "105", name: "Шеф", kind: "image", color: ["#14b8a6", "#334155"] },
+  { id: "106", name: "Видео меню", kind: "video", color: ["#0f172a", "#7c3aed"] },
 ].map((m) => ({
   id: m.id,
-  projectId: 1,
+  projectId: "1",
   variantId: null,
   name: m.name,
   kind: m.kind,
@@ -44,11 +44,11 @@ export const FIXTURE_MEDIA: MediaDTO[] = [
   createdAt: "2026-11-30T09:00:00.000Z",
 }));
 
-export const FIXTURE_MEDIA_BY_ID: Record<number, PreviewMedia> = Object.fromEntries(
+export const FIXTURE_MEDIA_BY_ID: Record<string, PreviewMedia> = Object.fromEntries(
   FIXTURE_MEDIA.map((m) => [m.id, { id: m.id, url: m.url, kind: m.kind as PreviewMedia["kind"], previewUrl: m.previewUrl, name: m.name }]),
 );
 
-export const mediaFor = (ids: number[]): PreviewMedia[] => ids.map((id) => FIXTURE_MEDIA_BY_ID[id]).filter(Boolean);
+export const mediaFor = (ids: string[]): PreviewMedia[] => ids.map((id) => FIXTURE_MEDIA_BY_ID[id]).filter(Boolean);
 
 export const FIXTURE_ACCOUNT: PreviewAccount = {
   name: "RestoApp",
@@ -89,14 +89,14 @@ export const ARTICLE_TEXT = `${LONG_TEXT}
 // ---- variant / revisions / events --------------------------------------------------------
 
 const baseVariant: VariantDTO = {
-  id: 501,
-  publicationId: 182,
-  accountId: 11,
+  id: "501",
+  publicationId: "182",
+  accountId: "11",
   status: "pending_review",
   content: SHORT_TEXT,
-  mediaIds: [101, 102, 103],
+  mediaIds: ["101", "102", "103"],
   scheduledAt: "2026-12-01T07:00:00.000Z",
-  currentRevisionId: 9003,
+  currentRevisionId: "9003",
   currentRevisionNumber: 3,
   approvedRevisionId: null,
   approvedAt: null,
@@ -117,39 +117,39 @@ export function fixtureVariant(patch: Partial<VariantDTO> = {}): VariantDTO {
 
 export const FIXTURE_REVISIONS: RevisionDTO[] = [
   {
-    id: 9001,
-    variantId: 501,
+    id: "9001",
+    variantId: "501",
     number: 1,
     title: null,
     content:
       "🔥🔥 Встречайте летнее меню в RestoApp!!! 🍋🍓 Окрошка на квасе, освежающие домашние лимонады, лёгкие салаты и десерты с ягодами. Приходите на нашу уютную террасу — мы открыты каждый день с 12:00 до 23:00! 😍",
-    mediaIds: [101, 102],
+    mediaIds: ["101", "102"],
     authorType: "agent",
     authorUserId: null,
-    authorWorkerId: 7,
+    authorWorkerId: "7",
     note: "Первая версия по заданию",
     createdAt: "2026-11-30T07:02:00.000Z",
   },
   {
-    id: 9002,
-    variantId: 501,
+    id: "9002",
+    variantId: "501",
     number: 2,
     title: null,
     content: "Летнее меню уже в RestoApp! Окрошка на квасе, лимонады и десерты с ягодами. Ждём на террасе каждый день с 12:00.",
-    mediaIds: [101, 102, 104],
+    mediaIds: ["101", "102", "104"],
     authorType: "agent",
     authorUserId: null,
-    authorWorkerId: 7,
+    authorWorkerId: "7",
     note: "Сократил, убрал эмодзи, добавил фото десерта",
     createdAt: "2026-11-30T08:15:00.000Z",
   },
   {
-    id: 9003,
-    variantId: 501,
+    id: "9003",
+    variantId: "501",
     number: 3,
     title: null,
     content: SHORT_TEXT,
-    mediaIds: [101, 102, 103],
+    mediaIds: ["101", "102", "103"],
     authorType: "user",
     authorUserId: 1,
     authorWorkerId: null,
@@ -161,8 +161,8 @@ export const FIXTURE_REVISIONS: RevisionDTO[] = [
 let eventId = 1;
 function ev(p: Partial<ReviewEventDTO> & Pick<ReviewEventDTO, "action" | "createdAt" | "actorType">): ReviewEventDTO {
   return {
-    id: eventId++,
-    variantId: 501,
+    id: String(eventId++),
+    variantId: "501",
     revisionId: null,
     fromStatus: null,
     toStatus: null,
@@ -176,30 +176,30 @@ function ev(p: Partial<ReviewEventDTO> & Pick<ReviewEventDTO, "action" | "create
 }
 
 export const FIXTURE_EVENTS: ReviewEventDTO[] = [
-  ev({ action: "created", actorType: "agent", workerId: 7, revisionId: 9001, toStatus: "generating", createdAt: "2026-11-30T07:02:00.000Z" }),
-  ev({ action: "submitted", actorType: "agent", workerId: 7, revisionId: 9001, fromStatus: "generating", toStatus: "pending_review", createdAt: "2026-11-30T07:03:00.000Z" }),
+  ev({ action: "created", actorType: "agent", workerId: "7", revisionId: "9001", toStatus: "generating", createdAt: "2026-11-30T07:02:00.000Z" }),
+  ev({ action: "submitted", actorType: "agent", workerId: "7", revisionId: "9001", fromStatus: "generating", toStatus: "pending_review", createdAt: "2026-11-30T07:03:00.000Z" }),
   ev({
     action: "changes_requested",
     actorType: "user",
     userId: 1,
-    revisionId: 9001,
+    revisionId: "9001",
     fromStatus: "pending_review",
     toStatus: "changes_requested",
     comment: "Короче, без эмодзи. Добавь фото десерта.",
     createdAt: "2026-11-30T07:40:00.000Z",
   }),
-  ev({ action: "revision_added", actorType: "agent", workerId: 7, revisionId: 9002, createdAt: "2026-11-30T08:15:00.000Z" }),
-  ev({ action: "submitted", actorType: "agent", workerId: 7, revisionId: 9002, fromStatus: "changes_requested", toStatus: "pending_review", createdAt: "2026-11-30T08:16:00.000Z" }),
-  ev({ action: "revision_added", actorType: "user", userId: 1, revisionId: 9003, comment: "Поправил текст и фото", createdAt: "2026-11-30T09:09:00.000Z" }),
-  ev({ action: "approved", actorType: "user", userId: 1, revisionId: 9003, fromStatus: "pending_review", toStatus: "approved", createdAt: "2026-11-30T09:10:00.000Z" }),
-  ev({ action: "approval_revoked", actorType: "user", userId: 1, revisionId: 9003, fromStatus: "approved", toStatus: "pending_review", comment: "Перенесём на завтра", createdAt: "2026-11-30T09:30:00.000Z" }),
-  ev({ action: "approved", actorType: "user", userId: 1, revisionId: 9003, fromStatus: "pending_review", toStatus: "approved", createdAt: "2026-11-30T09:45:00.000Z" }),
-  ev({ action: "publish_started", actorType: "agent", workerId: 7, revisionId: 9003, fromStatus: "approved", toStatus: "publishing", createdAt: "2026-11-30T10:00:00.000Z" }),
+  ev({ action: "revision_added", actorType: "agent", workerId: "7", revisionId: "9002", createdAt: "2026-11-30T08:15:00.000Z" }),
+  ev({ action: "submitted", actorType: "agent", workerId: "7", revisionId: "9002", fromStatus: "changes_requested", toStatus: "pending_review", createdAt: "2026-11-30T08:16:00.000Z" }),
+  ev({ action: "revision_added", actorType: "user", userId: 1, revisionId: "9003", comment: "Поправил текст и фото", createdAt: "2026-11-30T09:09:00.000Z" }),
+  ev({ action: "approved", actorType: "user", userId: 1, revisionId: "9003", fromStatus: "pending_review", toStatus: "approved", createdAt: "2026-11-30T09:10:00.000Z" }),
+  ev({ action: "approval_revoked", actorType: "user", userId: 1, revisionId: "9003", fromStatus: "approved", toStatus: "pending_review", comment: "Перенесём на завтра", createdAt: "2026-11-30T09:30:00.000Z" }),
+  ev({ action: "approved", actorType: "user", userId: 1, revisionId: "9003", fromStatus: "pending_review", toStatus: "approved", createdAt: "2026-11-30T09:45:00.000Z" }),
+  ev({ action: "publish_started", actorType: "agent", workerId: "7", revisionId: "9003", fromStatus: "approved", toStatus: "publishing", createdAt: "2026-11-30T10:00:00.000Z" }),
   ev({
     action: "publish_failed",
     actorType: "agent",
-    workerId: 7,
-    revisionId: 9003,
+    workerId: "7",
+    revisionId: "9003",
     fromStatus: "publishing",
     toStatus: "failed",
     data: { reason: "Капча при входе" },
@@ -209,8 +209,8 @@ export const FIXTURE_EVENTS: ReviewEventDTO[] = [
   ev({
     action: "published",
     actorType: "agent",
-    workerId: 8,
-    revisionId: 9003,
+    workerId: "8",
+    revisionId: "9003",
     fromStatus: "publishing",
     toStatus: "published",
     data: { externalUrl: "https://example.com/post/182" },
@@ -218,25 +218,25 @@ export const FIXTURE_EVENTS: ReviewEventDTO[] = [
   }),
 ];
 
-export const FIXTURE_USER_NAMES: Record<number, string> = { 1: "Иван" };
-export const FIXTURE_WORKER_NAMES: Record<number, string> = { 7: "agent-01", 8: "agent-02" };
+export const FIXTURE_USER_NAMES: Record<string, string> = { 1: "Иван" };
+export const FIXTURE_WORKER_NAMES: Record<string, string> = { 7: "agent-01", 8: "agent-02" };
 
 // ---- tasks / publication -----------------------------------------------------------------
 
 export const FIXTURE_TASKS: TaskDTO[] = (["generate", "revise", "publish", "update_listing"] as const).map((type, i) => ({
-  id: 300 + i,
-  projectId: 1,
+  id: String(300 + i),
+  projectId: "1",
   type,
   status: (["claimed", "pending", "done", "failed"] as const)[i],
   title: ["Статья недели", "Доработать VK", "Опубликовать анонс", "Обновить часы работы"][i],
   instructions: null,
-  planId: i === 0 ? 4 : null,
-  publicationId: 182,
-  variantId: i === 0 ? null : 501,
-  accountIds: [11],
+  planId: i === 0 ? "4" : null,
+  publicationId: "182",
+  variantId: i === 0 ? null : "501",
+  accountIds: ["11"],
   payload: {},
   runAt: "2026-11-30T10:00:00.000Z",
-  workerId: i === 0 ? 7 : null,
+  workerId: i === 0 ? "7" : null,
   assignedWorkerId: null,
   claimedAt: i === 0 ? "2026-11-30T11:48:00.000Z" : null,
   lockedUntil: null,
@@ -249,30 +249,30 @@ export const FIXTURE_TASKS: TaskDTO[] = (["generate", "revise", "publish", "upda
 }));
 
 export const FIXTURE_PUBLICATION: PublicationDTO = {
-  id: 182,
-  projectId: 1,
+  id: "182",
+  projectId: "1",
   name: "Анонс летнего меню",
-  topicId: 2,
+  topicId: "2",
   scheduledAt: "2026-12-01T07:00:00.000Z",
   rollup: "in_progress",
   variants: [
-    fixtureVariant({ id: 501, accountId: 11 }),
-    fixtureVariant({ id: 502, accountId: 12, status: "approved", approvedRevisionId: 9003 }),
-    fixtureVariant({ id: 503, accountId: 13, status: "changes_requested" }),
+    fixtureVariant({ id: "501", accountId: "11" }),
+    fixtureVariant({ id: "502", accountId: "12", status: "approved", approvedRevisionId: "9003" }),
+    fixtureVariant({ id: "503", accountId: "13", status: "changes_requested" }),
   ],
 };
 
 // ---- shell -------------------------------------------------------------------------------
 
 export const FIXTURE_PROJECTS: ShellProject[] = [
-  { id: 1, name: "RestoApp", attention: 1 },
-  { id: 2, name: "Кофе Хаус" },
-  { id: 3, name: "Webest Digital" },
+  { id: "1", name: "RestoApp", attention: 1 },
+  { id: "2", name: "Кофе Хаус" },
+  { id: "3", name: "Webest Digital" },
 ];
 
 export const FIXTURE_NOTIFICATIONS: ShellNotification[] = [
   {
-    id: 1,
+    id: "1",
     kind: "review_pending",
     title: "VK · Анонс летнего меню ждёт согласования",
     description: "Ревизия 3 от agent-01",
@@ -280,7 +280,7 @@ export const FIXTURE_NOTIFICATIONS: ShellNotification[] = [
     createdAt: "2026-11-30T10:00:00.000Z",
   },
   {
-    id: 2,
+    id: "2",
     kind: "publish_failed",
     title: "Дзен: публикация не удалась",
     description: "Капча при входе",
@@ -288,7 +288,7 @@ export const FIXTURE_NOTIFICATIONS: ShellNotification[] = [
     createdAt: "2026-11-30T09:00:00.000Z",
   },
   {
-    id: 3,
+    id: "3",
     kind: "agent_offline",
     title: "agent-02 не в сети",
     description: "Последний контакт 2 часа назад",
@@ -296,7 +296,7 @@ export const FIXTURE_NOTIFICATIONS: ShellNotification[] = [
     createdAt: "2026-11-30T08:00:00.000Z",
   },
   {
-    id: 4,
+    id: "4",
     kind: "plan_failed",
     title: "План «Блог: экспертная» не запустился",
     href: "/project/1/plans",

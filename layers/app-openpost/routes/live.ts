@@ -46,7 +46,7 @@ export function createLiveRouter(deps: LiveRouterDeps): express.Router {
     }
 
     // null = sees every project (admin).
-    let visible: Set<number> | null = null;
+    let visible: Set<string> | null = null;
     const refreshVisible = async () => {
       const ids = await deps.access().projectIdsFor(actor);
       visible = ids === null ? null : new Set(ids);
@@ -78,7 +78,7 @@ export function createLiveRouter(deps: LiveRouterDeps): express.Router {
       if (visible) {
         // A project created after connecting (or shared later) isn't in the set yet.
         if (projectIds.some((id) => id !== null && !visible!.has(id))) await refreshVisible().catch(() => undefined);
-        const seen = visible as Set<number> | null;
+        const seen = visible as Set<string> | null;
         if (seen) projectIds = projectIds.filter((id) => id === null || seen.has(id));
       }
       if (projectIds.length === 0) return;

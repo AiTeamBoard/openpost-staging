@@ -6,7 +6,7 @@
 import * as React from "react";
 import { AlertTriangle, Bot, CheckCircle2, Circle, CircleDashed, CircleSlash, Info, Loader2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { formatAgo, formatShortDateTime } from "@/v2/format";
+import { formatAgo, formatShortDateTime, shortId } from "@/v2/format";
 import { routes } from "@/v2/routes";
 import { TASK_FIELDS, useGql, type GTask, type GTaskStage } from "./api";
 import { QUESTION_FIELDS, QuestionCard, type GTaskQuestion } from "./Questions";
@@ -205,7 +205,7 @@ export function TaskProgressPanel({ task, now }: { task: GTask; now: Date }) {
 // ---- log ------------------------------------------------------------------------------------
 
 export interface GTaskLogEntry {
-  id: number;
+  id: string;
   attempt: number;
   kind: "status" | "plan" | "progress" | string;
   level: "info" | "warn" | "error" | string;
@@ -215,13 +215,13 @@ export interface GTaskLogEntry {
   data: Record<string, unknown> | null;
   actorType: string;
   userId: number | null;
-  workerId: number | null;
+  workerId: string | null;
   createdAt: string;
 }
 
 export const TASK_LOG_FIELDS = `id attempt kind level stage message percent data actorType userId workerId createdAt`;
 
-export function TaskLog({ entries, workerNames, stageTitles }: { entries: GTaskLogEntry[]; workerNames: Record<number, string>; stageTitles: Record<string, string> }) {
+export function TaskLog({ entries, workerNames, stageTitles }: { entries: GTaskLogEntry[]; workerNames: Record<string, string>; stageTitles: Record<string, string> }) {
   if (!entries.length) return <p className="text-sm text-muted-foreground">Записей нет.</p>;
   const newest = [...entries].reverse();
   return (
@@ -267,10 +267,10 @@ export function TaskLog({ entries, workerNames, stageTitles }: { entries: GTaskL
 
 // ---- the open task of a variant (publication editor) -----------------------------------------
 
-const OPEN_TASK = `query G3OpenTask($id: Int!) { task(id: $id) { task { ${TASK_FIELDS} } questions { ${QUESTION_FIELDS} } } }`;
+const OPEN_TASK = `query G3OpenTask($id: ID!) { task(id: $id) { task { ${TASK_FIELDS} } questions { ${QUESTION_FIELDS} } } }`;
 
 /** «Агент работает над правками»: the variant's open task with its progress and a link to the card. */
-export function AgentWorkBanner({ taskId, projectId, compact }: { taskId: number; projectId: number; compact?: boolean }) {
+export function AgentWorkBanner({ taskId, projectId, compact }: { taskId: string; projectId: string; compact?: boolean }) {
   const state = useGql<{ task: { task: GTask; questions: GTaskQuestion[] } }>(OPEN_TASK, { id: taskId });
   const questions = (state.data?.task.questions ?? []).filter((q) => q.status === "open");
   const now = useNow();
@@ -300,7 +300,7 @@ export function AgentWorkBanner({ taskId, projectId, compact }: { taskId: number
           {task.status === "pending" ? "Задание ждёт агента" : task.workerName ? `${task.workerName} работает` : "Агент работает"}
         </span>
         <a href={href} className="ml-auto text-xs text-sky-700 hover:underline dark:text-sky-300">
-          задание #{task.id} →
+          задание #{shortId(task.id)} →
         </a>
       </div>
       <TaskProgressLine task={task} now={now} />

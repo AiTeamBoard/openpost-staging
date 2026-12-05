@@ -1,3 +1,4 @@
+import { isId, parseId } from "../models/ids.js";
 import { Op, type Transaction } from "sequelize";
 import { AccountModel } from "../models/Account.js";
 import { AudienceModel } from "../models/Audience.js";
@@ -35,10 +36,10 @@ export const CHUNK_TASK_TYPES: readonly TaskType[] = ["generate", "update_listin
 
 /** Where an `auto` chunk applies. Every non-empty list must match; all empty = everywhere. */
 export interface ChunkBindings {
-  topicIds: number[];
-  postTypeIds: number[];
-  audienceIds: number[];
-  accountIds: number[];
+  topicIds: string[];
+  postTypeIds: string[];
+  audienceIds: string[];
+  accountIds: string[];
   networks: SocialNetwork[];
   /**
    * Formats of the variant: post, short (Reels / Shorts / Клипы), video, story, video_note (кружок).
@@ -49,8 +50,8 @@ export interface ChunkBindings {
 
 const EMPTY_BINDINGS: ChunkBindings = { topicIds: [], postTypeIds: [], audienceIds: [], accountIds: [], networks: [], formats: [] };
 
-function idArray(value: unknown): number[] {
-  return Array.isArray(value) ? [...new Set(value.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))] : [];
+function idArray(value: unknown): string[] {
+  return Array.isArray(value) ? [...new Set(value.filter(isId))] : [];
 }
 
 /** Stored JSON → bindings (unknown keys and bad values dropped). */
@@ -77,22 +78,22 @@ export function bindingsOf(value: unknown): ChunkBindings {
   };
 }
 
-function idListInput(value: unknown, field: string): number[] {
+function idListInput(value: unknown, field: string): string[] {
   if (value == null) return [];
   if (!Array.isArray(value)) throw invalid(`${field} must be a list of ids`, { field });
-  const ids = value.map(Number);
-  if (ids.some((n) => !Number.isSafeInteger(n) || n <= 0)) throw invalid(`${field} must contain positive integer ids`, { field });
-  return [...new Set(ids)];
+  const ids = value.map(parseId);
+  if (ids.some((n) => !n)) throw invalid(`${field} must contain ids (uuid)`, { field });
+  return [...new Set(ids as string[])];
 }
 
-async function assertIn(model: { count: (o: object) => Promise<number> }, projectId: number, ids: number[], field: string) {
+async function assertIn(model: { count: (o: object) => Promise<number> }, projectId: string, ids: string[], field: string) {
   if (!ids.length) return;
   const found = await model.count({ where: { id: { [Op.in]: ids }, projectId } });
   if (found !== ids.length) throw invalid(`${field}: some ids are not in this project`, { field });
 }
 
 /** Validated bindings input; every id must be of the project. */
-export async function bindingsInput(projectId: number, value: unknown): Promise<ChunkBindings> {
+export async function bindingsInput(projectId: string, value: unknown): Promise<ChunkBindings> {
   if (value == null) return { ...EMPTY_BINDINGS };
   if (typeof value !== "object" || Array.isArray(value)) throw invalid("bindings must be an object", { field: "bindings" });
   const o = value as Record<string, unknown>;
@@ -128,17 +129,17 @@ export async function bindingsInput(projectId: number, value: unknown): Promise<
 const accountLevel = (b: ChunkBindings) => b.audienceIds.length + b.accountIds.length + b.networks.length + b.formats.length > 0;
 
 export interface ChunkTarget {
-  topicId: number | null;
-  postTypeId: number | null;
+  topicId: string | null;
+  postTypeId: string | null;
   /** format: the one the human chose for this platform; null = not chosen yet (the agent picks). */
-  accounts: Array<{ id: number; socialNetwork: string; audienceId: number | null; format?: VariantFormat | null }>;
+  accounts: Array<{ id: string; socialNetwork: string; audienceId: string | null; format?: VariantFormat | null }>;
 }
 
 /**
  * Does an auto chunk apply? null = no; otherwise the accounts it is for (null = the whole task).
  * Exported for tests.
  */
-export function matchBindings(b: ChunkBindings, target: ChunkTarget): { forAccountIds: number[] | null; forFormats: VariantFormat[] | null } | null {
+export function matchBindings(b: ChunkBindings, target: ChunkTarget): { forAccountIds: string[] | null; forFormats: VariantFormat[] | null } | null {
   const forFormats = b.formats.length ? [...b.formats] : null;
   if (b.topicIds.length && (target.topicId == null || !b.topicIds.includes(target.topicId))) return null;
   if (b.postTypeIds.length && (target.postTypeId == null || !b.postTypeIds.includes(target.postTypeId))) return null;
@@ -180,7 +181,7 @@ export interface ChunkMetaFields {
 }
 
 /** name, kind, required, auto, isActive, bindings — `undefined` = not given. */
-export async function chunkMetaInput(projectId: number, input: Record<string, unknown>): Promise<ChunkMetaFields> {
+export async function chunkMetaInput(projectId: string, input: Record<string, unknown>): Promise<ChunkMetaFields> {
   const out: ChunkMetaFields = {};
   const name = text(input.name, "name", 255);
   if (name !== undefined) {
@@ -204,12 +205,12 @@ export async function chunkMetaInput(projectId: number, input: Record<string, un
 export interface ChunkContentFields {
   text?: string | null;
   usage?: string | null;
-  mediaIds?: number[];
+  mediaIds?: string[];
   note?: string | null;
 }
 
 /** text, usage, mediaIds, note — `undefined` = not given. Files must be ready media of the project. */
-export async function chunkContentInput(projectId: number, input: Record<string, unknown>): Promise<ChunkContentFields> {
+export async function chunkContentInput(projectId: string, input: Record<string, unknown>): Promise<ChunkContentFields> {
   const out: ChunkContentFields = {};
   const t = text(input.text, "text");
   if (t !== undefined) out.text = t?.trim() ? t : null;
@@ -229,7 +230,7 @@ export async function chunkContentInput(projectId: number, input: Record<string,
   return out;
 }
 
-const hasContent = (c: { text?: string | null; mediaIds?: number[] }) => !!c.text?.trim() || !!c.mediaIds?.length;
+const hasContent = (c: { text?: string | null; mediaIds?: string[] }) => !!c.text?.trim() || !!c.mediaIds?.length;
 
 function authorOf(actor: Actor) {
   return {
@@ -245,7 +246,7 @@ async function inTx<T>(fn: (t: Transaction) => Promise<T>): Promise<T> {
 // ---- writes --------------------------------------------------------------------------------------
 
 /** A chunk with version 1. It needs a text or at least one file. */
-export async function createChunk(projectId: number, input: Record<string, unknown>, actor: Actor): Promise<ChunkModel> {
+export async function createChunk(projectId: string, input: Record<string, unknown>, actor: Actor): Promise<ChunkModel> {
   const meta = await chunkMetaInput(projectId, input);
   if (!meta.name) throw invalid("name is required", { field: "name" });
   const content = await chunkContentInput(projectId, input);
@@ -271,7 +272,7 @@ export async function createChunk(projectId: number, input: Record<string, unkno
 
 /** What it is and where it applies; the content is changed by `addChunkVersion`. */
 export async function updateChunk(row: ChunkModel, input: Record<string, unknown>): Promise<ChunkModel> {
-  const meta = await chunkMetaInput(Number(row.projectId), input);
+  const meta = await chunkMetaInput(String(row.projectId), input);
   if (!Object.keys(meta).length) throw invalid("Nothing to update: give at least one field");
   await row.update(meta);
   return row;
@@ -282,7 +283,7 @@ export async function updateChunk(row: ChunkModel, input: Record<string, unknown
  * tasks get it; tasks already created keep theirs.
  */
 export async function addChunkVersion(row: ChunkModel, input: Record<string, unknown>, actor: Actor): Promise<ChunkVersionModel> {
-  const content = await chunkContentInput(Number(row.projectId), input);
+  const content = await chunkContentInput(String(row.projectId), input);
   if (content.text === undefined && content.usage === undefined && content.mediaIds === undefined) {
     throw invalid("A new version needs text, usage or mediaIds");
   }
@@ -311,9 +312,9 @@ export async function addChunkVersion(row: ChunkModel, input: Record<string, unk
  * when they differ from the current one.
  */
 export async function saveChunk(row: ChunkModel, input: Record<string, unknown>, actor: Actor): Promise<ChunkModel> {
-  const meta = await chunkMetaInput(Number(row.projectId), input);
+  const meta = await chunkMetaInput(String(row.projectId), input);
   if (Object.keys(meta).length) await row.update(meta);
-  const content = await chunkContentInput(Number(row.projectId), input);
+  const content = await chunkContentInput(String(row.projectId), input);
   const current = row.currentVersionId != null ? await ChunkVersionModel.findByPk(row.currentVersionId) : null;
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const changed =
@@ -342,7 +343,7 @@ export async function deleteChunk(row: ChunkModel): Promise<void> {
 
 /** A chunk a human attaches to a task (e.g. with «На доработку») and what to do with it there. */
 export interface ChunkRequest {
-  chunkId: number;
+  chunkId: string;
   /** What to do with it in this task («вставь перебивку в конец ролика»); null = use it as its usage says. */
   note: string | null;
 }
@@ -352,18 +353,18 @@ export interface ChunkRequest {
  * undefined = not given.
  */
 export async function chunkRequestsInput(
-  projectId: number,
+  projectId: string,
   value: unknown,
   field = "chunks",
-): Promise<{ chunkIds: number[]; chunkNotes: Record<string, string> } | undefined> {
+): Promise<{ chunkIds: string[]; chunkNotes: Record<string, string> } | undefined> {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw invalid(`${field} must be a list of { chunkId, note }`, { field });
-  const chunkIds: number[] = [];
+  const chunkIds: string[] = [];
   const chunkNotes: Record<string, string> = {};
   for (const item of value) {
     const o = item && typeof item === "object" && !Array.isArray(item) ? (item as Record<string, unknown>) : null;
-    const id = Number(o?.chunkId);
-    if (!o || !Number.isSafeInteger(id) || id <= 0) throw invalid(`${field}: each item needs a chunkId`, { field });
+    const id = parseId(o?.chunkId);
+    if (!o || !id) throw invalid(`${field}: each item needs a chunkId`, { field });
     const note = text(o.note, `${field}.note`, 4000);
     if (!chunkIds.includes(id)) chunkIds.push(id);
     if (note?.trim()) chunkNotes[String(id)] = note.trim();
@@ -381,7 +382,7 @@ export function chunkNotesOf(value: unknown): Record<string, string> {
 }
 
 /** Chunk ids named by a plan or a task: all must be of the project. */
-export async function chunkIdsInput(projectId: number, value: unknown, field = "chunkIds"): Promise<number[] | undefined> {
+export async function chunkIdsInput(projectId: string, value: unknown, field = "chunkIds"): Promise<string[] | undefined> {
   if (value === undefined) return undefined;
   const ids = idListInput(value, field);
   await assertIn(ChunkModel as never, projectId, ids, field);
@@ -390,10 +391,10 @@ export async function chunkIdsInput(projectId: number, value: unknown, field = "
 
 // ---- DTOs ------------------------------------------------------------------------------------------
 
-async function mediaOf(ids: number[]) {
+async function mediaOf(ids: string[]) {
   if (!ids.length) return [];
   const rows = await MediaFileModel.findAll({ where: { id: { [Op.in]: ids } } });
-  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  const byId = new Map(rows.map((r) => [String(r.id), r]));
   return ids.flatMap((id) => {
     const r = byId.get(id);
     return r ? [toMediaDTO(r)] : [];
@@ -403,8 +404,8 @@ async function mediaOf(ids: number[]) {
 export async function chunkVersionDTO(row: ChunkVersionModel) {
   const mediaIds = idArray(row.mediaIds);
   return {
-    id: Number(row.id),
-    chunkId: Number(row.chunkId),
+    id: String(row.id),
+    chunkId: String(row.chunkId),
     number: Number(row.number),
     text: row.text ?? null,
     usage: row.usage ?? null,
@@ -412,7 +413,7 @@ export async function chunkVersionDTO(row: ChunkVersionModel) {
     media: await mediaOf(mediaIds),
     note: row.note ?? null,
     createdByUserId: row.createdByUserId == null ? null : Number(row.createdByUserId),
-    createdByWorkerId: row.createdByWorkerId == null ? null : Number(row.createdByWorkerId),
+    createdByWorkerId: row.createdByWorkerId == null ? null : String(row.createdByWorkerId),
     createdAt: new Date(row.createdAt).toISOString(),
   };
 }
@@ -423,18 +424,18 @@ export async function chunkDTO(row: ChunkModel, opts: { versions?: boolean } = {
   const current = row.currentVersionId != null ? await ChunkVersionModel.findByPk(row.currentVersionId) : null;
   const versions = opts.versions
     ? (await ChunkVersionModel.findAll({ where: { chunkId: row.id }, order: [["number", "DESC"]] })).map((v) => ({
-        id: Number(v.id),
+        id: String(v.id),
         number: Number(v.number),
         note: v.note ?? null,
         mediaCount: idArray(v.mediaIds).length,
         createdByUserId: v.createdByUserId == null ? null : Number(v.createdByUserId),
-        createdByWorkerId: v.createdByWorkerId == null ? null : Number(v.createdByWorkerId),
+        createdByWorkerId: v.createdByWorkerId == null ? null : String(v.createdByWorkerId),
         createdAt: new Date(v.createdAt).toISOString(),
       }))
     : undefined;
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     kind: row.kind,
     required: !!row.required,
@@ -453,10 +454,10 @@ export type ChunkDTO = Awaited<ReturnType<typeof chunkDTO>>;
 
 /** What a task stores in `payload.chunks`. */
 export interface ChunkPin {
-  chunkId: number;
-  versionId: number;
+  chunkId: string;
+  versionId: string;
   /** The task's accounts it is for; null = all of them. */
-  forAccountIds: number[] | null;
+  forAccountIds: string[] | null;
   /** Only for variants of these formats (bindings.formats); null = any format. */
   forFormats?: VariantFormat[] | null;
   /** explicit = named by the plan / the task; auto = matched by its bindings. */
@@ -470,9 +471,9 @@ export function pinsOf(value: unknown): ChunkPin[] {
   return value.flatMap((x) => {
     if (!x || typeof x !== "object") return [];
     const o = x as Record<string, unknown>;
-    const chunkId = Number(o.chunkId);
-    const versionId = Number(o.versionId);
-    if (!Number.isSafeInteger(chunkId) || !Number.isSafeInteger(versionId)) return [];
+    const chunkId = parseId(o.chunkId);
+    const versionId = parseId(o.versionId);
+    if (!chunkId || !versionId) return [];
     return [
       {
         chunkId,
@@ -492,12 +493,12 @@ export function pinsOf(value: unknown): ChunkPin[] {
  * prototype's): those chunks stay on the same version so all platforms use the same thing.
  */
 export async function pickChunks(
-  projectId: number,
+  projectId: string,
   input: {
-    topicId: number | null;
-    postTypeId: number | null;
-    accountIds: number[];
-    explicitIds?: number[];
+    topicId: string | null;
+    postTypeId: string | null;
+    accountIds: string[];
+    explicitIds?: string[];
     /** accountId → the format the human chose there (payload.variantFormats). */
     formats?: Record<string, VariantFormat>;
     keep?: ChunkPin[];
@@ -527,9 +528,9 @@ export async function pickChunks(
     topicId: input.topicId,
     postTypeId: input.postTypeId,
     accounts: accounts.map((a) => ({
-      id: Number(a.id),
+      id: String(a.id),
       socialNetwork: a.socialNetwork,
-      audienceId: a.audienceId == null ? null : Number(a.audienceId),
+      audienceId: a.audienceId == null ? null : String(a.audienceId),
       format: input.formats?.[String(a.id)] ?? null,
     })),
   };
@@ -537,22 +538,22 @@ export async function pickChunks(
   const pins: ChunkPin[] = [];
   for (const c of chunks) {
     if (c.currentVersionId == null) continue;
-    const id = Number(c.id);
+    const id = String(c.id);
     let pin: Omit<ChunkPin, "versionId"> | null = null;
     if (explicit.has(id)) pin = { chunkId: id, forAccountIds: null, forFormats: null, source: "explicit" };
     else if (c.auto) {
       const m = matchBindings(bindingsOf(c.bindings), target);
       if (m) pin = { chunkId: id, forAccountIds: m.forAccountIds, forFormats: m.forFormats, source: "auto" };
     }
-    if (pin) pins.push({ ...pin, versionId: kept.get(id) ?? Number(c.currentVersionId), note: input.notes?.[String(id)] ?? null });
+    if (pin) pins.push({ ...pin, versionId: kept.get(id) ?? String(c.currentVersionId), note: input.notes?.[String(id)] ?? null });
   }
   return pins;
 }
 
 /** One chunk as the agent gets it in a task context. */
 export interface TaskChunk {
-  chunkId: number;
-  versionId: number;
+  chunkId: string;
+  versionId: string;
   /** Version number; `latestVersion` > it = the chunk changed after the task was created (use this one). */
   version: number | null;
   latestVersion: number | null;
@@ -564,9 +565,9 @@ export interface TaskChunk {
   /** How and where to use it. */
   usage: string | null;
   /** Files: download each by `url` with your key (`/media/<id>`). */
-  media: Array<{ id: number; name: string; kind: string; mimeType: string; size: number; url: string }>;
+  media: Array<{ id: string; name: string; kind: string; mimeType: string; size: number; url: string }>;
   /** Only for these of the task's accounts; null = all of them. */
-  forAccountIds: number[] | null;
+  forAccountIds: string[] | null;
   /** Only for variants of these formats (post, short, video, story, video_note); null = any. */
   forFormats: VariantFormat[] | null;
   source: "explicit" | "auto";
@@ -579,16 +580,16 @@ export interface TaskChunk {
 export async function resolvePins(pins: ChunkPin[]): Promise<TaskChunk[]> {
   if (!pins.length) return [];
   const chunks = new Map(
-    (await ChunkModel.findAll({ where: { id: { [Op.in]: pins.map((p) => p.chunkId) } } })).map((c) => [Number(c.id), c]),
+    (await ChunkModel.findAll({ where: { id: { [Op.in]: pins.map((p) => p.chunkId) } } })).map((c) => [String(c.id), c]),
   );
   const versions = new Map(
-    (await ChunkVersionModel.findAll({ where: { id: { [Op.in]: pins.map((p) => p.versionId) } } })).map((v) => [Number(v.id), v]),
+    (await ChunkVersionModel.findAll({ where: { id: { [Op.in]: pins.map((p) => p.versionId) } } })).map((v) => [String(v.id), v]),
   );
   const out: TaskChunk[] = [];
   for (const pin of pins) {
     const chunk = chunks.get(pin.chunkId);
     const version = versions.get(pin.versionId);
-    const latest = chunk?.currentVersionId != null ? versions.get(Number(chunk.currentVersionId)) ?? (await ChunkVersionModel.findByPk(chunk.currentVersionId)) : null;
+    const latest = chunk?.currentVersionId != null ? versions.get(String(chunk.currentVersionId)) ?? (await ChunkVersionModel.findByPk(chunk.currentVersionId)) : null;
     const mediaIds = idArray(version?.mediaIds);
     out.push({
       chunkId: pin.chunkId,

@@ -15,7 +15,7 @@ import {
   ACCOUNT_FIELDS,
   errorText,
   gql,
-  qInt,
+  qId,
   qList,
   qStr,
   useGql,
@@ -33,7 +33,7 @@ import { ChannelFormats, channelFormats, type FormatPicks } from "@/v2/channelFo
 import { PlatformChooser, PrototypeSelect, prototypeInput, POST_TYPE_FIELDS, defaultPostType, typeAccountIds, type PostTypeRow } from "@/v2/postTypes";
 import { CONNECTION_LABELS, ErrorBlock, LoadingBlock, Spinner } from "@/v2/g3/ui";
 
-const DATA = `query G3TaskNew($projectId: Int!) {
+const DATA = `query G3TaskNew($projectId: ID!) {
   accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } }
   topics(projectId: $projectId) { id name color prompt expectedOutput formats }
   postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
@@ -56,21 +56,21 @@ const TYPES = [
 ] as const;
 
 export default function TaskNewPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId ?? props.params.projectId);
+  const projectId = String(props.projectId ?? props.params.projectId);
   const q = props.query;
   const state = useGql<Data>(DATA, { projectId });
 
   const [type, setType] = React.useState<string>(qStr(q, "type") === "update_listing" ? "update_listing" : "generate");
   const [title, setTitle] = React.useState(qStr(q, "title"));
   const [brief, setBrief] = React.useState(qStr(q, "instructions"));
-  const [topicId, setTopicId] = React.useState<number | null>(qInt(q, "topicId"));
-  const [accountIds, setAccountIds] = React.useState<number[]>(qList(q, "accountIds").map(Number).filter(Boolean));
-  const [postTypeId, setPostTypeId] = React.useState<number | null>(qInt(q, "postTypeId"));
-  const [prototypeId, setPrototypeId] = React.useState<number | null>(null);
+  const [topicId, setTopicId] = React.useState<string | null>(qId(q, "topicId"));
+  const [accountIds, setAccountIds] = React.useState<string[]>(qList(q, "accountIds").map(String).filter(Boolean));
+  const [postTypeId, setPostTypeId] = React.useState<string | null>(qId(q, "postTypeId"));
+  const [prototypeId, setPrototypeId] = React.useState<string | null>(null);
   const [formats, setFormats] = React.useState<string[]>(qList(q, "formats"));
-  const [chunkIds, setChunkIds] = React.useState<number[]>([]);
+  const [chunkIds, setChunkIds] = React.useState<string[]>([]);
   // Without a prefill the project's default post type picks the platforms.
-  const typesApplied = React.useRef(qList(q, "accountIds").length > 0 || qInt(q, "postTypeId") != null);
+  const typesApplied = React.useRef(qList(q, "accountIds").length > 0 || qId(q, "postTypeId") != null);
   const [when, setWhen] = React.useState<"asap" | "at">("asap");
   const [publishAt, setPublishAt] = React.useState("");
   const [links, setLinks] = React.useState<string[]>([]);
@@ -153,7 +153,7 @@ export default function TaskNewPage(props: V2ServerProps) {
           publishAt: when === "at" && publishAt ? new Date(publishAt).toISOString() : null,
           references: references.length ? references : null,
           referenceMediaIds: refs.length ? refs.map((m) => m.id) : null,
-          assignedWorkerId: workerId ? Number(workerId) : null,
+          assignedWorkerId: workerId ? String(workerId) : null,
         },
       });
       navigate(routes.task(projectId, r.createTask.id));
@@ -222,7 +222,7 @@ export default function TaskNewPage(props: V2ServerProps) {
               <select
                 id={ids.topic}
                 value={topicId ?? ""}
-                onChange={(e) => setTopicId(e.target.value ? Number(e.target.value) : null)}
+                onChange={(e) => setTopicId(e.target.value ? e.target.value : null)}
                 className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm sm:w-80"
               >
                 <option value="">Без темы</option>

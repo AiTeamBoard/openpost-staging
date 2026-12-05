@@ -7,6 +7,8 @@
 
 ---
 
+Все id (проекты, задания, посты, площадки, медиа и т. д.) — строки UUID, например `"0192f3a1-7c2e-7a41-9b0d-5e6f1a2b3c4d"`; берите их из ответов инструментов и не придумывайте. Номера, записанные до перехода на UUID, инструменты не принимают (исключение — `ownerId`, это пользователь, он остаётся числом).
+
 ## 1. Что нужно
 
 | | |
@@ -112,7 +114,7 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"taskId": 17}' $OP/mcp/call/openpost.tasks.heartbeat
+  -d '{"taskId": "<taskId-17>"}' $OP/mcp/call/openpost.tasks.heartbeat
 ```
 
 Ошибка `LEASE_LOST` значит, что задание вернулось в очередь или его взял другой агент. Работу над ним
@@ -144,17 +146,17 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{
-  "taskId": 17,
+  "taskId": "<taskId-17>",
   "name": "Новое зимнее меню",
   "variants": [
-    { "accountId": 3, "content": "Текст для VK…", "mediaIds": [42], "scheduledAt": "2026-12-05T12:00:00+03:00",
+    { "accountId": "<accountId-3>", "content": "Текст для VK…", "mediaIds": ["<mediaId-42>"], "scheduledAt": "2026-12-05T12:00:00+03:00",
       "note": "Цены взяты из меню 2026" },
-    { "accountId": 5, "content": "Текст для Telegram…" }
+    { "accountId": "<accountId-5>", "content": "Текст для Telegram…" }
   ]
 }' $OP/mcp/call/openpost.content.publications.create
 
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"taskId": 17, "result": {"publicationId": 12, "summary": "2 поста"}}' \
+  -d '{"taskId": "<taskId-17>", "result": {"publicationId": "<publicationId-12>", "summary": "2 поста"}}' \
   $OP/mcp/call/openpost.tasks.complete
 ```
 
@@ -171,7 +173,7 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{
-  "variantId": 31, "taskId": 18, "content": "Исправленный текст…",
+  "variantId": "<variantId-31>", "taskId": "<taskId-18>", "content": "Исправленный текст…",
   "submit": true, "note": "Убрал цену, сократил до 600 знаков"
 }' $OP/mcp/call/openpost.content.variants.upsert
 ```
@@ -207,9 +209,9 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 В контексте задания:
 
 ```json
-"chunks": [{ "chunkId": 3, "version": 2, "latestVersion": 2, "name": "Логотип", "kind": "logo", "required": true,
+"chunks": [{ "chunkId": "<chunkId>", "version": 2, "latestVersion": 2, "name": "Логотип", "kind": "logo", "required": true,
              "text": "Логотип RestoApp, PNG", "usage": "Правый верхний угол, 8% ширины",
-             "media": [{ "id": 42, "name": "logo.png", "mimeType": "image/png", "url": "/media/42" }],
+             "media": [{ "id": "<mediaId-42>", "name": "logo.png", "mimeType": "image/png", "url": "/media/<mediaId-42>" }],
              "forAccountIds": [7], "forFormats": ["short"], "source": "auto" }],
 "chunkRules": "…как использовать…"
 ```
@@ -226,13 +228,13 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 ```bash
 # 1) слот
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"projectId": 1, "name": "cover.png", "mimeType": "image/png", "size": 183421}' \
+  -d '{"projectId": "<projectId-1>", "name": "cover.png", "mimeType": "image/png", "size": 183421}' \
   $OP/mcp/call/openpost.content.media.uploadSlot
-# → { mediaId: 42, uploadUrl: "/api/agent/v1/uploads/42", maxBytes, expiresAt, … }
+# → { mediaId: "<mediaId-42>", uploadUrl: "/api/agent/v1/uploads/<mediaId-42>", maxBytes, expiresAt, … }
 
 # 2) сам файл: PUT с тем же ключом
 curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" \
-  --data-binary @cover.png $OP/api/agent/v1/uploads/42
+  --data-binary @cover.png $OP/api/agent/v1/uploads/<mediaId-42>
 ```
 
 После ответа 200 `mediaId` можно указывать в `mediaIds` или в `screenshotMediaId`. На один слот
@@ -271,11 +273,11 @@ curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" \
 задание висит. Вопрос задаётся так:
 
 ```bash
-# { "taskId": 17, "header": "Слайд 6", "question": "Как показать, что настроек скидки несколько?",
+# { "taskId": "<taskId-17>", "header": "Слайд 6", "question": "Как показать, что настроек скидки несколько?",
 #   "options": [ {"label": "Чек-лист", "description": "3–4 пункта с галочками"},
 #                {"label": "Галочки к карточке"}, {"label": "Сам опишу"} ] }
-#   → openpost.tasks.ask → { id: 5, status: "open" }
-# { "questionId": 5, "waitSeconds": 55 }  → openpost.tasks.question, повторять, пока status = "open"
+#   → openpost.tasks.ask → { id: "<questionId>", status: "open" }
+# { "questionId": "<questionId>", "waitSeconds": 55 }  → openpost.tasks.question, повторять, пока status = "open"
 #   → { status: "answered", answer: { selected: ["Чек-лист"], text: "зелёные галочки" } }
 ```
 
@@ -293,7 +295,7 @@ curl -X PUT -H "Authorization: Bearer $KEY" -H "Content-Type: image/png" \
 ```bash
 # пост вышел
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{
-  "variantId": 31, "taskId": 25, "externalUrl": "https://vk.com/wall-1_123", "screenshotMediaId": 43
+  "variantId": "<variantId-31>", "taskId": "<taskId-25>", "externalUrl": "https://vk.com/wall-1_123", "screenshotMediaId": "<screenshotMediaId-43>"
 }' $OP/mcp/call/openpost.publish.done
 
 # пост поставлен в отложку самой платформы
@@ -324,7 +326,7 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{
-  "taskId": 17,
+  "taskId": "<taskId-17>",
   "message": "Ролик 30 с из 4 сцен с озвучкой",
   "stages": [
     {"key": "script",  "title": "Сценарий"},
@@ -342,10 +344,10 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
    несколько минут с тем, что происходит, и `percent`:
 
 ```bash
-# { "taskId": 17, "stage": "voice",  "message": "Озвучиваю сцену 2 из 4" }
-# { "taskId": 17, "stage": "render", "message": "Рендер 60%", "percent": 70 }
-# { "taskId": 17, "stage": "voice",  "message": "Голос сорвался, перегенерирую", "level": "warn" }
-# { "taskId": 17, "stage": "music",  "stageStatus": "skipped", "message": "Музыка не нужна" }
+# { "taskId": "<taskId-17>", "stage": "voice",  "message": "Озвучиваю сцену 2 из 4" }
+# { "taskId": "<taskId-17>", "stage": "render", "message": "Рендер 60%", "percent": 70 }
+# { "taskId": "<taskId-17>", "stage": "voice",  "message": "Голос сорвался, перегенерирую", "level": "warn" }
+# { "taskId": "<taskId-17>", "stage": "music",  "stageStatus": "skipped", "message": "Музыка не нужна" }
 ```
 
 3. Проблемы: `level: "warn"` / `"error"`. Каждое `error`, как и проваленное задание, попадает человеку в

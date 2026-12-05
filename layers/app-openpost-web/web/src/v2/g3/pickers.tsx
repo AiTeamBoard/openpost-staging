@@ -22,14 +22,14 @@ export function AccountPicker({
   compact,
 }: {
   groups: AccountGroupData[];
-  value: number[];
-  onChange: (ids: number[]) => void;
+  value: string[];
+  onChange: (ids: string[]) => void;
   compact?: boolean;
 }) {
-  const toggle = (id: number) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
-  const [audienceId, setAudienceId] = React.useState<number | null>(null);
+  const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  const [audienceId, setAudienceId] = React.useState<string | null>(null);
   const all = groups.flatMap((g) => g.accounts);
-  const pickAudience = (next: number | null) => {
+  const pickAudience = (next: string | null) => {
     setAudienceId(next);
     const ids = new Set(inAudience(all, next).map((a) => a.id));
     onChange(value.filter((x) => ids.has(x)));
@@ -101,7 +101,7 @@ export function ReferenceUploader({
   onChange,
   onBusy,
 }: {
-  projectId: number;
+  projectId: string;
   info: GMediaUploadInfo | null;
   value: GMedia[];
   onChange: (m: GMedia[]) => void;

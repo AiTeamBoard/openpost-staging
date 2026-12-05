@@ -55,7 +55,7 @@ export function createPublisher(opts: PublisherOptions = {}): Publisher {
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<number> | null = null;
 
-  async function sendOne(variantId: number, now: Date): Promise<boolean> {
+  async function sendOne(variantId: string, now: Date): Promise<boolean> {
     const job = await claimForSend(variantId, now);
     if (!job) return false;
     const sender = senders.find((s) => s.network === job.network);

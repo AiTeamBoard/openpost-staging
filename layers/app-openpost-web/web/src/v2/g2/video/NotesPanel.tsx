@@ -34,12 +34,12 @@ import { formatRange, formatTime, parseTime } from "./time";
 
 /** A note being placed or edited (id null = new). */
 export interface NoteDraft {
-  id: number | null;
+  id: string | null;
   kind: VideoNoteKind;
   startSec: number;
   endSec: number | null;
   text: string;
-  assetMediaId: number | null;
+  assetMediaId: string | null;
   asset: GMedia | null;
   props: VideoNoteProps;
   /** For every platform with this video (default) or only for this one. */
@@ -77,10 +77,10 @@ const kindLabel = (k: VideoNoteKind, mode: "video" | "image") => (mode === "imag
 
 export interface NotesPanelProps {
   notes: GVideoNote[];
-  projectId: number;
-  selectedId: number | null;
+  projectId: string;
+  selectedId: string | null;
   /** The revision on screen; notes of other revisions are marked. */
-  viewedRevisionId: number | null;
+  viewedRevisionId: string | null;
   /** Notes can be placed (viewing the current revision of a live variant). */
   canEdit: boolean;
   /** Why canEdit is false. */
@@ -98,8 +98,8 @@ export interface NotesPanelProps {
   onResolve: (note: GVideoNote, status: "done" | "declined", reply: string) => Promise<void>;
   onReply: (note: GVideoNote, text: string) => Promise<void>;
   onNew: (kind: VideoNoteKind) => void;
-  userNames: Record<number, string>;
-  workerNames: Record<number, string>;
+  userNames: Record<string, string>;
+  workerNames: Record<string, string>;
   /** The platform on screen (its account name). */
   thisPlatform: string;
   /** Other platforms of the publication with the same video. */
@@ -279,7 +279,7 @@ function NoteItem({
   const editing = draft?.id === n.id;
   const answered = n.thread.length > 0;
 
-  const who = (actorType: string, userId: number | null, workerId: number | null) =>
+  const who = (actorType: string, userId: number | null, workerId: string | null) =>
     actorType === "agent" ? (workerId != null && workerNames[workerId]) || "агент" : (userId != null && userNames[userId]) || "человек";
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -713,9 +713,9 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
 }
 
 /** «+ Чанк»: which chunk of the project, what to do with it here, optionally where in the frame. */
-function ChunkNoteFields({ projectId, draft, setDraft, image }: { projectId: number; draft: NoteDraft; setDraft: (d: NoteDraft | null) => void; image: boolean }) {
-  const list = useGql<{ chunks: Array<{ id: number; name: string; kind: string; isActive: boolean }> }>(
-    `query NoteChunkList($projectId: Int!) { chunks(projectId: $projectId) { id name kind isActive } }`,
+function ChunkNoteFields({ projectId, draft, setDraft, image }: { projectId: string; draft: NoteDraft; setDraft: (d: NoteDraft | null) => void; image: boolean }) {
+  const list = useGql<{ chunks: Array<{ id: string; name: string; kind: string; isActive: boolean }> }>(
+    `query NoteChunkList($projectId: ID!) { chunks(projectId: $projectId) { id name kind isActive } }`,
     { projectId },
     [projectId],
   );
@@ -742,7 +742,7 @@ function ChunkNoteFields({ projectId, draft, setDraft, image }: { projectId: num
         id="note-chunk"
         className="h-8 text-xs"
         value={p.chunkId ? String(p.chunkId) : ""}
-        onChange={(e) => setDraft({ ...draft, props: { ...p, chunkId: e.target.value ? Number(e.target.value) : undefined } })}
+        onChange={(e) => setDraft({ ...draft, props: { ...p, chunkId: e.target.value ? e.target.value : undefined } })}
       >
         <option value="">{list.loading && !list.data ? "Загрузка…" : "Выберите чанк"}</option>
         {chunks.map((c) => (

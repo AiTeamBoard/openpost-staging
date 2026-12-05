@@ -62,16 +62,16 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
   let agentKey: string;
   let agentActor: AgentActor;
   let agent: IMcpCaller;
-  let projectId: number;
-  let vkId: number;
-  let tgId: number;
-  let topicId: number;
+  let projectId: string;
+  let vkId: string;
+  let tgId: string;
+  let topicId: string;
 
   // flow state, shared by the ordered tests below
   let publication: PublicationDTO;
   let vk: VariantDTO;
   let tg: VariantDTO;
-  let coverId: number;
+  let coverId: string;
 
   async function putBytes(uploadUrl: string, body: Buffer, contentType: string, key = agentKey) {
     const res = await fetch(baseUrl + uploadUrl, {
@@ -119,12 +119,12 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
 
     const ownerId = await db.fixtures.user();
     user = { type: "user", userId: ownerId, isAdmin: false };
-    projectId = Number((await db.fixtures.project(ownerId, { name: "Coffee", agentPrompt: "Friendly tone" } as never)).id);
-    vkId = Number(
+    projectId = String((await db.fixtures.project(ownerId, { name: "Coffee", agentPrompt: "Friendly tone" } as never)).id);
+    vkId = String(
       (await AccountModel.create({ projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: {}, url: "https://vk.com/coffee" })).id,
     );
-    tgId = Number((await AccountModel.create({ projectId, name: "Telegram", socialNetwork: "telegram", category: "social", credentials: {} })).id);
-    topicId = Number((await RubricModel.create({ projectId, name: "Announcement", prompt: "Announce it", formats: ["text", "image"] })).id);
+    tgId = String((await AccountModel.create({ projectId, name: "Telegram", socialNetwork: "telegram", category: "social", credentials: {} })).id);
+    topicId = String((await RubricModel.create({ projectId, name: "Announcement", prompt: "Announce it", formats: ["text", "image"] })).id);
 
     agentKey = (await workerKeys.issue(user, { name: "writer" })).key;
     agentActor = (await workerKeys.resolve(agentKey))!;
@@ -196,7 +196,7 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
       name: "Coffee lovers",
       description: "Regulars of the café",
       language: "EN",
-    })) as { id: number; language: string; accountIds: number[] };
+    })) as { id: string; language: string; accountIds: string[] };
     expect(audience).toMatchObject({ language: "en", accountIds: [] });
     expect(await call(server, agent, "openpost.accounts.update", { id: vkId, audienceId: audience.id })).toMatchObject({
       audienceId: audience.id,
@@ -277,7 +277,7 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
     await expect(workflow.approve(agentActor as never, tg.id, tg.currentRevisionId!)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const review = (await call(server, agent, "openpost.overview.publications.list", { status: ["changes_requested"] })) as {
-      items: Array<PublicationDTO & { matchingVariantIds: number[] }>;
+      items: Array<PublicationDTO & { matchingVariantIds: string[] }>;
       total: number;
     };
     expect(review.total).toBe(1);

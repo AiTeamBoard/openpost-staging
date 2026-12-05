@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
-import { formatShortDateTime } from "@/v2/format";
+import { formatShortDateTime, shortId } from "@/v2/format";
 import { plural } from "@/v2/networks";
 import {
   checkUpload,
@@ -30,14 +30,14 @@ const KINDS = [
   { value: "other", label: "Прочее" },
 ];
 
-const QUERY = `query G3Media($projectId: Int!, $kind: String, $limit: Int, $offset: Int) {
+const QUERY = `query G3Media($projectId: ID!, $kind: String, $limit: Int, $offset: Int) {
   media(projectId: $projectId, kind: $kind, limit: $limit, offset: $offset) { total items { ${MEDIA_FIELDS} } }
 }`;
-const INFO = `query G3MediaInfo($projectId: Int!) { mediaUploadInfo(projectId: $projectId) { url method maxImageBytes maxVideoBytes allowedMimeTypes } }`;
-const DELETE = `mutation G3DeleteMedia($id: Int!) { deleteMedia(id: $id) }`;
+const INFO = `query G3MediaInfo($projectId: ID!) { mediaUploadInfo(projectId: $projectId) { url method maxImageBytes maxVideoBytes allowedMimeTypes } }`;
+const DELETE = `mutation G3DeleteMedia($id: ID!) { deleteMedia(id: $id) }`;
 
 export default function MediaPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId ?? props.params.projectId);
+  const projectId = String(props.projectId ?? props.params.projectId);
   const [kind, setKind] = React.useState(KINDS.some((k) => k.value === qStr(props.query, "kind")) ? qStr(props.query, "kind") : "");
   const [offset, setOffset] = React.useState(0);
   const [open, setOpen] = React.useState<GMedia | null>(null);
@@ -51,7 +51,7 @@ export default function MediaPage(props: V2ServerProps) {
   const state = useGql<{ media: { items: GMedia[]; total: number } }>(QUERY, { projectId, kind: kind || null, limit: PAGE, offset });
   React.useEffect(() => syncQuery({ kind }), [kind]);
   useUrlEntity<GMedia>("media-file", state.data?.media.items, open?.id ?? null, setOpen, async (id) =>
-    (await gql<{ mediaItem: GMedia }>(`query G3MediaItem($id: Int!) { mediaItem(id: $id) { ${MEDIA_FIELDS} } }`, { id })).mediaItem,
+    (await gql<{ mediaItem: GMedia }>(`query G3MediaItem($id: ID!) { mediaItem(id: $id) { ${MEDIA_FIELDS} } }`, { id })).mediaItem,
   );
 
   const limits = info.data?.mediaUploadInfo ?? null;
@@ -200,7 +200,7 @@ export default function MediaPage(props: V2ServerProps) {
               )}
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 {open.variantId != null ? (
-                  <span className="text-muted-foreground">Используется в варианте #{open.variantId}</span>
+                  <span className="text-muted-foreground">Используется в варианте #{shortId(open.variantId)}</span>
                 ) : (
                   <span className="text-muted-foreground">Не привязан к публикации</span>
                 )}

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { shortId } from "@/v2/format";
 import { useLiveRefresh } from "@/lib/live";
 import { AppShellV2, ConnectionOverlay, type ShellBuild, type ShellCount, type ShellNotification, type ShellProject } from "@/components/v2";
 import { graphqlRequest } from "@/lib/graphql";
@@ -8,7 +9,7 @@ import { routes } from "@/v2/routes";
 /** Server props every v2 page gets (layers/app-openpost-web/v2pages/common.ts). */
 export interface V2ServerProps {
   user: { id: number | string; email?: string; name?: string };
-  projectId: number | null;
+  projectId: string | null;
   params: Record<string, string>;
   query: Record<string, unknown>;
   now: string;
@@ -16,10 +17,10 @@ export interface V2ServerProps {
 }
 
 interface ShellData {
-  projects: Array<{ id: number; name: string; counters: { tasksOpen: number; pendingReview: number; needsHelp: number } }>;
+  projects: Array<{ id: string; name: string; counters: { tasksOpen: number; pendingReview: number; needsHelp: number } }>;
   notifications: Array<{
-    id: number; key: string; kind: string; createdAt: string; projectId: number; publicationId: number | null; publicationName: string | null;
-    variantId: number | null; taskId: number | null; taskTitle: string | null; accountName: string | null; comment: string | null;
+    id: string; key: string; kind: string; createdAt: string; projectId: string; publicationId: string | null; publicationName: string | null;
+    variantId: string | null; taskId: string | null; taskTitle: string | null; accountName: string | null; comment: string | null;
   }>;
 }
 
@@ -92,7 +93,7 @@ export function V2Page({ server, section, title, headerActions, padded, onCreate
     kind: KIND[n.kind] ?? "review_pending",
     title:
       n.taskId != null
-        ? `${TASK_PREFIX[n.kind] ?? "Задание"}: ${n.taskTitle ?? `#${n.taskId}`}${n.accountName ? ` · ${n.accountName}` : ""}`
+        ? `${TASK_PREFIX[n.kind] ?? "Задание"}: ${n.taskTitle ?? `#${shortId(n.taskId)}`}${n.accountName ? ` · ${n.accountName}` : ""}`
         : `${n.publicationName ?? "Публикация"}${n.accountName ? ` · ${n.accountName}` : ""}`,
     description: n.comment ?? undefined,
     href:

@@ -49,11 +49,11 @@ export interface UserActor {
 
 export interface AgentActor {
   type: "agent";
-  workerId: number;
+  workerId: string;
   /** Owner of the key (UserAP id). Agent sees the owner's projects. */
   ownerId: number | null;
   /** Empty = all of the owner's projects. */
-  allowedProjectIds: number[];
+  allowedProjectIds: string[];
 }
 
 export interface SystemActor {
@@ -150,7 +150,7 @@ export type PublicationRollup =
 export interface RevisionInput {
   content: string;
   title?: string | null;
-  mediaIds?: number[];
+  mediaIds?: string[];
   /** Agent's note: what changed and why. */
   note?: string | null;
   /** Video edit data (scenes, subtitles) shown on the review timeline. Unvalidated input. */
@@ -158,20 +158,20 @@ export interface RevisionInput {
 }
 
 export interface VariantDTO {
-  id: number;
-  publicationId: number;
-  accountId: number | null;
+  id: string;
+  publicationId: string;
+  accountId: string | null;
   status: VariantStatus;
   content: string;
-  mediaIds: number[];
+  mediaIds: string[];
   scheduledAt: string | null;
-  currentRevisionId: number | null;
+  currentRevisionId: string | null;
   currentRevisionNumber: number | null;
-  approvedRevisionId: number | null;
+  approvedRevisionId: string | null;
   approvedAt: string | null;
   approvedByUserId: number | null;
   externalUrl: string | null;
-  screenshotMediaId: number | null;
+  screenshotMediaId: string | null;
   publishedAt: string | null;
   /** When the post is queued to go out on the platform (status `scheduled`). */
   platformScheduledAt: string | null;
@@ -182,19 +182,19 @@ export interface VariantDTO {
   errorReason: string | null;
   needsHuman: boolean;
   /** Open task on this variant (revise/publish), if any. */
-  openTaskId: number | null;
+  openTaskId: string | null;
 }
 
 export interface RevisionDTO {
-  id: number;
-  variantId: number;
+  id: string;
+  variantId: string;
   number: number;
   content: string;
   title: string | null;
-  mediaIds: number[];
+  mediaIds: string[];
   authorType: ActorType;
   authorUserId: number | null;
-  authorWorkerId: number | null;
+  authorWorkerId: string | null;
   note: string | null;
   /** Video edit data from the agent: scenes and subtitles on the timeline. */
   video: RevisionVideo | null;
@@ -202,26 +202,26 @@ export interface RevisionDTO {
 }
 
 export interface ReviewEventDTO {
-  id: number;
-  variantId: number;
-  revisionId: number | null;
+  id: string;
+  variantId: string;
+  revisionId: string | null;
   action: ReviewAction;
   fromStatus: VariantStatus | null;
   toStatus: VariantStatus | null;
   comment: string | null;
   actorType: ActorType;
   userId: number | null;
-  workerId: number | null;
-  taskId: number | null;
+  workerId: string | null;
+  taskId: string | null;
   data: Record<string, unknown>;
   createdAt: string;
 }
 
 export interface PublicationDTO {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
-  topicId: number | null;
+  topicId: string | null;
   scheduledAt: string | null;
   rollup: PublicationRollup;
   variants: VariantDTO[];
@@ -230,29 +230,29 @@ export interface PublicationDTO {
 }
 
 export interface PrototypeState {
-  accountId: number;
+  accountId: string;
   approved: boolean;
   /** Platforms not made and not queued yet: a human picks from them after the approval. */
-  waitingAccountIds: number[];
+  waitingAccountIds: string[];
   /** Platforms an open task is making. */
-  queuedAccountIds: number[];
+  queuedAccountIds: string[];
 }
 
 export interface TaskDTO {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   type: TaskType;
   status: TaskStatus;
   title: string;
   instructions: string | null;
-  planId: number | null;
-  publicationId: number | null;
-  variantId: number | null;
-  accountIds: number[];
+  planId: string | null;
+  publicationId: string | null;
+  variantId: string | null;
+  accountIds: string[];
   payload: Record<string, unknown>;
   runAt: string;
-  workerId: number | null;
-  assignedWorkerId: number | null;
+  workerId: string | null;
+  assignedWorkerId: string | null;
   claimedAt: string | null;
   lockedUntil: string | null;
   attempt: number;
@@ -269,10 +269,10 @@ export interface TaskDTO {
 
 /** A question the agent asked a human on a task. */
 export interface TaskQuestionDTO {
-  id: number;
-  taskId: number;
-  projectId: number;
-  workerId: number | null;
+  id: string;
+  taskId: string;
+  projectId: string;
+  workerId: string | null;
   header: string | null;
   question: string;
   options: QuestionOption[];
@@ -297,8 +297,8 @@ export interface AskQuestionInput {
 
 /** One line of the task's work log (agent_task_logs). */
 export interface TaskLogEntryDTO {
-  id: number;
-  taskId: number;
+  id: string;
+  taskId: string;
   attempt: number;
   /** status (OpenPost: created, claimed, done…) | plan | progress (the agent). */
   kind: TaskLogKind;
@@ -309,26 +309,26 @@ export interface TaskLogEntryDTO {
   data: Record<string, unknown> | null;
   actorType: ActorType;
   userId: number | null;
-  workerId: number | null;
+  workerId: string | null;
   createdAt: string;
 }
 
 /** What `claimTask` hands the agent: the task plus everything needed to do it. */
 export interface TaskContext {
   task: TaskDTO;
-  project: { id: number; name: string; description: string | null; agentPrompt: string | null; timezone: string };
-  topic: { id: number; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
+  project: { id: string; name: string; description: string | null; agentPrompt: string | null; timezone: string };
+  topic: { id: string; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
   /** The post type the platforms were chosen by (e.g. «Анонс»): its kind applies to every variant. */
-  postType: { id: number; name: string; description: string | null } | null;
+  postType: { id: string; name: string; description: string | null } | null;
   accounts: Array<{
-    id: number;
+    id: string;
     name: string;
     socialNetwork: string;
     category: string;
     url: string | null;
     postingDescription: string | null;
     /** Who the account speaks to (e.g. «Англоговорящие рестораторы»): write for them. null = no audience set. */
-    audience: { id: number; name: string; description: string | null } | null;
+    audience: { id: string; name: string; description: string | null } | null;
     /** Write the account's posts in this language — its audience's (`ru`, `en`, `es`…); null = the project's usual one. */
     language: string | null;
     /** The audience's timezone: the account's own, else the project's. */
@@ -359,45 +359,45 @@ export interface TaskContext {
 }
 
 export interface CreateTaskInput {
-  projectId: number;
+  projectId: string;
   type: TaskType;
   title: string;
   instructions?: string | null;
-  accountIds?: number[];
-  topicId?: number | null;
+  accountIds?: string[];
+  topicId?: string | null;
   formats?: ContentFormat[];
-  publicationId?: number | null;
-  variantId?: number | null;
+  publicationId?: string | null;
+  variantId?: string | null;
   runAt?: Date;
-  assignedWorkerId?: number | null;
-  planId?: number | null;
+  assignedWorkerId?: string | null;
+  planId?: string | null;
   payload?: Record<string, unknown>;
   /** generate: which of `accountIds` is made first (default: the first one); see services/prototype.ts. */
-  prototypeAccountId?: number | null;
+  prototypeAccountId?: string | null;
   /** Account id → the format the human wants there; stored in payload.variantFormats. */
   variantFormats?: unknown;
   /** Chunks to attach on top of the ones matched by their bindings (payload.chunkIds); see services/chunks.ts. */
-  chunkIds?: number[] | null;
+  chunkIds?: string[] | null;
   /** chunkId → what to do with it in this task (payload.chunkNotes); keys must be in chunkIds. */
   chunkNotes?: Record<string, string> | null;
 }
 
 export interface CreatePublicationInput {
-  projectId: number;
+  projectId: string;
   name: string;
-  topicId?: number | null;
+  topicId?: string | null;
   scheduledAt?: Date | null;
   /** The generate task this answers (closed by completeTask, not here). */
-  taskId?: number | null;
+  taskId?: string | null;
   /** One variant per platform, each starting with revision #1. */
-  variants: Array<{ accountId: number; scheduledAt?: Date | null; format?: VariantFormat | null; revision: RevisionInput }>;
+  variants: Array<{ accountId: string; scheduledAt?: Date | null; format?: VariantFormat | null; revision: RevisionInput }>;
   /** true → variants go straight to pending_review (agent default); false → draft. */
   submit?: boolean;
 }
 
 export interface PublishResultInput {
   externalUrl: string;
-  screenshotMediaId?: number | null;
+  screenshotMediaId?: string | null;
   publishedAt?: Date;
 }
 
@@ -406,23 +406,23 @@ export interface ScheduledInput {
   scheduledFor: Date;
   /** Link to the scheduled post / platform's queue entry, if there is one. */
   externalUrl?: string | null;
-  screenshotMediaId?: number | null;
+  screenshotMediaId?: string | null;
   note?: string | null;
 }
 
 export interface TaskFilter {
-  projectId?: number;
+  projectId?: string;
   status?: TaskStatus[];
   type?: TaskType[];
-  workerId?: number;
+  workerId?: string;
   limit?: number;
   offset?: number;
 }
 
 export interface VariantFilter {
-  projectId?: number;
+  projectId?: string;
   status?: VariantStatus[];
-  accountId?: number;
+  accountId?: string;
   needsHuman?: boolean;
   limit?: number;
   offset?: number;
@@ -469,101 +469,101 @@ export interface WorkflowService {
   // tasks
   createTask(actor: Actor, input: CreateTaskInput): Promise<TaskDTO>;
   listTasks(actor: Actor, filter: TaskFilter): Promise<{ items: TaskDTO[]; total: number }>;
-  getTask(actor: Actor, taskId: number): Promise<TaskContext>;
+  getTask(actor: Actor, taskId: string): Promise<TaskContext>;
   /** Agent takes the next due pending task it may see (optionally of given types/project). Lease = TASK_LEASE_SECONDS. */
-  claimTask(actor: AgentActor, opts?: { types?: TaskType[]; projectId?: number }): Promise<TaskContext | null>;
-  heartbeat(actor: AgentActor, taskId: number): Promise<{ lockedUntil: string }>;
+  claimTask(actor: AgentActor, opts?: { types?: TaskType[]; projectId?: string }): Promise<TaskContext | null>;
+  heartbeat(actor: AgentActor, taskId: string): Promise<{ lockedUntil: string }>;
   /** The holder plans stages / reports a step. Appends to the log and extends the lease like heartbeat. */
-  reportProgress(actor: AgentActor, taskId: number, input: ProgressInput): Promise<{ lockedUntil: string; progress: TaskProgress }>;
+  reportProgress(actor: AgentActor, taskId: string, input: ProgressInput): Promise<{ lockedUntil: string; progress: TaskProgress }>;
   /** The holder asks a human a question (shown in the UI and the bell). */
-  askQuestion(actor: AgentActor, taskId: number, input: AskQuestionInput): Promise<TaskQuestionDTO>;
+  askQuestion(actor: AgentActor, taskId: string, input: AskQuestionInput): Promise<TaskQuestionDTO>;
   /**
    * A question with its answer. `waitSeconds` > 0: wait up to that long for the answer (long poll);
    * the holder's lease is extended meanwhile.
    */
-  getQuestion(actor: Actor, questionId: number, opts?: { waitSeconds?: number }): Promise<TaskQuestionDTO>;
-  listQuestions(actor: Actor, filter: { taskId?: number; projectId?: number; status?: QuestionStatus[] }): Promise<TaskQuestionDTO[]>;
+  getQuestion(actor: Actor, questionId: string, opts?: { waitSeconds?: number }): Promise<TaskQuestionDTO>;
+  listQuestions(actor: Actor, filter: { taskId?: string; projectId?: string; status?: QuestionStatus[] }): Promise<TaskQuestionDTO[]>;
   /** Human only: choose options and / or write an answer. */
-  answerQuestion(actor: UserActor, questionId: number, answer: { selected?: string[]; text?: string | null }): Promise<TaskQuestionDTO>;
+  answerQuestion(actor: UserActor, questionId: string, answer: { selected?: string[]; text?: string | null }): Promise<TaskQuestionDTO>;
   /** The task's work log, oldest first; `afterId` for polling new lines. */
-  listTaskLog(actor: Actor, taskId: number, opts?: { afterId?: number; limit?: number }): Promise<TaskLogEntryDTO[]>;
-  completeTask(actor: Actor, taskId: number, result?: Record<string, unknown>): Promise<TaskDTO>;
+  listTaskLog(actor: Actor, taskId: string, opts?: { afterId?: string; limit?: number }): Promise<TaskLogEntryDTO[]>;
+  completeTask(actor: Actor, taskId: string, result?: Record<string, unknown>): Promise<TaskDTO>;
   /** retry=true → back to pending (attempt++ until maxAttempts, then failed). */
-  failTask(actor: Actor, taskId: number, error: string, opts?: { retry?: boolean }): Promise<TaskDTO>;
-  releaseTask(actor: AgentActor, taskId: number): Promise<TaskDTO>;
-  cancelTask(actor: Actor, taskId: number): Promise<TaskDTO>;
-  reassignTask(actor: Actor, taskId: number, workerId: number | null): Promise<TaskDTO>;
+  failTask(actor: Actor, taskId: string, error: string, opts?: { retry?: boolean }): Promise<TaskDTO>;
+  releaseTask(actor: AgentActor, taskId: string): Promise<TaskDTO>;
+  cancelTask(actor: Actor, taskId: string): Promise<TaskDTO>;
+  reassignTask(actor: Actor, taskId: string, workerId: string | null): Promise<TaskDTO>;
   /** Returns expired leases to pending; publishing variants go back to approved. Called by the scheduler tick. */
   expireLeases(now?: Date): Promise<number>;
 
   // content
   createPublication(actor: Actor, input: CreatePublicationInput): Promise<PublicationDTO>;
-  getPublication(actor: Actor, publicationId: number): Promise<PublicationDTO>;
+  getPublication(actor: Actor, publicationId: string): Promise<PublicationDTO>;
   /** Adds variant for another platform to an existing publication. */
   /** After the prototype is approved: a task for some of the waiting platforms. */
-  continuePrototype(actor: Actor, publicationId: number, accountIds: number[]): Promise<TaskDTO>;
+  continuePrototype(actor: Actor, publicationId: string, accountIds: string[]): Promise<TaskDTO>;
   addVariant(
     actor: Actor,
-    publicationId: number,
-    accountId: number,
+    publicationId: string,
+    accountId: string,
     revision: RevisionInput,
     opts?: { submit?: boolean; format?: VariantFormat | null },
   ): Promise<VariantDTO>;
   /** New immutable revision. Resets approval. Agent: variant must be generating/changes_requested/pending_review/draft. */
-  addRevision(actor: Actor, variantId: number, input: RevisionInput, opts?: { taskId?: number }): Promise<RevisionDTO>;
-  listRevisions(actor: Actor, variantId: number): Promise<RevisionDTO[]>;
-  listEvents(actor: Actor, variantId: number): Promise<ReviewEventDTO[]>;
+  addRevision(actor: Actor, variantId: string, input: RevisionInput, opts?: { taskId?: string }): Promise<RevisionDTO>;
+  listRevisions(actor: Actor, variantId: string): Promise<RevisionDTO[]>;
+  listEvents(actor: Actor, variantId: string): Promise<ReviewEventDTO[]>;
   listVariants(actor: Actor, filter: VariantFilter): Promise<{ items: VariantDTO[]; total: number }>;
-  setVariantSchedule(actor: Actor, variantId: number, scheduledAt: Date | null): Promise<VariantDTO>;
+  setVariantSchedule(actor: Actor, variantId: string, scheduledAt: Date | null): Promise<VariantDTO>;
   /**
    * Changes what the variant is on its platform (post → short…). Not after approval: an approved /
    * scheduled / published variant must be taken back first (CONFLICT).
    */
-  setVariantFormat(actor: Actor, variantId: number, format: VariantFormat): Promise<VariantDTO>;
+  setVariantFormat(actor: Actor, variantId: string, format: VariantFormat): Promise<VariantDTO>;
 
   // review
   /** draft/generating/changes_requested → pending_review. Closes the revise task if taskId given. */
-  submitForReview(actor: Actor, variantId: number, opts?: { taskId?: number; comment?: string }): Promise<VariantDTO>;
+  submitForReview(actor: Actor, variantId: string, opts?: { taskId?: string; comment?: string }): Promise<VariantDTO>;
   /** Human only. Approves the CURRENT revision (expectedRevisionId guards against approving something unseen). Creates the publish task at max(now, scheduledAt). */
-  approve(actor: UserActor, variantId: number, expectedRevisionId: number, comment?: string): Promise<VariantDTO>;
+  approve(actor: UserActor, variantId: string, expectedRevisionId: string, comment?: string): Promise<VariantDTO>;
   /**
    * Human only. Creates a revise task for this variant only. The comment is required unless the
    * variant has open video notes: they go into the task (instructions + payload.videoNoteIds).
    */
   /** `chunks`: chunks to use in the rework, each with what to do with it (services/chunks.ts ChunkRequest). */
-  requestChanges(actor: UserActor, variantId: number, comment: string, opts?: { chunks?: unknown }): Promise<VariantDTO>;
+  requestChanges(actor: UserActor, variantId: string, comment: string, opts?: { chunks?: unknown }): Promise<VariantDTO>;
   /** Human only. redo=true → new generate task for this platform. */
-  reject(actor: UserActor, variantId: number, opts?: { comment?: string; redo?: boolean }): Promise<VariantDTO>;
+  reject(actor: UserActor, variantId: string, opts?: { comment?: string; redo?: boolean }): Promise<VariantDTO>;
   /** Human only, before publish: approved → pending_review, cancels the open publish task. */
-  revokeApproval(actor: UserActor, variantId: number, comment?: string): Promise<VariantDTO>;
+  revokeApproval(actor: UserActor, variantId: string, comment?: string): Promise<VariantDTO>;
   /** Agent feedback/questions to the reviewer without changing status (journal only). */
-  addComment(actor: Actor, variantId: number, comment: string): Promise<ReviewEventDTO>;
+  addComment(actor: Actor, variantId: string, comment: string): Promise<ReviewEventDTO>;
 
   // publish
   /** Agent (holding the publish task) or human. publishing → published. */
-  markPublished(actor: Actor, variantId: number, result: PublishResultInput, opts?: { taskId?: number }): Promise<VariantDTO>;
+  markPublished(actor: Actor, variantId: string, result: PublishResultInput, opts?: { taskId?: string }): Promise<VariantDTO>;
   /**
    * Agent holding the publish task: publishing → scheduled (queued with the platform's own delayed
    * posting). Closes the publish task and creates a `verify` task at scheduledFor + VERIFY_GRACE_MINUTES.
    * The verify task is finished with markPublished / markFailed (scheduled → published / failed).
    */
-  markScheduled(actor: AgentActor, variantId: number, input: ScheduledInput, opts: { taskId: number }): Promise<VariantDTO>;
+  markScheduled(actor: AgentActor, variantId: string, input: ScheduledInput, opts: { taskId: string }): Promise<VariantDTO>;
   /** publishing/scheduled → failed; needsHuman flags "Требует помощи". */
-  markFailed(actor: Actor, variantId: number, reason: string, opts?: { needsHuman?: boolean; taskId?: number }): Promise<VariantDTO>;
+  markFailed(actor: Actor, variantId: string, reason: string, opts?: { needsHuman?: boolean; taskId?: string }): Promise<VariantDTO>;
   /** Human: failed → publishing with a new publish task. */
-  retryPublish(actor: Actor, variantId: number, opts?: { workerId?: number | null }): Promise<VariantDTO>;
+  retryPublish(actor: Actor, variantId: string, opts?: { workerId?: string | null }): Promise<VariantDTO>;
   /** Human: approved/failed → published with link (+ optional screenshot). */
-  markPublishedManually(actor: UserActor, variantId: number, result: PublishResultInput): Promise<VariantDTO>;
-  cancelVariant(actor: Actor, variantId: number, comment?: string): Promise<VariantDTO>;
+  markPublishedManually(actor: UserActor, variantId: string, result: PublishResultInput): Promise<VariantDTO>;
+  cancelVariant(actor: Actor, variantId: string, comment?: string): Promise<VariantDTO>;
 }
 
 // ---- access helper (agent A provides; D/E/F reuse) ---------------------------------------
 
 export interface ProjectAccess {
   /** Project ids the actor may touch; `null` = all (admin/system). */
-  projectIdsFor(actor: Actor): Promise<number[] | null>;
+  projectIdsFor(actor: Actor): Promise<string[] | null>;
   /** Throws WorkflowError FORBIDDEN/NOT_FOUND. */
-  assertProject(actor: Actor, projectId: number): Promise<void>;
+  assertProject(actor: Actor, projectId: string): Promise<void>;
 }
 
 // ---- MediaStorage (agent B) --------------------------------------------------------------
@@ -588,7 +588,7 @@ export interface MediaStorage {
 }
 
 export interface UploadSlot {
-  mediaId: number;
+  mediaId: string;
   /** `PUT` here with the bytes, same Authorization header. */
   uploadUrl: string; // /api/agent/v1/uploads/<mediaId>
   method: "PUT";
@@ -597,9 +597,9 @@ export interface UploadSlot {
 }
 
 export interface MediaDTO {
-  id: number;
-  projectId: number;
-  variantId: number | null;
+  id: string;
+  projectId: string;
+  variantId: string | null;
   name: string;
   kind: string;
   source: string;
@@ -637,21 +637,21 @@ export interface MediaAvSummary {
 }
 
 export interface MediaService {
-  createUploadSlot(actor: Actor, input: { projectId: number; name: string; mimeType: string; size?: number; generationPrompt?: string | null }): Promise<UploadSlot>;
+  createUploadSlot(actor: Actor, input: { projectId: string; name: string; mimeType: string; size?: number; generationPrompt?: string | null }): Promise<UploadSlot>;
   /** Called by the PUT route. pending → ready. */
-  receiveUpload(actor: Actor, mediaId: number, body: Readable, contentType?: string): Promise<MediaDTO>;
+  receiveUpload(actor: Actor, mediaId: string, body: Readable, contentType?: string): Promise<MediaDTO>;
   /** UI upload in one step (multipart/stream). */
-  upload(actor: Actor, input: { projectId: number; name: string; mimeType: string; body: Readable; generationPrompt?: string | null }): Promise<MediaDTO>;
-  get(actor: Actor, mediaId: number): Promise<MediaDTO>;
-  list(actor: Actor, filter: { projectId: number; kind?: string; limit?: number; offset?: number }): Promise<{ items: MediaDTO[]; total: number }>;
-  remove(actor: Actor, mediaId: number): Promise<void>;
+  upload(actor: Actor, input: { projectId: string; name: string; mimeType: string; body: Readable; generationPrompt?: string | null }): Promise<MediaDTO>;
+  get(actor: Actor, mediaId: string): Promise<MediaDTO>;
+  list(actor: Actor, filter: { projectId: string; kind?: string; limit?: number; offset?: number }): Promise<{ items: MediaDTO[]; total: number }>;
+  remove(actor: Actor, mediaId: string): Promise<void>;
 }
 
 // ---- PlanScheduler (agent C) -------------------------------------------------------------
 
 export interface PlanRunResult {
-  planId: number;
-  taskId: number;
+  planId: string;
+  taskId: string;
   ranAt: string;
 }
 
@@ -664,22 +664,22 @@ export interface PlanScheduler {
    * Returns created task count.
    */
   tick(now?: Date): Promise<number>;
-  runNow(actor: Actor, planId: number): Promise<PlanRunResult>;
+  runNow(actor: Actor, planId: string): Promise<PlanRunResult>;
   /** Next N fire times (ISO) for a cron in a timezone; throws VALIDATION on bad cron. */
   preview(cron: string, timezone: string, count?: number, from?: Date): string[];
   /** Recompute nextRunAt after create/update of a plan. */
-  reschedule(planId: number): Promise<void>;
+  reschedule(planId: string): Promise<void>;
   /** Recompute an account's feedbackNextAt after its feedbackCheck/timezone (or its project's timezone) changed. */
-  rescheduleFeedback(accountId: number): Promise<void>;
+  rescheduleFeedback(accountId: string): Promise<void>;
 }
 
 // ---- worker keys (agent D) ---------------------------------------------------------------
 
 export interface WorkerKeys {
   /** Returns the plaintext key ONCE. */
-  issue(actor: UserActor | AgentActor, input: { name: string; allowedProjectIds?: number[] }): Promise<{ workerId: number; key: string }>;
-  rotate(actor: UserActor, workerId: number): Promise<{ key: string }>;
-  setStatus(actor: UserActor, workerId: number, status: "active" | "paused" | "revoked"): Promise<void>;
+  issue(actor: UserActor | AgentActor, input: { name: string; allowedProjectIds?: string[] }): Promise<{ workerId: string; key: string }>;
+  rotate(actor: UserActor, workerId: string): Promise<{ key: string }>;
+  setStatus(actor: UserActor, workerId: string, status: "active" | "paused" | "revoked"): Promise<void>;
   /** For the MCP caller resolver: active worker by key, touches lastSeenAt. */
   resolve(key: string): Promise<AgentActor | null>;
 }

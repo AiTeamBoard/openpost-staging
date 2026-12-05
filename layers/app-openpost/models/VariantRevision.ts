@@ -1,4 +1,5 @@
-import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import type { ActorType } from "./enums.js";
 import { PostVariantModel } from "./PostVariant.js";
 
@@ -11,13 +12,13 @@ export interface RevisionVideo {
 @Table({ tableName: "variant_revisions", timestamps: true, updatedAt: false, underscored: true })
 export class VariantRevisionModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => PostVariantModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "variant_id" })
-  declare variantId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "variant_id" })
+  declare variantId: string;
 
   /** 1, 2, 3… per variant. */
   @Column({ type: DataType.INTEGER, allowNull: false })
@@ -32,7 +33,7 @@ export class VariantRevisionModel extends Model {
 
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "media_ids" })
-  declare mediaIds: number[];
+  declare mediaIds: string[];
 
   @Column({ type: DataType.STRING(16), allowNull: false, field: "author_type" })
   declare authorType: ActorType;
@@ -40,8 +41,8 @@ export class VariantRevisionModel extends Model {
   @Column({ type: DataType.INTEGER, allowNull: true, field: "author_user_id" })
   declare authorUserId: number | null;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "author_worker_id" })
-  declare authorWorkerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "author_worker_id" })
+  declare authorWorkerId: string | null;
 
   /** Video edit data from the agent: {scenes: [{start, end, label}], subtitles: [{start, end, text}]}. */
   @Column({ type: DataType.JSON, allowNull: true })

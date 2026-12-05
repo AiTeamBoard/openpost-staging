@@ -1,4 +1,5 @@
-import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import { ProjectModel } from "./Project.js";
 import { PostTypeModel } from "./PostType.js";
 import { RubricModel } from "./Rubric.js";
@@ -10,13 +11,13 @@ import { RubricModel } from "./Rubric.js";
 @Table({ tableName: "content_plans", timestamps: true, underscored: true })
 export class ContentPlanModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ProjectModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   @Column({ type: DataType.STRING(255), allowNull: false })
   declare name: string;
@@ -33,33 +34,33 @@ export class ContentPlanModel extends Model {
   declare brief: string;
 
   @ForeignKey(() => RubricModel)
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "topic_id" })
-  declare topicId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "topic_id" })
+  declare topicId: string | null;
 
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "account_ids" })
-  declare accountIds: number[];
+  declare accountIds: string[];
 
   /**
    * When set, the plan's platforms are the type's platforms minus `excludedAccountIds`
    * (and follow later edits of the type); `accountIds` is then ignored.
    */
   @ForeignKey(() => PostTypeModel)
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "post_type_id" })
-  declare postTypeId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "post_type_id" })
+  declare postTypeId: string | null;
 
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "excluded_account_ids" })
-  declare excludedAccountIds: number[];
+  declare excludedAccountIds: string[];
 
   /** The account made first on each run (null = the first one); see services/prototype.ts. */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "prototype_account_id" })
-  declare prototypeAccountId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "prototype_account_id" })
+  declare prototypeAccountId: string | null;
 
   /** Chunks (models/Chunk.ts) every run attaches, on top of the ones that match by their bindings. */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "chunk_ids" })
-  declare chunkIds: number[];
+  declare chunkIds: string[];
 
   /** Account id → VariantFormat the plan asks for there. */
   @Default({})

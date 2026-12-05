@@ -1,3 +1,4 @@
+import { parseId } from "../../models/ids.js";
 import { Op, type Transaction, type WhereOptions } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
@@ -17,7 +18,7 @@ import {
   type VideoNoteStatus,
 } from "../../models/enums.js";
 import { WorkflowError, notFound, type Actor, type MediaDTO, type ProjectAccess, type UserActor } from "../workflow/contracts.js";
-import { iso, jsonArray, num, numOrNull } from "../workflow/dto.js";
+import { iso, jsonArray, num, idOf, idOrNull, numOrNull } from "../workflow/dto.js";
 import { actorFields, journal, runTx } from "../workflow/WorkflowServiceImpl.js";
 import { mediaUrl, toMediaDTO } from "../media/MediaServiceImpl.js";
 
@@ -54,20 +55,20 @@ export interface VideoNoteProps {
   /** audioMode duck: lower the video's own sound by N dB. */
   duckDb?: number;
   /** chunk: the chunk of the project to use here. */
-  chunkId?: number;
+  chunkId?: string;
 }
 
 /** The chunk a «chunk» edit points at (null: deleted since). */
 export interface NoteChunkRef {
-  id: number;
+  id: string;
   name: string;
   kind: string;
 }
 
 /** A platform an edit applies to. */
 export interface NoteAudienceItem {
-  variantId: number;
-  accountId: number | null;
+  variantId: string;
+  accountId: string | null;
   accountName: string;
   socialNetwork: string | null;
 }
@@ -76,25 +77,25 @@ export interface NoteAudienceItem {
 export type NoteMediaKind = "video" | "image";
 
 export interface VideoNoteDTO {
-  id: number;
+  id: string;
   /** video: timecoded; image: a spot / area on a picture, no time. */
   mediaKind: NoteMediaKind | null;
   /** The variant the edit was placed on. */
-  variantId: number;
-  publicationId: number | null;
+  variantId: string;
+  publicationId: string | null;
   /** For every variant of the publication with this video (true) or only for `variantId`. */
   shared: boolean;
   /** Variants the edit applies to (shared: all that use / used the video). */
   audience: NoteAudienceItem[];
-  revisionId: number | null;
+  revisionId: string | null;
   /** Number of that revision (1, 2…). */
   revisionNumber: number | null;
-  mediaId: number | null;
+  mediaId: string | null;
   kind: VideoNoteKind;
   startSec: number;
   endSec: number | null;
   text: string | null;
-  assetMediaId: number | null;
+  assetMediaId: string | null;
   asset: MediaDTO | null;
   /** kind chunk: the chunk to use (props.chunkId). */
   chunk: NoteChunkRef | null;
@@ -102,13 +103,13 @@ export interface VideoNoteDTO {
   status: VideoNoteStatus;
   /** Latest agent message (its answer). */
   reply: string | null;
-  resolvedRevisionId: number | null;
+  resolvedRevisionId: string | null;
   newStartSec: number | null;
   newEndSec: number | null;
   thread: VideoNoteMessage[];
   authorType: ActorType;
   authorUserId: number | null;
-  authorWorkerId: number | null;
+  authorWorkerId: string | null;
   /** Frame at the note's start (GET, same auth as /media). */
   frameUrl: string | null;
   /** Frame at the note's end (ranges only). */
@@ -122,8 +123,8 @@ export interface VideoNoteInput {
   startSec?: number;
   endSec?: number | null;
   text?: string | null;
-  assetMediaId?: number | null;
-  mediaId?: number | null;
+  assetMediaId?: string | null;
+  mediaId?: string | null;
   props?: Record<string, unknown> | null;
   /** All platforms with this video (default for new edits) or only this one. */
   shared?: boolean;
@@ -133,26 +134,26 @@ export interface ResolveInput {
   status: Exclude<VideoNoteStatus, "open">;
   reply?: string | null;
   /** The new revision that addresses the note (default: the variant's current one). */
-  revisionId?: number | null;
+  revisionId?: string | null;
   newStartSec?: number | null;
   newEndSec?: number | null;
 }
 
 export interface VideoNotesService {
-  list(actor: Actor, variantId: number, opts?: { status?: VideoNoteStatus[] }): Promise<VideoNoteDTO[]>;
-  get(actor: Actor, noteId: number): Promise<VideoNoteDTO>;
+  list(actor: Actor, variantId: string, opts?: { status?: VideoNoteStatus[] }): Promise<VideoNoteDTO[]>;
+  get(actor: Actor, noteId: string): Promise<VideoNoteDTO>;
   /** Human only. */
-  add(actor: UserActor, variantId: number, input: VideoNoteInput): Promise<VideoNoteDTO>;
+  add(actor: UserActor, variantId: string, input: VideoNoteInput): Promise<VideoNoteDTO>;
   /** Human only, open notes only. */
-  update(actor: UserActor, noteId: number, input: VideoNoteInput): Promise<VideoNoteDTO>;
+  update(actor: UserActor, noteId: string, input: VideoNoteInput): Promise<VideoNoteDTO>;
   /** Human only, open notes only. */
-  remove(actor: UserActor, noteId: number): Promise<void>;
+  remove(actor: UserActor, noteId: string): Promise<void>;
   /** Agent (holding a task on the variant) or human: open → done / declined. */
-  resolve(actor: Actor, noteId: number, input: ResolveInput): Promise<VideoNoteDTO>;
+  resolve(actor: Actor, noteId: string, input: ResolveInput): Promise<VideoNoteDTO>;
   /** Human: done / declined → open, with an optional comment. */
-  reopen(actor: UserActor, noteId: number, comment?: string | null): Promise<VideoNoteDTO>;
+  reopen(actor: UserActor, noteId: string, comment?: string | null): Promise<VideoNoteDTO>;
   /** Anyone with access: a message in the note's thread, no status change. */
-  reply(actor: Actor, noteId: number, text: string): Promise<VideoNoteDTO>;
+  reply(actor: Actor, noteId: string, text: string): Promise<VideoNoteDTO>;
 }
 
 // ---- helpers ---------------------------------------------------------------------------------
@@ -201,8 +202,8 @@ export function normalizeProps(kind: VideoNoteKind, raw: unknown): VideoNoteProp
     return out;
   }
   if (kind === "chunk") {
-    const chunkId = Number(p.chunkId);
-    if (!Number.isSafeInteger(chunkId) || chunkId <= 0) throw invalid("props.chunkId is required for a chunk edit", { field: "props.chunkId" });
+    const chunkId = parseId(p.chunkId);
+    if (!chunkId) throw invalid("props.chunkId is required for a chunk edit", { field: "props.chunkId" });
     const out: VideoNoteProps = { chunkId };
     // Optionally where in the frame / on the picture («логотип сюда»).
     const x = clamp(p.x, 0, 100, "x");
@@ -271,7 +272,7 @@ function cleanText(value: unknown, field = "text"): string | null {
   return t || null;
 }
 
-const frameUrlOf = (mediaId: number | null, sec: number | null) =>
+const frameUrlOf = (mediaId: string | null, sec: number | null) =>
   mediaId == null || sec == null ? null : `${mediaUrl(mediaId)}/frame?t=${sec.toFixed(2)}&w=640`;
 
 /** «0:07», «1:02.5» */
@@ -321,9 +322,9 @@ function heading(dtos: VideoNoteDTO[]): string {
  * the shared ones apply to (they get the same edits; WorkflowService.requestChanges).
  */
 export async function openNotesBrief(
-  variantId: number,
+  variantId: string,
   t?: Transaction,
-): Promise<{ ids: number[]; text: string; peerVariantIds: number[]; chunks: Array<{ chunkId: number; name: string; note: string }> }> {
+): Promise<{ ids: string[]; text: string; peerVariantIds: string[]; chunks: Array<{ chunkId: string; name: string; note: string }> }> {
   const rows = await VideoNoteModel.findAll({
     where: { [Op.and]: [await visibleWhere(variantId, t), { status: "open" }] },
     order: [["startSec", "ASC"], ["id", "ASC"]],
@@ -331,7 +332,7 @@ export async function openNotesBrief(
   });
   if (!rows.length) return { ids: [], text: "", peerVariantIds: [], chunks: [] };
   const dtos = await toDTOs(rows, t);
-  const peers = new Map<number, string>();
+  const peers = new Map<string, string>();
   for (const n of dtos) if (n.shared) for (const a of n.audience) if (a.variantId !== variantId) peers.set(a.variantId, a.accountName);
   const lines = dtos.map((n) => `${noteLine(n)}${n.shared ? "" : " [только для этой площадки]"}`);
   const shared =
@@ -357,20 +358,20 @@ export async function openNotesBrief(
 // ---- who sees an edit -------------------------------------------------------------------------
 
 /** Variant id → every media id its revisions (and the variant itself) ever used. */
-async function mediaHistory(variantIds: number[], t?: Transaction): Promise<Map<number, Set<number>>> {
-  const out = new Map<number, Set<number>>(variantIds.map((id) => [id, new Set<number>()]));
+async function mediaHistory(variantIds: string[], t?: Transaction): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>(variantIds.map((id) => [id, new Set<string>()]));
   if (!variantIds.length) return out;
   const [variants, revisions] = await Promise.all([
     PostVariantModel.findAll({ attributes: ["id", "mediaIds"], where: { id: { [Op.in]: variantIds } }, transaction: t }),
     VariantRevisionModel.findAll({ attributes: ["variantId", "mediaIds"], where: { variantId: { [Op.in]: variantIds } }, transaction: t }),
   ]);
-  for (const v of variants) for (const m of jsonArray(v.mediaIds)) out.get(num(v.id))?.add(m);
-  for (const r of revisions) for (const m of jsonArray(r.mediaIds)) out.get(num(r.variantId))?.add(m);
+  for (const v of variants) for (const m of jsonArray(v.mediaIds)) out.get(idOf(v.id))?.add(m);
+  for (const r of revisions) for (const m of jsonArray(r.mediaIds)) out.get(idOf(r.variantId))?.add(m);
   return out;
 }
 
 /** Edits a variant sees: its own, plus shared edits of its publication on a video it uses or used. */
-export async function visibleWhere(variantId: number, t?: Transaction): Promise<WhereOptions> {
+export async function visibleWhere(variantId: string, t?: Transaction): Promise<WhereOptions> {
   const variant = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId"], transaction: t });
   if (!variant) return { variantId };
   const media = [...((await mediaHistory([variantId], t)).get(variantId) ?? [])];
@@ -381,77 +382,77 @@ export async function visibleWhere(variantId: number, t?: Transaction): Promise<
 }
 
 /** Audience of each edit: shared → variants of the publication with its video; else its own variant. */
-async function audiencesOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, NoteAudienceItem[]>> {
-  const pubIds = [...new Set(rows.filter((r) => r.shared && r.publicationId != null).map((r) => num(r.publicationId)))];
-  const own = rows.map((r) => num(r.variantId));
+async function audiencesOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<string, NoteAudienceItem[]>> {
+  const pubIds = [...new Set(rows.filter((r) => r.shared && r.publicationId != null).map((r) => idOf(r.publicationId)))];
+  const own = rows.map((r) => idOf(r.variantId));
   const variants = await PostVariantModel.findAll({
     attributes: ["id", "accountId", "publicationId", "status"],
     where: pubIds.length ? { [Op.or]: [{ id: { [Op.in]: own } }, { publicationId: { [Op.in]: pubIds } }] } : { id: { [Op.in]: own } },
     order: [["id", "ASC"]],
     transaction: t,
   });
-  const live = variants.filter((v) => !["cancelled", "rejected"].includes(v.status) || own.includes(num(v.id)));
-  const history = await mediaHistory(live.map((v) => num(v.id)), t);
-  const accountIds = [...new Set(live.map((v) => numOrNull(v.accountId)).filter((x): x is number => x != null))];
+  const live = variants.filter((v) => !["cancelled", "rejected"].includes(v.status) || own.includes(idOf(v.id)));
+  const history = await mediaHistory(live.map((v) => idOf(v.id)), t);
+  const accountIds = [...new Set(live.map((v) => idOrNull(v.accountId)).filter((x): x is string => x != null))];
   const accounts = accountIds.length
     ? await AccountModel.findAll({ attributes: ["id", "name", "socialNetwork"], where: { id: { [Op.in]: accountIds } }, transaction: t })
     : [];
-  const accountOf = new Map(accounts.map((a) => [num(a.id), a]));
+  const accountOf = new Map(accounts.map((a) => [idOf(a.id), a]));
   const item = (v: PostVariantModel): NoteAudienceItem => {
-    const a = v.accountId != null ? accountOf.get(num(v.accountId)) : undefined;
-    return { variantId: num(v.id), accountId: numOrNull(v.accountId), accountName: a?.name ?? `Вариант #${v.id}`, socialNetwork: a?.socialNetwork ?? null };
+    const a = v.accountId != null ? accountOf.get(idOf(v.accountId)) : undefined;
+    return { variantId: idOf(v.id), accountId: idOrNull(v.accountId), accountName: a?.name ?? `Вариант #${v.id}`, socialNetwork: a?.socialNetwork ?? null };
   };
-  const out = new Map<number, NoteAudienceItem[]>();
+  const out = new Map<string, NoteAudienceItem[]>();
   for (const r of rows) {
-    const origin = live.find((v) => num(v.id) === num(r.variantId));
+    const origin = live.find((v) => idOf(v.id) === idOf(r.variantId));
     if (!r.shared || r.mediaId == null) {
-      out.set(num(r.id), origin ? [item(origin)] : []);
+      out.set(idOf(r.id), origin ? [item(origin)] : []);
       continue;
     }
-    const mediaId = num(r.mediaId);
+    const mediaId = idOf(r.mediaId);
     const list = live.filter(
-      (v) => num(v.id) === num(r.variantId) || (numOrNull(v.publicationId) === numOrNull(r.publicationId) && history.get(num(v.id))?.has(mediaId)),
+      (v) => idOf(v.id) === idOf(r.variantId) || (idOrNull(v.publicationId) === idOrNull(r.publicationId) && history.get(idOf(v.id))?.has(mediaId)),
     );
-    out.set(num(r.id), list.map(item));
+    out.set(idOf(r.id), list.map(item));
   }
   return out;
 }
 
-async function assetsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, MediaDTO>> {
-  const ids = [...new Set(rows.map((r) => numOrNull(r.assetMediaId)).filter((x): x is number => x != null))];
+async function assetsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<string, MediaDTO>> {
+  const ids = [...new Set(rows.map((r) => idOrNull(r.assetMediaId)).filter((x): x is string => x != null))];
   if (!ids.length) return new Map();
   const media = await MediaFileModel.findAll({ where: { id: { [Op.in]: ids } }, transaction: t });
-  return new Map(media.map((m) => [num(m.id), toMediaDTO(m)]));
+  return new Map(media.map((m) => [idOf(m.id), toMediaDTO(m)]));
 }
 
 function baseDTO(r: VideoNoteModel) {
   const thread = threadOf(r.thread);
   const lastAgent = [...thread].reverse().find((m) => m.actorType === "agent");
-  const mediaId = numOrNull(r.mediaId);
+  const mediaId = idOrNull(r.mediaId);
   const startSec = Number(r.startSec);
   const endSec = r.endSec == null ? null : Number(r.endSec);
   return {
-    id: num(r.id),
-    variantId: num(r.variantId),
-    publicationId: numOrNull(r.publicationId),
+    id: idOf(r.id),
+    variantId: idOf(r.variantId),
+    publicationId: idOrNull(r.publicationId),
     shared: !!r.shared,
-    revisionId: numOrNull(r.revisionId),
+    revisionId: idOrNull(r.revisionId),
     mediaId,
     kind: r.kind,
     startSec,
     endSec,
     text: r.text ?? null,
-    assetMediaId: numOrNull(r.assetMediaId),
+    assetMediaId: idOrNull(r.assetMediaId),
     props: propsOf(r.props),
     status: r.status,
     reply: lastAgent?.text ?? null,
-    resolvedRevisionId: numOrNull(r.resolvedRevisionId),
+    resolvedRevisionId: idOrNull(r.resolvedRevisionId),
     newStartSec: r.newStartSec == null ? null : Number(r.newStartSec),
     newEndSec: r.newEndSec == null ? null : Number(r.newEndSec),
     thread,
     authorType: r.authorType,
     authorUserId: numOrNull(r.authorUserId),
-    authorWorkerId: numOrNull(r.authorWorkerId),
+    authorWorkerId: idOrNull(r.authorWorkerId),
     frameUrl: frameUrlOf(mediaId, startSec),
     endFrameUrl: frameUrlOf(mediaId, endSec),
     mediaKind: null as NoteMediaKind | null,
@@ -460,25 +461,25 @@ function baseDTO(r: VideoNoteModel) {
   };
 }
 
-async function chunksOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, NoteChunkRef>> {
-  const ids = [...new Set(rows.filter((r) => r.kind === "chunk").map((r) => Number(propsOf(r.props).chunkId)).filter((x) => Number.isSafeInteger(x) && x > 0))];
+async function chunksOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<string, NoteChunkRef>> {
+  const ids = [...new Set(rows.filter((r) => r.kind === "chunk").map((r) => parseId(propsOf(r.props).chunkId)).filter((x) => x !== null))];
   if (!ids.length) return new Map();
   const chunks = await ChunkModel.findAll({ attributes: ["id", "name", "kind"], where: { id: { [Op.in]: ids } }, transaction: t });
-  return new Map(chunks.map((c) => [num(c.id), { id: num(c.id), name: c.name, kind: c.kind }]));
+  return new Map(chunks.map((c) => [idOf(c.id), { id: idOf(c.id), name: c.name, kind: c.kind }]));
 }
 
-async function mediaKindsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<number, NoteMediaKind>> {
-  const ids = [...new Set(rows.map((r) => numOrNull(r.mediaId)).filter((x): x is number => x != null))];
+async function mediaKindsOf(rows: VideoNoteModel[], t?: Transaction): Promise<Map<string, NoteMediaKind>> {
+  const ids = [...new Set(rows.map((r) => idOrNull(r.mediaId)).filter((x): x is string => x != null))];
   if (!ids.length) return new Map();
   const media = await MediaFileModel.findAll({ attributes: ["id", "kind"], where: { id: { [Op.in]: ids } }, transaction: t });
-  return new Map(media.map((m) => [num(m.id), m.kind === "image" ? "image" : "video"]));
+  return new Map(media.map((m) => [idOf(m.id), m.kind === "image" ? "image" : "video"]));
 }
 
 export async function toDTOs(rows: VideoNoteModel[], t?: Transaction): Promise<VideoNoteDTO[]> {
   const [assets, audiences, kinds, chunks] = await Promise.all([assetsOf(rows, t), audiencesOf(rows, t), mediaKindsOf(rows, t), chunksOf(rows, t)]);
-  const revIds = [...new Set(rows.map((r) => numOrNull(r.revisionId)).filter((x): x is number => x != null))];
+  const revIds = [...new Set(rows.map((r) => idOrNull(r.revisionId)).filter((x): x is string => x != null))];
   const revs = revIds.length ? await VariantRevisionModel.findAll({ attributes: ["id", "number"], where: { id: { [Op.in]: revIds } }, transaction: t }) : [];
-  const numbers = new Map(revs.map((r) => [num(r.id), num(r.number)]));
+  const numbers = new Map(revs.map((r) => [idOf(r.id), num(r.number)]));
   return rows.map((r) => {
     const base = baseDTO(r);
     const mediaKind = base.mediaId != null ? (kinds.get(base.mediaId) ?? null) : null;
@@ -502,7 +503,7 @@ export async function toDTOs(rows: VideoNoteModel[], t?: Transaction): Promise<V
  * with `statuses`, plus `alsoIds` whatever their status (the task's edits another variant's task
  * may have answered already).
  */
-export async function notesOfVariant(variantId: number, statuses?: VideoNoteStatus[], alsoIds: number[] = []): Promise<VideoNoteDTO[]> {
+export async function notesOfVariant(variantId: string, statuses?: VideoNoteStatus[], alsoIds: string[] = []): Promise<VideoNoteDTO[]> {
   const filters: WhereOptions[] = [];
   if (statuses?.length) filters.push({ status: { [Op.in]: statuses } });
   if (alsoIds.length) filters.push({ id: { [Op.in]: alsoIds } });
@@ -515,13 +516,13 @@ export async function notesOfVariant(variantId: number, statuses?: VideoNoteStat
 export function createVideoNotesService(deps: { access: ProjectAccess; now?: () => Date }): VideoNotesService {
   const now = deps.now ?? (() => new Date());
 
-  async function loadVariant(actor: Actor, variantId: number, t?: Transaction) {
+  async function loadVariant(actor: Actor, variantId: string, t?: Transaction) {
     const variant = await PostVariantModel.findByPk(variantId, { transaction: t });
     if (!variant) throw notFound("Variant");
     const publication = await PublicationModel.findByPk(variant.publicationId, { transaction: t });
     if (!publication) throw notFound("Variant");
     try {
-      await deps.access.assertProject(actor, num(publication.projectId));
+      await deps.access.assertProject(actor, idOf(publication.projectId));
     } catch (e) {
       if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Variant");
       throw e;
@@ -529,11 +530,11 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
     return { variant, publication };
   }
 
-  async function loadNote(actor: Actor, noteId: number, t?: Transaction) {
+  async function loadNote(actor: Actor, noteId: string, t?: Transaction) {
     const note = await VideoNoteModel.findByPk(noteId, { transaction: t, lock: t ? t.LOCK.UPDATE : undefined });
     if (!note) throw notFound("Note");
     try {
-      const ctx = await loadVariant(actor, num(note.variantId), t);
+      const ctx = await loadVariant(actor, idOf(note.variantId), t);
       return { note, ...ctx };
     } catch (e) {
       if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Note");
@@ -551,13 +552,13 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
    * The video or picture the note is about: given (must be a video / image of the current revision),
    * else the first video, else the first image.
    */
-  async function targetOf(variant: PostVariantModel, given: number | null | undefined, t: Transaction): Promise<{ mediaId: number; kind: NoteMediaKind }> {
+  async function targetOf(variant: PostVariantModel, given: string | null | undefined, t: Transaction): Promise<{ mediaId: string; kind: NoteMediaKind }> {
     const revision = variant.currentRevisionId != null ? await VariantRevisionModel.findByPk(variant.currentRevisionId, { transaction: t }) : null;
     const ids = jsonArray(revision?.mediaIds ?? variant.mediaIds);
     const media = ids.length
       ? await MediaFileModel.findAll({ attributes: ["id", "kind"], where: { id: { [Op.in]: ids }, kind: { [Op.in]: ["video", "image"] } }, transaction: t })
       : [];
-    const kindOf = new Map(media.map((m) => [num(m.id), m.kind as NoteMediaKind]));
+    const kindOf = new Map(media.map((m) => [idOf(m.id), m.kind as NoteMediaKind]));
     if (given != null) {
       const kind = kindOf.get(given);
       if (!kind) throw invalid("mediaId must be a video or an image of the variant's current revision", { field: "mediaId" });
@@ -568,13 +569,13 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
     return { mediaId: first, kind: kindOf.get(first)! };
   }
 
-  async function kindOfMedia(mediaId: number | null, t: Transaction): Promise<NoteMediaKind> {
+  async function kindOfMedia(mediaId: string | null, t: Transaction): Promise<NoteMediaKind> {
     if (mediaId == null) return "video";
     const m = await MediaFileModel.findByPk(mediaId, { attributes: ["id", "kind"], transaction: t });
     return m?.kind === "image" ? "image" : "video";
   }
 
-  async function checkAsset(kind: VideoNoteKind, assetMediaId: number | null, projectId: number, t: Transaction) {
+  async function checkAsset(kind: VideoNoteKind, assetMediaId: string | null, projectId: string, t: Transaction) {
     if (kind === "image" || kind === "audio") {
       if (assetMediaId == null) throw invalid(`An ${kind} insert needs assetMediaId (a file from the media library)`, { field: "assetMediaId" });
     } else if (assetMediaId != null) {
@@ -588,7 +589,7 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
   }
 
   /** A chunk edit points at a chunk of the project. */
-  async function checkChunk(kind: VideoNoteKind, props: VideoNoteProps, projectId: number, t: Transaction) {
+  async function checkChunk(kind: VideoNoteKind, props: VideoNoteProps, projectId: string, t: Transaction) {
     if (kind !== "chunk") return;
     const found = await ChunkModel.count({ where: { id: props.chunkId!, projectId }, transaction: t });
     if (!found) throw invalid("props.chunkId: no such chunk in this project", { field: "props.chunkId" });
@@ -614,7 +615,7 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
    * (a claimed task, or its own revision waiting for review). Returns that variant (for the default
    * revision of the answer).
    */
-  async function assertAgentHolds(actor: Actor, audienceIds: number[], publication: PublicationModel, t: Transaction): Promise<number | null> {
+  async function assertAgentHolds(actor: Actor, audienceIds: string[], publication: PublicationModel, t: Transaction): Promise<string | null> {
     if (actor.type !== "agent") return null;
     const task = await AgentTaskModel.findOne({
       where: {
@@ -625,13 +626,13 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
       order: [["id", "DESC"]],
       transaction: t,
     });
-    if (task) return numOrNull(task.variantId);
+    if (task) return idOrNull(task.variantId);
     // Already submitted (upsert with submit: true closes the task): the author of the waiting revision may still answer.
     const waiting = await PostVariantModel.findAll({ where: { id: { [Op.in]: audienceIds }, status: "pending_review" }, transaction: t });
     for (const v of waiting) {
       if (v.currentRevisionId == null) continue;
       const rev = await VariantRevisionModel.findByPk(v.currentRevisionId, { attributes: ["id", "authorWorkerId"], transaction: t });
-      if (rev && numOrNull(rev.authorWorkerId) === actor.workerId) return num(v.id);
+      if (rev && idOrNull(rev.authorWorkerId) === actor.workerId) return idOf(v.id);
     }
     throw new WorkflowError("FORBIDDEN", "Claim the revise task of this variant first (openpost.tasks.claim)");
   }
@@ -662,9 +663,9 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         const endSec = target.kind === "image" || input.endSec == null ? null : secondsOf(input.endSec, "endSec");
         validateShape(kind, startSec, endSec, text, target.kind);
         const assetMediaId = input.assetMediaId ?? null;
-        await checkAsset(kind, assetMediaId, num(publication.projectId), t);
+        await checkAsset(kind, assetMediaId, idOf(publication.projectId), t);
         const props = normalizeProps(kind, input.props);
-        await checkChunk(kind, props, num(publication.projectId), t);
+        await checkChunk(kind, props, idOf(publication.projectId), t);
         const f = actorFields(actor);
         return VideoNoteModel.create(
           {
@@ -672,7 +673,7 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
             publicationId: publication.id,
             // New edits apply to every platform with this video unless the human says otherwise.
             shared: input.shared !== false,
-            revisionId: numOrNull(variant.currentRevisionId),
+            revisionId: idOrNull(variant.currentRevisionId),
             mediaId,
             kind,
             startSec,
@@ -699,16 +700,16 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         if (note.status !== "open") throw new WorkflowError("CONFLICT", "The agent has already answered this note: reopen it to change it");
         const kind = input.kind ?? note.kind;
         if (!VIDEO_NOTE_KINDS.includes(kind)) throw invalid(`kind must be one of: ${VIDEO_NOTE_KINDS.join(", ")}`, { field: "kind" });
-        const target = await kindOfMedia(numOrNull(note.mediaId), t);
+        const target = await kindOfMedia(idOrNull(note.mediaId), t);
         const image = target === "image";
         const startSec = image ? 0 : input.startSec === undefined ? Number(note.startSec) : secondsOf(input.startSec, "startSec");
         const endSec = image ? null : input.endSec === undefined ? (note.endSec == null ? null : Number(note.endSec)) : input.endSec === null ? null : secondsOf(input.endSec, "endSec");
         const text = input.text === undefined ? (note.text ?? null) : cleanText(input.text);
         validateShape(kind, startSec, endSec, text, target);
-        const assetMediaId = input.assetMediaId === undefined ? (kind === note.kind ? numOrNull(note.assetMediaId) : null) : input.assetMediaId;
-        await checkAsset(kind, assetMediaId, num(publication.projectId), t);
+        const assetMediaId = input.assetMediaId === undefined ? (kind === note.kind ? idOrNull(note.assetMediaId) : null) : input.assetMediaId;
+        await checkAsset(kind, assetMediaId, idOf(publication.projectId), t);
         const props = normalizeProps(kind, input.props === undefined ? (kind === note.kind ? note.props : {}) : input.props);
-        await checkChunk(kind, props, num(publication.projectId), t);
+        await checkChunk(kind, props, idOf(publication.projectId), t);
         note.set({ kind, startSec, endSec, text, assetMediaId, props, ...(input.shared === undefined ? {} : { shared: input.shared }) });
         await note.save({ transaction: t });
         return note;
@@ -736,17 +737,17 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
       if (newStartSec != null && newEndSec != null && newEndSec <= newStartSec) throw invalid("newEndSec must be after newStartSec", { field: "newEndSec" });
       const row = await runTx(async (t) => {
         const { note, variant, publication } = await loadNote(actor, noteId, t);
-        const audienceIds = ((await audiencesOf([note], t)).get(num(note.id)) ?? []).map((a) => a.variantId);
-        if (!audienceIds.includes(num(variant.id))) audienceIds.push(num(variant.id));
+        const audienceIds = ((await audiencesOf([note], t)).get(idOf(note.id)) ?? []).map((a) => a.variantId);
+        if (!audienceIds.includes(idOf(variant.id))) audienceIds.push(idOf(variant.id));
         const workingOn = await assertAgentHolds(actor, audienceIds, publication, t);
         if (note.status !== "open") throw new WorkflowError("CONFLICT", `The note is already ${note.status}`);
         // Default: the current revision of the variant being worked on (the agent's), else the note's own.
-        const base = workingOn != null && workingOn !== num(variant.id) ? await PostVariantModel.findByPk(workingOn, { transaction: t }) : variant;
-        let revisionId = input.revisionId ?? numOrNull(base?.currentRevisionId ?? variant.currentRevisionId);
+        const base = workingOn != null && workingOn !== idOf(variant.id) ? await PostVariantModel.findByPk(workingOn, { transaction: t }) : variant;
+        let revisionId = input.revisionId ?? idOrNull(base?.currentRevisionId ?? variant.currentRevisionId);
         if (revisionId != null) {
           const rev = await VariantRevisionModel.findOne({ where: { id: revisionId, variantId: { [Op.in]: audienceIds } }, attributes: ["id"], transaction: t });
           if (!rev) throw invalid("revisionId is not a revision of a variant this edit applies to", { field: "revisionId" });
-          revisionId = num(rev.id);
+          revisionId = idOf(rev.id);
         }
         const status = input.status;
         note.set({
@@ -758,14 +759,14 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         });
         await note.save({ transaction: t });
         await journal(t, {
-          variantId: num(variant.id),
+          variantId: idOf(variant.id),
           action: "note_resolved",
           from: variant.status,
           to: variant.status,
           actor,
           revisionId,
           comment: reply,
-          data: { noteId: num(note.id), status, startSec: Number(note.startSec), endSec: note.endSec == null ? null : Number(note.endSec) },
+          data: { noteId: idOf(note.id), status, startSec: Number(note.startSec), endSec: note.endSec == null ? null : Number(note.endSec) },
         });
         return note;
       });
@@ -785,14 +786,14 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         });
         await note.save({ transaction: t });
         await journal(t, {
-          variantId: num(variant.id),
+          variantId: idOf(variant.id),
           action: "note_reopened",
           from: variant.status,
           to: variant.status,
           actor,
-          revisionId: numOrNull(variant.currentRevisionId),
+          revisionId: idOrNull(variant.currentRevisionId),
           comment: text,
-          data: { noteId: num(note.id) },
+          data: { noteId: idOf(note.id) },
         });
         return note;
       });

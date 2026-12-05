@@ -4,6 +4,7 @@
  * new tasks (with a live «агент получит» preview) and the list on the task card.
  * Server: layers/app-openpost/services/chunks.ts, GraphQL graphql/v2/chunks.ts.
  */
+import { shortId } from "@/v2/format";
 import * as React from "react";
 import { FileArchive, FileText, Image as ImageIcon, Link2, Music, Puzzle, Sparkles, Sticker, Type, Video } from "lucide-react";
 import { gql, useGql } from "@/v2/g1/api";
@@ -28,17 +29,17 @@ export function chunkKind(kind: string | null | undefined) {
 }
 
 export interface ChunkBindingsRow {
-  topicIds: number[];
-  postTypeIds: number[];
-  audienceIds: number[];
-  accountIds: number[];
+  topicIds: string[];
+  postTypeIds: string[];
+  audienceIds: string[];
+  accountIds: string[];
   networks: string[];
   /** post | short | video | story | video_note */
   formats: string[];
 }
 
 export interface ChunkFile {
-  id: number;
+  id: string;
   name: string;
   kind: string;
   mimeType: string;
@@ -48,21 +49,21 @@ export interface ChunkFile {
 }
 
 export interface ChunkVersionRow {
-  id: number;
+  id: string;
   number: number;
   text: string | null;
   usage: string | null;
-  mediaIds: number[];
+  mediaIds: string[];
   media: ChunkFile[];
   note: string | null;
   createdByUserId: number | null;
-  createdByWorkerId: number | null;
+  createdByWorkerId: string | null;
   createdAt: string;
 }
 
 export interface ChunkRow {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
   kind: string;
   required: boolean;
@@ -80,8 +81,8 @@ export const CHUNK_FIELDS = `id projectId name kind required auto isActive bindi
   currentVersion { ${VERSION_FIELDS} } createdAt updatedAt`;
 
 export interface TaskChunkRow {
-  chunkId: number;
-  versionId: number;
+  chunkId: string;
+  versionId: string;
   version: number | null;
   latestVersion: number | null;
   name: string;
@@ -90,7 +91,7 @@ export interface TaskChunkRow {
   text: string | null;
   usage: string | null;
   media: ChunkFile[];
-  forAccountIds: number[] | null;
+  forAccountIds: string[] | null;
   /** Only for variants of these formats; null = any. */
   forFormats: string[] | null;
   source: "explicit" | "auto";
@@ -130,8 +131,8 @@ function KindIcon({ kind, className }: { kind: string | null; className?: string
 
 // ---- picker for plans and new tasks ------------------------------------------------------------
 
-const LIST = `query ChunkList($projectId: Int!) { chunks(projectId: $projectId) { id name kind required auto bindings { topicIds postTypeIds audienceIds accountIds networks formats } } }`;
-const PREVIEW = `query ChunkPreview($projectId: Int!, $accountIds: [Int!], $topicId: Int, $postTypeId: Int, $chunkIds: [Int!]) {
+const LIST = `query ChunkList($projectId: ID!) { chunks(projectId: $projectId) { id name kind required auto bindings { topicIds postTypeIds audienceIds accountIds networks formats } } }`;
+const PREVIEW = `query ChunkPreview($projectId: ID!, $accountIds: [ID!], $topicId: ID, $postTypeId: ID, $chunkIds: [ID!]) {
   chunkPreview(projectId: $projectId, accountIds: $accountIds, topicId: $topicId, postTypeId: $postTypeId, chunkIds: $chunkIds) { ${TASK_CHUNK_FIELDS} }
 }`;
 
@@ -147,12 +148,12 @@ export function ChunkPicker({
   accountNames,
   note,
 }: {
-  projectId: number;
-  value: number[];
-  onChange: (ids: number[]) => void;
+  projectId: string;
+  value: string[];
+  onChange: (ids: string[]) => void;
   /** The task the preview is for. */
-  target: { accountIds: number[]; topicId: number | null; postTypeId: number | null };
-  accountNames?: Record<number, string>;
+  target: { accountIds: string[]; topicId: string | null; postTypeId: string | null };
+  accountNames?: Record<string, string>;
   /** A line under the preview (e.g. «для прототипа»). */
   note?: React.ReactNode;
 }) {
@@ -177,7 +178,7 @@ export function ChunkPicker({
   if (list.data && chunks.length === 0) {
     return <p className="text-xs text-muted-foreground">В проекте нет чанков. Заготовки (логотипы, ссылки, шаблоны, промпты) заводятся в разделе «Чанки».</p>;
   }
-  const toggle = (id: number) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Добавить чанки">
@@ -216,7 +217,7 @@ export function ChunkPicker({
                     {c.required ? "обязательно" : "по желанию"}
                   </span>
                   {c.forAccountIds && (
-                    <span className="text-muted-foreground">· для {c.forAccountIds.map((id) => accountNames?.[id] ?? `#${id}`).join(", ")}</span>
+                    <span className="text-muted-foreground">· для {c.forAccountIds.map((id) => accountNames?.[id] ?? `#${shortId(id)}`).join(", ")}</span>
                   )}
                   {c.forFormats && <span className="text-muted-foreground">· {formatsText(c.forFormats)}</span>}
                 </li>
@@ -238,7 +239,7 @@ function fileSize(bytes: number): string {
 }
 
 /** The chunks a task pinned, as the agent gets them. */
-export function TaskChunkList({ projectId, chunks, accounts }: { projectId: number; chunks: TaskChunkRow[]; accounts: Array<{ id: number; name: string }> }) {
+export function TaskChunkList({ projectId, chunks, accounts }: { projectId: string; chunks: TaskChunkRow[]; accounts: Array<{ id: string; name: string }> }) {
   const names = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
   return (
     <ul className="space-y-2">
@@ -257,7 +258,7 @@ export function TaskChunkList({ projectId, chunks, accounts }: { projectId: numb
             <span className={cn("text-xs", c.required ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground")}>
               {c.required ? "обязательно" : "по желанию"}
             </span>
-            {c.forAccountIds && <span className="text-xs text-muted-foreground">· для {c.forAccountIds.map((id) => names[id] ?? `#${id}`).join(", ")}</span>}
+            {c.forAccountIds && <span className="text-xs text-muted-foreground">· для {c.forAccountIds.map((id) => names[id] ?? `#${shortId(id)}`).join(", ")}</span>}
             {c.forFormats && <span className="text-xs text-muted-foreground">· {formatsText(c.forFormats)}</span>}
             {c.deleted && <span className="text-xs text-red-700 dark:text-red-300">удалён</span>}
           </div>
@@ -294,7 +295,7 @@ export function TaskChunkList({ projectId, chunks, accounts }: { projectId: numb
 // ---- «На доработку»: attach a chunk and say what to do with it ----------------------------------
 
 export interface ChunkRequestDraft {
-  chunkId: number;
+  chunkId: string;
   note: string;
 }
 
@@ -315,12 +316,12 @@ export function ChunkRequestEditor({
   value,
   onChange,
 }: {
-  projectId: number;
+  projectId: string;
   value: ChunkRequestDraft[];
   onChange: (v: ChunkRequestDraft[]) => void;
 }) {
   const list = useGql<{ chunks: Array<Pick<ChunkRow, "id" | "name" | "kind">> }>(
-    `query ChunkRequestList($projectId: Int!) { chunks(projectId: $projectId) { id name kind } }`,
+    `query ChunkRequestList($projectId: ID!) { chunks(projectId: $projectId) { id name kind } }`,
     { projectId },
     [projectId],
   );
@@ -337,7 +338,7 @@ export function ChunkRequestEditor({
           <div key={v.chunkId} className="grid gap-1 rounded-md border p-2">
             <div className="flex items-center gap-1.5 text-sm">
               <KindIcon kind={c?.kind ?? null} className="text-muted-foreground" />
-              <span className="font-medium">{c?.name ?? `#${v.chunkId}`}</span>
+              <span className="font-medium">{c?.name ?? `#${shortId(v.chunkId)}`}</span>
               <span className="text-xs text-muted-foreground">{chunkKind(c?.kind).label}</span>
               <button
                 type="button"
@@ -363,7 +364,7 @@ export function ChunkRequestEditor({
         <select
           aria-label="Добавить чанк"
           value=""
-          onChange={(e) => e.target.value && onChange([...value, { chunkId: Number(e.target.value), note: "" }])}
+          onChange={(e) => e.target.value && onChange([...value, { chunkId: e.target.value, note: "" }])}
           className="h-9 rounded-md border bg-background px-2 text-sm"
         >
           <option value="">+ Добавить чанк (логотип, перебивку, ссылки…)</option>

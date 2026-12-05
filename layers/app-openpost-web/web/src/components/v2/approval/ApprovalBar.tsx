@@ -36,29 +36,29 @@ export interface ApprovalBarProps {
   /** A — утвердить, R — на доработку. Ignored while typing in a field or with a dialog open. */
   hotkeys?: boolean;
   /** Approve the CURRENT revision; `expectedRevisionId` = variant.currentRevisionId at render time. */
-  onApprove?: (p: { variantId: number; expectedRevisionId: number }) => MaybePromise;
+  onApprove?: (p: { variantId: string; expectedRevisionId: string }) => MaybePromise;
   /** Comment is required (non-empty, trimmed) unless there are open video notes (then it may be ""). */
-  onRequestChanges?: (p: { variantId: number; comment: string; chunks?: Array<{ chunkId: number; note: string | null }> }) => MaybePromise;
+  onRequestChanges?: (p: { variantId: string; comment: string; chunks?: Array<{ chunkId: string; note: string | null }> }) => MaybePromise;
   /** With it, «На доработку» can attach the project's chunks with what to do with each. */
-  projectId?: number;
+  projectId?: string;
   /** Video review: open timecoded notes. They go to the agent with «На доработку»; approving asks first. */
   openNotes?: number;
   /** redo = «Сделать заново»: a new generate task for this platform. */
-  onReject?: (p: { variantId: number; comment?: string; redo: boolean }) => MaybePromise;
+  onReject?: (p: { variantId: string; comment?: string; redo: boolean }) => MaybePromise;
   /**
    * Offered while `approved` or `scheduled` (not publishing/published). For a `scheduled` variant the
    * dialog warns that an agent-queued post gets an «unschedule» task.
    */
-  onRevokeApproval?: (p: { variantId: number; comment?: string }) => MaybePromise;
+  onRevokeApproval?: (p: { variantId: string; comment?: string }) => MaybePromise;
   /** Save the human edit as a new revision; the variant keeps waiting for a decision. */
-  onSave?: (p: { variantId: number }) => MaybePromise;
+  onSave?: (p: { variantId: string }) => MaybePromise;
   /**
    * Save the edit and approve it in one action. The parent creates the revision, then approves
    * with the NEW revision id (it is not known here).
    */
-  onSaveAndApprove?: (p: { variantId: number }) => MaybePromise;
+  onSaveAndApprove?: (p: { variantId: string }) => MaybePromise;
   /** draft / changes_requested → pending_review («Отправить на согласование»). */
-  onSubmitForReview?: (p: { variantId: number }) => MaybePromise;
+  onSubmitForReview?: (p: { variantId: string }) => MaybePromise;
   className?: string;
 }
 

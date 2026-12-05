@@ -6,7 +6,7 @@ import { toIdArray } from "../../services/workerKeys.js";
 import { workerKeysService } from "../../services/actorFromRequest.js";
 import { forbidden } from "../../services/workflow/contracts.js";
 import { projectIdsFor } from "../access.js";
-import { defineTool, int, intList, invalid, iso, paging, pagingSchema, str } from "../util.js";
+import { defineTool, int, idList, invalid, iso, paging, pagingSchema, str, idItemSchema } from "../util.js";
 
 /**
  * Worker identities. Never returns `keyHash`; a plaintext key only once, from issueKey.
@@ -18,7 +18,7 @@ const GROUP_DESCRIPTION = "Worker keys: who am I, which projects I reach, other 
 
 function workerDTO(row: AgentWorkerModel) {
   return {
-    id: Number(row.id),
+    id: String(row.id),
     name: row.name,
     ownerId: row.ownerId === null || row.ownerId === undefined ? null : Number(row.ownerId),
     keyPrefix: row.keyPrefix,
@@ -45,7 +45,7 @@ export const workersTools: IMcpTool[] = [
         attributes: ["id", "name", "timezone"],
         order: [["id", "ASC"]],
       });
-      const projectList = projects.map((row) => ({ id: Number(row.id), name: row.name, timezone: row.timezone }));
+      const projectList = projects.map((row) => ({ id: String(row.id), name: row.name, timezone: row.timezone }));
       if (actor.type !== "agent") {
         return { actor: { type: actor.type }, worker: null, allProjects: ids === null, projects: projectList };
       }
@@ -106,7 +106,7 @@ export const workersTools: IMcpTool[] = [
         name: { type: "string", maxLength: 255, description: "Worker name, e.g. `Image helper`." },
         allowedProjectIds: {
           type: "array",
-          items: { type: "integer", minimum: 1 },
+          items: idItemSchema,
           description: "Projects the new key may access. Empty or omitted = all of the owner's projects (only if you are unrestricted).",
         },
         ownerId: { type: "integer", minimum: 1, description: "Admin key only (required there): the user who owns the new key." },
@@ -116,11 +116,11 @@ export const workersTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const name = str(p, "name", { required: true, max: 255 });
-      const allowedProjectIds = intList(p, "allowedProjectIds") ?? [];
+      const allowedProjectIds = idList(p, "allowedProjectIds") ?? [];
       const ownerId = int(p, "ownerId");
       const keys = workerKeysService();
 
-      let issued: { workerId: number; key: string };
+      let issued: { workerId: string; key: string };
       if (actor.type === "system") {
         if (!ownerId) throw invalid("ownerId is required with the admin key");
         // On behalf of that owner: allowedProjectIds must be the owner's projects.

@@ -49,7 +49,7 @@ export function assertPublishMode(network: string, mode: string | undefined): vo
 }
 
 /** A post queued or being sent must not move to another sender or channel under its feet. */
-export async function assertNothingInFlight(accountId: number, action: string, field: string): Promise<void> {
+export async function assertNothingInFlight(accountId: string, action: string, field: string): Promise<void> {
   const inFlight = await PostVariantModel.count({ where: { accountId, status: { [Op.in]: ["scheduled", "publishing"] } } });
   if (inFlight > 0) {
     throw new WorkflowError("CONFLICT", `The account has ${inFlight} post(s) scheduled or being published; finish or revoke them before ${action}`, {

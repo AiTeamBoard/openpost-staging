@@ -152,7 +152,7 @@ export default class AppOpenPost extends AbstractApp {
         onReady: (m) => {
           if (m.kind === "video" || m.kind === "audio") video.enqueue(m.id);
         },
-        onRemoved: (id) => void video.removeDerived(id).catch(() => undefined),
+        onRemoved: (_id, derivedKey) => void video.removeDerived(derivedKey).catch(() => undefined),
       }),
       video,
       videoNotes: createVideoNotesService({ access }),

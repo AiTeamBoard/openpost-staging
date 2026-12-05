@@ -6,7 +6,7 @@ import { ProjectModel } from "../../models/Project.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { forbidden, notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectIdsFor } from "../access.js";
-import { defineTool, defined, idSchema, int, invalid, iso, pagingSchema, paging, service, str, validTimezone, type Params } from "../util.js";
+import { defineTool, defined, idSchema, invalid, iso, pagingSchema, paging, service, str, validTimezone, type Params, uuid } from "../util.js";
 import { accountDTO } from "./accounts.js";
 import { planDTO } from "./plans.js";
 import { topicDTO } from "./topics.js";
@@ -18,7 +18,7 @@ const GROUP_DESCRIPTION =
 
 export function projectDTO(row: ProjectModel) {
   return {
-    id: Number(row.id),
+    id: String(row.id),
     name: row.name,
     description: row.description ?? null,
     agentPrompt: row.agentPrompt ?? null,
@@ -29,7 +29,7 @@ export function projectDTO(row: ProjectModel) {
   };
 }
 
-export async function loadProject(actor: Actor, id: number): Promise<ProjectModel> {
+export async function loadProject(actor: Actor, id: string): Promise<ProjectModel> {
   await assertProject(actor, id);
   const row = await ProjectModel.findByPk(id);
   if (!row) throw notFound("Project");
@@ -91,7 +91,7 @@ export const projectsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const project = await loadProject(actor, int(p, "id", { required: true }));
+      const project = await loadProject(actor, uuid(p, "id", { required: true }));
       const where = { projectId: project.id };
       const [accounts, topics, plans] = await Promise.all([
         AccountModel.findAll({ where, attributes: { exclude: ["credentials"] }, order: [["id", "ASC"]] }),
@@ -148,7 +148,7 @@ export const projectsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const project = await loadProject(actor, int(p, "id", { required: true }));
+      const project = await loadProject(actor, uuid(p, "id", { required: true }));
       const fields = fieldsOf(p);
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       const timezoneChanged = fields.timezone !== undefined && fields.timezone !== project.timezone;
@@ -157,7 +157,7 @@ export const projectsTools: IMcpTool[] = [
         // Plan crons run in the project's timezone: their next run moves with it.
         const plans = await ContentPlanModel.findAll({ where: { projectId: project.id }, attributes: ["id"] });
         const scheduler = service("scheduler");
-        for (const plan of plans) await scheduler.reschedule(Number(plan.id));
+        for (const plan of plans) await scheduler.reschedule(String(plan.id));
       }
       return projectDTO(project);
     },
@@ -180,8 +180,8 @@ export const projectsTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       if (p.confirm !== true) throw invalid("Pass confirm: true to delete the project and everything in it");
-      const project = await loadProject(actor, int(p, "id", { required: true }));
-      const id = Number(project.id);
+      const project = await loadProject(actor, uuid(p, "id", { required: true }));
+      const id = String(project.id);
       await project.destroy();
       return { deleted: true, id };
     },

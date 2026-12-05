@@ -1,3 +1,4 @@
+import { parseId } from "../models/ids.js";
 import { AccountModel } from "../models/Account.js";
 import { AudienceModel } from "../models/Audience.js";
 import { languageInput } from "./accountSettings.js";
@@ -36,7 +37,7 @@ export function audienceFields(input: Record<string, unknown> = {}): AudienceFie
   return out;
 }
 
-export async function createAudience(projectId: number, input: Record<string, unknown>): Promise<AudienceModel> {
+export async function createAudience(projectId: string, input: Record<string, unknown>): Promise<AudienceModel> {
   const fields = audienceFields(input);
   if (!fields.name) throw invalid("name is required", { field: "name" });
   return AudienceModel.create({ ...fields, projectId } as never);
@@ -63,13 +64,13 @@ export async function deleteAudience(row: AudienceModel): Promise<void> {
  * `language`). undefined = not given; null = no audience. The audience must be in the project.
  */
 export async function accountAudienceInput(
-  projectId: number,
+  projectId: string,
   value: unknown,
-): Promise<{ audienceId: number | null; language: string | null } | undefined> {
+): Promise<{ audienceId: string | null; language: string | null } | undefined> {
   if (value === undefined) return undefined;
   if (value === null || value === "") return { audienceId: null, language: null };
-  const id = Number(value);
-  if (!Number.isSafeInteger(id) || id <= 0) throw invalid("audienceId must be a positive integer", { field: "audienceId" });
+  const id = parseId(value);
+  if (!id) throw invalid("audienceId must be an id (uuid)", { field: "audienceId" });
   const audience = await AudienceModel.findOne({ where: { id, projectId } });
   if (!audience) throw notFound("Audience");
   return { audienceId: id, language: audience.language ?? null };
@@ -86,8 +87,8 @@ export function rejectAccountLanguage(input: Record<string, unknown>): void {
 
 export function audienceDTO(row: AudienceModel) {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     description: row.description ?? null,
     language: row.language ?? null,
@@ -99,5 +100,5 @@ export type AudienceDTO = ReturnType<typeof audienceDTO>;
 
 /** What the agent gets per account in a task context. */
 export function audienceSnapshot(row: AudienceModel | null | undefined) {
-  return row ? { id: Number(row.id), name: row.name, description: row.description ?? null } : null;
+  return row ? { id: String(row.id), name: row.name, description: row.description ?? null } : null;
 }

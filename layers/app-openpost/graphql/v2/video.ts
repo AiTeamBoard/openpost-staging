@@ -1,3 +1,4 @@
+import { NIL_ID } from "../../models/ids.js";
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
@@ -66,7 +67,7 @@ export const videoMutations: Record<string, Resolver> = {
 async function peersBy(v: VariantDTO, kind: "video" | "image") {
   // The variant itself was access-checked by the field's parent query.
   const ids = new Set(
-    (await MediaFileModel.findAll({ attributes: ["id"], where: { id: { [Op.in]: v.mediaIds.length ? v.mediaIds : [0] }, kind } })).map((m) => Number(m.id)),
+    (await MediaFileModel.findAll({ attributes: ["id"], where: { id: { [Op.in]: v.mediaIds.length ? v.mediaIds : [NIL_ID] }, kind } })).map((m) => String(m.id)),
   );
   if (!ids.size) return [];
   const others = await PostVariantModel.findAll({
@@ -76,11 +77,11 @@ async function peersBy(v: VariantDTO, kind: "video" | "image") {
   const peers = others.filter((o) => jsonArray(o.mediaIds).some((m) => ids.has(m)));
   const accounts = await AccountModel.findAll({
     attributes: ["id", "name", "socialNetwork"],
-    where: { id: { [Op.in]: peers.map((p) => p.accountId).filter((x) => x != null) as number[] } },
+    where: { id: { [Op.in]: peers.map((p) => p.accountId).filter((x) => x != null) as string[] } },
   });
   return peers.map((p) => {
-    const a = accounts.find((x) => Number(x.id) === Number(p.accountId));
-    return { variantId: Number(p.id), accountId: p.accountId == null ? null : Number(p.accountId), accountName: a?.name ?? `Вариант #${p.id}`, socialNetwork: a?.socialNetwork ?? null };
+    const a = accounts.find((x) => String(x.id) === String(p.accountId));
+    return { variantId: String(p.id), accountId: p.accountId == null ? null : String(p.accountId), accountName: a?.name ?? `Вариант #${p.id}`, socialNetwork: a?.socialNetwork ?? null };
   });
 }
 

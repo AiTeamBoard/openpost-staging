@@ -60,7 +60,7 @@ export function ProjectDialog({ open, onOpenChange, project, onSaved }: ProjectD
     try {
       const saved = project
         ? (await gql<{ updateProject: ProjectRow }>(
-            `mutation G1UpdateProject($id: Int!, $input: ProjectInput!) { updateProject(id: $id, input: $input) { ${PROJECT_FIELDS} } }`,
+            `mutation G1UpdateProject($id: ID!, $input: ProjectInput!) { updateProject(id: $id, input: $input) { ${PROJECT_FIELDS} } }`,
             { id: project.id, input },
           )).updateProject
         : (await gql<{ createProject: ProjectRow }>(

@@ -1,3 +1,4 @@
+import { isId, parseId } from "../../models/ids.js";
 import type { Request } from "express";
 import { GraphQLError } from "graphql";
 import { getUserFromRequest } from "../../services/AuthService.js";
@@ -88,6 +89,7 @@ export function authed(fn: AuthedResolver): Resolver {
   return async (parent, args, context) => {
     try {
       const actor = await actorOf(context);
+      assertIdArgs(args);
       return await fn(actor, args ?? {}, parent, context);
     } catch (error) {
       throw toGraphQLError(error);
@@ -95,17 +97,35 @@ export function authed(fn: AuthedResolver): Resolver {
   };
 }
 
+/** Argument names that look like ids but are not OpenPost rows (adminizer users, Telegram). */
+const FOREIGN_IDS = /^(userId|ownerId|chatId|businessConnectionId)$/;
+
+/**
+ * GraphQL's ID takes any string, while Postgres refuses to compare a uuid column with one that is not:
+ * every `id` / `…Id` / `…Ids` argument is checked before a resolver queries with it.
+ */
+function assertIdArgs(value: unknown, key = ""): void {
+  const isIdKey = /^(id|ids|[a-zA-Z]*(Id|Ids))$/.test(key) && !FOREIGN_IDS.test(key);
+  if (Array.isArray(value)) {
+    for (const item of value) assertIdArgs(item, key);
+  } else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) assertIdArgs(v, k);
+  } else if (isIdKey && value !== null && value !== undefined && value !== "" && !isId(value)) {
+    throw new WorkflowError("VALIDATION", `${key} must be an id (uuid)`, { field: key });
+  }
+}
+
 // ---- argument helpers ----------------------------------------------------------------------
 
 export const invalid = (message: string, details?: Record<string, unknown>) => new WorkflowError("VALIDATION", message, details);
 
-export function id(value: unknown, field = "id"): number {
-  const n = Number(value);
-  if (!Number.isSafeInteger(n) || n <= 0) throw invalid(`${field} must be a positive integer`, { field });
-  return n;
+export function id(value: unknown, field = "id"): string {
+  const parsed = parseId(value);
+  if (!parsed) throw invalid(`${field} must be an id (uuid)`, { field });
+  return parsed;
 }
 
-export function optId(value: unknown, field: string): number | null | undefined {
+export function optId(value: unknown, field: string): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null) return null;
   return id(value, field);
@@ -142,7 +162,7 @@ export function listOf<T extends string>(value: unknown, allowed: readonly T[], 
   return [...new Set(value.map((v) => oneOf(v, allowed, field)!))];
 }
 
-export function ids(value: unknown, field: string): number[] | undefined {
+export function ids(value: unknown, field: string): string[] | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw invalid(`${field} must be a list`, { field });
   return [...new Set(value.map((v) => id(v, field)))];

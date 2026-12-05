@@ -5,7 +5,7 @@ import { ProjectModel } from "../../models/Project.js";
 import { audienceDTO, createAudience, deleteAudience, updateAudience } from "../../services/audiences.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
-import { defineTool, idSchema, int, invalid, paging, pagingSchema, type Params } from "../util.js";
+import { defineTool, idSchema, invalid, paging, pagingSchema, type Params, uuid } from "../util.js";
 
 /** Audiences («Аудитории»): who the project's platforms speak to, e.g. «Англоговорящие рестораторы». */
 
@@ -15,10 +15,10 @@ const GROUP_DESCRIPTION =
   "and in which language. An account belongs to one audience (accounts.audienceId) and posts in its language; " +
   "the task context gives each account its audience — write for those people.";
 
-async function loadAudience(actor: Actor, id: number): Promise<AudienceModel> {
+async function loadAudience(actor: Actor, id: string): Promise<AudienceModel> {
   const row = await AudienceModel.findByPk(id);
   if (!row) throw notFound("Audience");
-  await assertProject(actor, Number(row.projectId));
+  await assertProject(actor, String(row.projectId));
   return row;
 }
 
@@ -35,7 +35,7 @@ const input = (p: Params) => {
 
 async function withAccounts(row: AudienceModel) {
   const accounts = await AccountModel.findAll({ where: { audienceId: row.id }, attributes: ["id"], order: [["id", "ASC"]] });
-  return { ...audienceDTO(row), accountIds: accounts.map((a) => Number(a.id)) };
+  return { ...audienceDTO(row), accountIds: accounts.map((a) => String(a.id)) };
 }
 
 export const audiencesTools: IMcpTool[] = [
@@ -54,7 +54,7 @@ export const audiencesTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const { limit, offset } = paging(p);
-      const where = await projectScope(actor, int(p, "projectId"));
+      const where = await projectScope(actor, uuid(p, "projectId"));
       const { rows, count } = await AudienceModel.findAndCountAll({ where, order: [["id", "ASC"]], limit, offset });
       return { items: await Promise.all(rows.map(withAccounts)), total: count };
     },
@@ -71,7 +71,7 @@ export const audiencesTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const projectId = int(p, "projectId", { required: true });
+      const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
       if (!(await ProjectModel.findByPk(projectId, { attributes: ["id"] }))) throw notFound("Project");
       return withAccounts(await createAudience(projectId, input(p)));
@@ -89,7 +89,7 @@ export const audiencesTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadAudience(actor, int(p, "id", { required: true }));
+      const row = await loadAudience(actor, uuid(p, "id", { required: true }));
       if (!Object.keys(input(p)).length) throw invalid("Nothing to update: give at least one field");
       return withAccounts(await updateAudience(row, input(p)));
     },
@@ -106,8 +106,8 @@ export const audiencesTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadAudience(actor, int(p, "id", { required: true }));
-      const id = Number(row.id);
+      const row = await loadAudience(actor, uuid(p, "id", { required: true }));
+      const id = String(row.id);
       await deleteAudience(row);
       return { deleted: true, id };
     },

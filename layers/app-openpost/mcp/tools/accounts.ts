@@ -18,7 +18,7 @@ import {
 import { toIdArray } from "../../services/workerKeys.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
-import { bool, defineTool, defined, idSchema, int, invalid, iso, oneOf, paging, pagingSchema, service, str, type Params } from "../util.js";
+import { bool, defineTool, defined, idSchema, invalid, iso, oneOf, paging, pagingSchema, service, str, type Params, uuid } from "../util.js";
 
 /**
  * Accounts = the project's platforms (a VK group, a Dzen blog, a 2GIS card…). We keep only the link
@@ -34,8 +34,8 @@ const GROUP_DESCRIPTION =
 /** Explicit whitelist: `credentials` is never part of it. */
 export function accountDTO(row: AccountModel) {
   return {
-    id: Number(row.id),
-    projectId: Number(row.projectId),
+    id: String(row.id),
+    projectId: String(row.projectId),
     name: row.name,
     socialNetwork: row.socialNetwork,
     category: row.category,
@@ -49,7 +49,7 @@ export function accountDTO(row: AccountModel) {
      */
     publishMode: normalizePublishMode(row.publishMode),
     /** The audience (openpost.audiences) the account speaks to; null = none chosen. */
-    audienceId: row.audienceId == null ? null : Number(row.audienceId),
+    audienceId: row.audienceId == null ? null : String(row.audienceId),
     /** The audience's language — read-only here; change the audience or its language. */
     language: row.language ?? null,
     timezone: row.timezone ?? null,
@@ -64,13 +64,13 @@ export function accountDTO(row: AccountModel) {
 const SAFE_ATTRIBUTES = { exclude: ["credentials"] };
 
 /** With credentials, for the sender tools only: never pass this row to accountDTO's caller as is. */
-async function loadSenderAccount(actor: Actor, id: number): Promise<AccountModel> {
+async function loadSenderAccount(actor: Actor, id: string): Promise<AccountModel> {
   await loadAccount(actor, id);
   return (await AccountModel.findByPk(id))!;
 }
 
 const senderState = (row: AccountModel) => ({
-  accountId: Number(row.id),
+  accountId: String(row.id),
   publishMode: normalizePublishMode(row.publishMode),
   senderConfigured: senderConfigured(row),
   storiesConfigured: storiesConfigured(row),
@@ -83,10 +83,10 @@ const accountOnlySchema = {
   additionalProperties: false,
 };
 
-async function loadAccount(actor: Actor, id: number): Promise<AccountModel> {
+async function loadAccount(actor: Actor, id: string): Promise<AccountModel> {
   const row = await AccountModel.findByPk(id, { attributes: SAFE_ATTRIBUTES });
   if (!row) throw notFound("Account");
-  await assertProject(actor, Number(row.projectId));
+  await assertProject(actor, String(row.projectId));
   return row;
 }
 
@@ -160,7 +160,7 @@ export const accountsTools: IMcpTool[] = [
     async handler(p, actor) {
       const { limit, offset } = paging(p);
       const category = oneOf(p, "category", ACCOUNT_CATEGORIES);
-      const where = { ...(await projectScope(actor, int(p, "projectId"))), ...(category ? { category } : {}) };
+      const where = { ...(await projectScope(actor, uuid(p, "projectId"))), ...(category ? { category } : {}) };
       const { rows, count } = await AccountModel.findAndCountAll({
         where,
         attributes: SAFE_ATTRIBUTES,
@@ -183,7 +183,7 @@ export const accountsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const projectId = int(p, "projectId", { required: true });
+      const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
       if (!(await ProjectModel.findByPk(projectId, { attributes: ["id"] }))) throw notFound("Project");
       const fields = { ...fieldsOf(p), ...(await accountAudienceInput(projectId, p.audienceId)) };
@@ -192,7 +192,7 @@ export const accountsTools: IMcpTool[] = [
       assertPublishMode(fields.socialNetwork, fields.publishMode);
       const row = await AccountModel.create({ category: "social", ...fields, projectId, credentials: {} } as never);
       if (row.feedbackCheck !== "off") {
-        await service("scheduler").rescheduleFeedback(Number(row.id));
+        await service("scheduler").rescheduleFeedback(String(row.id));
         await row.reload({ attributes: SAFE_ATTRIBUTES });
       }
       return accountDTO(row);
@@ -210,19 +210,19 @@ export const accountsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadAccount(actor, int(p, "id", { required: true }));
-      const fields = { ...fieldsOf(p), ...(await accountAudienceInput(Number(row.projectId), p.audienceId)) };
+      const row = await loadAccount(actor, uuid(p, "id", { required: true }));
+      const fields = { ...fieldsOf(p), ...(await accountAudienceInput(String(row.projectId), p.audienceId)) };
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       if (fields.publishMode !== undefined || fields.socialNetwork !== undefined) {
         assertPublishMode(fields.socialNetwork ?? row.socialNetwork, fields.publishMode ?? row.publishMode);
       }
       if (fields.publishMode !== undefined && fields.publishMode !== row.publishMode) {
-        await assertNothingInFlight(Number(row.id), "switching who publishes", "publishMode");
+        await assertNothingInFlight(String(row.id), "switching who publishes", "publishMode");
       }
       const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
       await row.update(fields);
       if (feedbackChanged) {
-        await service("scheduler").rescheduleFeedback(Number(row.id));
+        await service("scheduler").rescheduleFeedback(String(row.id));
         await row.reload({ attributes: SAFE_ATTRIBUTES });
       }
       return accountDTO(row);
@@ -242,9 +242,9 @@ export const accountsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadAccount(actor, int(p, "id", { required: true }));
-      const id = Number(row.id);
-      const projectId = Number(row.projectId);
+      const row = await loadAccount(actor, uuid(p, "id", { required: true }));
+      const id = String(row.id);
+      const projectId = String(row.projectId);
       await row.destroy();
       // Plans keep account ids in a JSON column (no FK): drop the dangling id.
       const plans = await ContentPlanModel.findAll({ where: { projectId } });
@@ -264,7 +264,7 @@ export const accountsTools: IMcpTool[] = [
       "of the bot (`ok`, `label` = bot and channel, or `error`). The token is never returned.",
     inputSchema: accountOnlySchema,
     async handler(p, actor) {
-      const row = await loadSenderAccount(actor, int(p, "id", { required: true }));
+      const row = await loadSenderAccount(actor, uuid(p, "id", { required: true }));
       return { ...senderState(row), ...(await checkAccountSender(row)) };
     },
   }),
@@ -287,8 +287,8 @@ export const accountsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadSenderAccount(actor, int(p, "id", { required: true }));
-      await assertNothingInFlight(Number(row.id), "changing the bot or channel", "chatId");
+      const row = await loadSenderAccount(actor, uuid(p, "id", { required: true }));
+      await assertNothingInFlight(String(row.id), "changing the bot or channel", "chatId");
       const result = await setTelegramBot(row, str(p, "botToken", { required: true, max: 255 }), str(p, "chatId", { required: true, max: 128 }));
       return { ...senderState(row), ...result };
     },
@@ -311,8 +311,8 @@ export const accountsTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadSenderAccount(actor, int(p, "id", { required: true }));
-      await assertNothingInFlight(Number(row.id), "changing the stories connection", "businessConnectionId");
+      const row = await loadSenderAccount(actor, uuid(p, "id", { required: true }));
+      await assertNothingInFlight(String(row.id), "changing the stories connection", "businessConnectionId");
       const result = await setTelegramStoriesConnection(row, {
         businessConnectionId: str(p, "businessConnectionId", { nullable: true, max: 128 }),
         clear: bool(p, "clear") === true,
@@ -329,8 +329,8 @@ export const accountsTools: IMcpTool[] = [
       "`openpost` stays: switch it too, or approved posts will fail to send.",
     inputSchema: accountOnlySchema,
     async handler(p, actor) {
-      const row = await loadSenderAccount(actor, int(p, "id", { required: true }));
-      await assertNothingInFlight(Number(row.id), "disconnecting the bot", "id");
+      const row = await loadSenderAccount(actor, uuid(p, "id", { required: true }));
+      await assertNothingInFlight(String(row.id), "disconnecting the bot", "id");
       await clearAccountSender(row);
       return senderState(row);
     },

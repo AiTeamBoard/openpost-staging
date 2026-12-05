@@ -9,7 +9,8 @@ async function legacyDb(opts: { withJob: boolean }) {
   const sequelize = new Sequelize({ dialect: "sqlite", storage: ":memory:", logging: false });
   const qi = sequelize.getQueryInterface();
   await qi.createTable("userap", { id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true } });
-  for (const m of migrations.filter((m) => m.name !== "v5_drop_legacy")) await m.up({ context: qi });
+  // v18 turns ids into uuids: not part of the v1 database this test builds (it has its own test).
+  for (const m of migrations.filter((m) => m.name !== "v5_drop_legacy" && m.name !== "v18_uuid_ids")) await m.up({ context: qi });
 
   const now = "2026-01-01 10:00:00.000 +00:00";
   const run = (sql: string) => sequelize.query(sql);

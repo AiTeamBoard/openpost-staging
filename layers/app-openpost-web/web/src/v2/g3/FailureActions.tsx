@@ -15,14 +15,14 @@ import { cn } from "@/lib/utils";
 import { errorText, gql, uploadMedia, VARIANT_FIELDS, type GVariant, type GWorker } from "./api";
 import { CONNECTION_LABELS, ConfirmDialog, ErrorBlock, Spinner } from "./ui";
 
-const RETRY = `mutation G3Retry($variantId: Int!, $workerId: Int) { retryPublish(variantId: $variantId, workerId: $workerId) { ${VARIANT_FIELDS} } }`;
-const MANUAL = `mutation G3Manual($variantId: Int!, $externalUrl: String!, $screenshotMediaId: Int, $publishedAt: String) {
+const RETRY = `mutation G3Retry($variantId: ID!, $workerId: ID) { retryPublish(variantId: $variantId, workerId: $workerId) { ${VARIANT_FIELDS} } }`;
+const MANUAL = `mutation G3Manual($variantId: ID!, $externalUrl: String!, $screenshotMediaId: ID, $publishedAt: String) {
   markPublishedManually(variantId: $variantId, externalUrl: $externalUrl, screenshotMediaId: $screenshotMediaId, publishedAt: $publishedAt) { ${VARIANT_FIELDS} } }`;
-const CANCEL = `mutation G3CancelVariant($variantId: Int!, $comment: String) { cancelVariant(variantId: $variantId, comment: $comment) { ${VARIANT_FIELDS} } }`;
+const CANCEL = `mutation G3CancelVariant($variantId: ID!, $comment: String) { cancelVariant(variantId: $variantId, comment: $comment) { ${VARIANT_FIELDS} } }`;
 
 export interface FailureActionsProps {
   variant: Pick<GVariant, "id" | "status" | "publicationId" | "account"> & Partial<Pick<GVariant, "publishMode">>;
-  projectId: number;
+  projectId: string;
   workers: GWorker[];
   /** Called with the updated variant after a successful action. */
   onChanged: (v: GVariant) => void;
@@ -41,7 +41,7 @@ export function FailureActions({ variant, projectId, workers, onChanged, size = 
   const canCancel = !["published", "rejected", "cancelled"].includes(variant.status);
   const usable = workers.filter((w) => w.status === "active" && (!w.allowedProjectIds.length || w.allowedProjectIds.includes(projectId)));
 
-  const retry = async (workerId: number | null, key: string) => {
+  const retry = async (workerId: string | null, key: string) => {
     setBusy(key);
     setError(null);
     try {
@@ -143,8 +143,8 @@ export function ManualPublishDialog({
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  projectId: number;
-  variantId: number;
+  projectId: string;
+  variantId: string;
   accountName?: string;
   onDone: (v: GVariant) => void;
 }) {
@@ -185,7 +185,7 @@ export function ManualPublishDialog({
     setBusy(true);
     setError(null);
     try {
-      let screenshotMediaId: number | null = null;
+      let screenshotMediaId: string | null = null;
       if (file) screenshotMediaId = (await uploadMedia(projectId, file)).id;
       const publishedAt = when ? new Date(when).toISOString() : null;
       const r = await gql<{ markPublishedManually: GVariant }>(MANUAL, { variantId, externalUrl: url.trim(), screenshotMediaId, publishedAt });

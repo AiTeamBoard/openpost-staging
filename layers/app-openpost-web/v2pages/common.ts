@@ -40,7 +40,7 @@ export function v2Page(route: string, component: string, title: string): V2PageD
     title: `${title} — OpenPost`,
     props: async (req: Request) => {
       const user = await requireUserFromRequest(req);
-      const projectId = req.params.projectId ? Number(req.params.projectId) : null;
+      const projectId = req.params.projectId ? String(req.params.projectId) : null;
       return {
         user: { id: user.id, email: user.email, name: user.name },
         projectId,

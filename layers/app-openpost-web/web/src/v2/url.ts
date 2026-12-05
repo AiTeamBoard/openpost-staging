@@ -63,11 +63,18 @@ export function setUrlParams(patch: UrlPatch): void {
   window.history.replaceState(window.history.state, "", url.toString());
 }
 
+const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** An id (uuid) from a link, a query or a form field → itself, else null. */
+export function asId(value: unknown): string | null {
+  const v = Array.isArray(value) ? value[0] : value;
+  return typeof v === "string" && ID_RE.test(v) ? v.toLowerCase() : null;
+}
+
 /** The id of a model named in the address. */
-export function urlId(model: UrlModel): number | null {
+export function urlId(model: UrlModel): string | null {
   if (typeof window === "undefined") return null;
-  const n = Number(parsePath(window.location.pathname).models[model]);
-  return Number.isInteger(n) && n > 0 ? n : null;
+  return asId(parsePath(window.location.pathname).models[model]);
 }
 
 /**
@@ -75,12 +82,12 @@ export function urlId(model: UrlModel): number | null {
  * the address in step with the dialog. `openId` is the entity shown now (null: closed or a new one).
  * `fetchById` is for paginated lists, where the linked entity may not be on the loaded page.
  */
-export function useUrlEntity<T extends { id: number }>(
+export function useUrlEntity<T extends { id: string }>(
   key: UrlModel,
   items: T[] | null | undefined,
-  openId: number | null,
+  openId: string | null,
   open: (item: T) => void,
-  fetchById?: (id: number) => Promise<T>,
+  fetchById?: (id: string) => Promise<T>,
 ): void {
   const [restored, setRestored] = React.useState(false);
   React.useEffect(() => {

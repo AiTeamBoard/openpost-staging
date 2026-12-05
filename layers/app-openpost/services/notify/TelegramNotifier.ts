@@ -51,7 +51,7 @@ export interface Notifier {
 }
 
 /** Web path of the review screen for a publication (UI-v2 screen 8). */
-export const REVIEW_PATH = (projectId: number, publicationId: number) => `/project/${projectId}/publication/${publicationId}`;
+export const REVIEW_PATH = (projectId: string, publicationId: string) => `/project/${projectId}/publication/${publicationId}`;
 
 const NOTIFY_ACTIONS: ReviewAction[] = ["submitted", "publish_failed", "published", "changes_requested"];
 const DEFAULT_TICK_SECONDS = 30;
@@ -123,9 +123,9 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
   const maxPerTick = deps.maxPerTick ?? DEFAULT_MAX_PER_TICK;
   const send = deps.send ?? (token ? telegramSender(token) : null);
 
-  let cursor: number | null = null;
+  let cursor: string | null = null;
   /** variantId → { since: entered pending_review (ms), period: last reminded period index }. */
-  const reminded = new Map<number, { since: number; period: number }>();
+  const reminded = new Map<string, { since: number; period: number }>();
   const outbox: Outgoing[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
   let ticking = false;
@@ -140,7 +140,7 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
     return true;
   }
 
-  function link(projectId: number, publicationId: number): string {
+  function link(projectId: string, publicationId: string): string {
     if (!publicUrl) return "";
     return `<a href="${escapeHtml(publicUrl + REVIEW_PATH(projectId, publicationId))}">Открыть</a>`;
   }
@@ -225,12 +225,13 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
 
   // ---- events ----------------------------------------------------------------------------
 
-  async function maxEventId(): Promise<number> {
-    const max = (await ReviewEventModel.max("id")) as number | null;
-    return Number(max ?? 0);
+  /** The newest journal entry ("" = none yet). Not `max("id")`: Postgres has no max(uuid). */
+  async function maxEventId(): Promise<string> {
+    const last = await ReviewEventModel.findOne({ attributes: ["id"], order: [["id", "DESC"]] });
+    return last ? String(last.id) : "";
   }
 
-  async function loadVariants(ids: number[]): Promise<Map<number, PostVariantModel>> {
+  async function loadVariants(ids: string[]): Promise<Map<string, PostVariantModel>> {
     if (!ids.length) return new Map();
     const variants = await PostVariantModel.findAll({
       where: { id: { [Op.in]: ids } },
@@ -239,24 +240,24 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
         { model: PublicationModel, as: "publication", include: [{ model: ProjectModel, as: "project" }] },
       ],
     });
-    return new Map(variants.map((v) => [Number(v.id), v]));
+    return new Map(variants.map((v) => [String(v.id), v]));
   }
 
   async function collectEvents(userCache: Map<number, string | null>): Promise<void> {
     const events = await ReviewEventModel.findAll({
-      where: { id: { [Op.gt]: cursor! }, action: { [Op.in]: NOTIFY_ACTIONS } },
+      where: { ...(cursor ? { id: { [Op.gt]: cursor } } : {}), action: { [Op.in]: NOTIFY_ACTIONS } },
       order: [["id", "ASC"]],
       limit: EVENT_BATCH,
     });
     if (!events.length) return;
-    cursor = Number(events[events.length - 1].id);
+    cursor = String(events[events.length - 1].id);
 
-    const variants = await loadVariants([...new Set(events.map((e) => Number(e.variantId)))]);
-    const byPublication = new Map<number, Array<{ e: ReviewEventModel; v: PostVariantModel }>>();
+    const variants = await loadVariants([...new Set(events.map((e) => String(e.variantId)))]);
+    const byPublication = new Map<string, Array<{ e: ReviewEventModel; v: PostVariantModel }>>();
     for (const e of events) {
-      const v = variants.get(Number(e.variantId));
+      const v = variants.get(String(e.variantId));
       if (!v?.publication?.project) continue;
-      const key = Number(v.publicationId);
+      const key = String(v.publicationId);
       if (!byPublication.has(key)) byPublication.set(key, []);
       byPublication.get(key)!.push({ e, v });
     }
@@ -274,7 +275,7 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
             lines.push(eventLine(e, v));
           }
           if (!lines.length) continue;
-          enqueue([chatId], compose(publicationHeader(project, publication), lines, link(Number(project.id), Number(publication.id))));
+          enqueue([chatId], compose(publicationHeader(project, publication), lines, link(String(project.id), String(publication.id))));
         }
       } catch (e) {
         log.error("[notify] cannot build message:", (e as Error).message);
@@ -287,7 +288,7 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
   /** Overdue pending variants with the index of the period they're in (>= 1). */
   async function overdue(at: Date): Promise<Array<{ v: PostVariantModel; since: number; period: number }>> {
     const pending = await PostVariantModel.findAll({ where: { status: "pending_review" }, attributes: ["id", "updatedAt"] });
-    const ids = pending.map((v) => Number(v.id));
+    const ids = pending.map((v) => String(v.id));
     for (const id of reminded.keys()) if (!ids.includes(id)) reminded.delete(id);
     if (!ids.length) return [];
 
@@ -295,16 +296,16 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
       where: { variantId: { [Op.in]: ids }, toStatus: "pending_review" },
       attributes: ["variantId", "createdAt"],
     });
-    const sinceOf = new Map<number, number>();
+    const sinceOf = new Map<string, number>();
     for (const e of entered) {
-      const id = Number(e.variantId);
+      const id = String(e.variantId);
       const t = new Date(e.createdAt).getTime();
       if (!(sinceOf.get(id)! >= t)) sinceOf.set(id, t);
     }
 
-    const due: Array<{ id: number; since: number; period: number }> = [];
+    const due: Array<{ id: string; since: number; period: number }> = [];
     for (const v of pending) {
-      const id = Number(v.id);
+      const id = String(v.id);
       const since = sinceOf.get(id) ?? new Date(v.updatedAt).getTime();
       const period = Math.floor((at.getTime() - since) / remindMs);
       if (period >= 1) due.push({ id, since, period });
@@ -316,14 +317,14 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
 
   async function collectReminders(at: Date, userCache: Map<number, string | null>): Promise<void> {
     const due = (await overdue(at)).filter(({ v, since, period }) => {
-      const prev = reminded.get(Number(v.id));
+      const prev = reminded.get(String(v.id));
       return !prev || prev.since !== since || prev.period < period;
     });
-    const byProject = new Map<number, typeof due>();
+    const byProject = new Map<string, typeof due>();
     for (const d of due) {
       const project = d.v.publication?.project;
       if (!project) continue;
-      const key = Number(project.id);
+      const key = String(project.id);
       if (!byProject.has(key)) byProject.set(key, []);
       byProject.get(key)!.push(d);
     }
@@ -334,11 +335,11 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
         const hours = Math.round(remindMs / 3600_000);
         const lines = items.map(({ v, since }) => {
           const waited = Math.floor((at.getTime() - since) / 3600_000);
-          const href = publicUrl ? ` — ${link(Number(project.id), Number(v.publicationId))}` : "";
+          const href = publicUrl ? ` — ${link(String(project.id), String(v.publicationId))}` : "";
           return `⏳ ${escapeHtml(v.publication!.name)} · <b>${escapeHtml(platform(v))}</b>: ждёт ${waited} ч${href}`;
         });
         enqueue(recipients, compose(`<b>${escapeHtml(project.name)}</b>: напоминание — ждут согласования больше ${hours} ч`, lines, ""));
-        for (const { v, since, period } of items) reminded.set(Number(v.id), { since, period });
+        for (const { v, since, period } of items) reminded.set(String(v.id), { since, period });
       } catch (e) {
         log.error("[notify] cannot build reminder:", (e as Error).message);
       }
@@ -349,7 +350,7 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
 
   async function init(at: Date): Promise<void> {
     cursor = await maxEventId();
-    for (const { v, since, period } of await overdue(at)) reminded.set(Number(v.id), { since, period });
+    for (const { v, since, period } of await overdue(at)) reminded.set(String(v.id), { since, period });
   }
 
   async function flush(): Promise<number> {

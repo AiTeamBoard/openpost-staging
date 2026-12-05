@@ -119,7 +119,7 @@ export interface ProjectCounters {
 }
 
 export interface ProjectRow {
-  id: number;
+  id: string;
   name: string;
   description: string | null;
   agentPrompt: string | null;
@@ -144,8 +144,8 @@ export interface ProjectInput {
 }
 
 export interface AccountRow {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
   socialNetwork: string;
   category: string;
@@ -158,8 +158,8 @@ export interface AccountRow {
   /** v3: "agent" | "openpost" (OpenPost's own sender); v4: "human" (only a person writes and posts). */
   publishMode: string;
   /** The audience the account speaks to; null = none chosen. */
-  audienceId?: number | null;
-  audience?: { id: number; name: string; language: string | null } | null;
+  audienceId?: string | null;
+  audience?: { id: string; name: string; language: string | null } | null;
   /** v4: language of the posts — the audience's (ru, en, es…); read-only. */
   language: string | null;
   /** v4: the readers' timezone; null = the project's. */
@@ -187,8 +187,8 @@ export interface AccountGroupRow {
 }
 
 export interface TopicRow {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
   color: string | null;
   prompt: string | null;
@@ -206,7 +206,7 @@ export interface PlanSchedule {
 }
 
 export interface TaskRow {
-  id: number;
+  id: string;
   type: string;
   status: string;
   title: string;
@@ -214,32 +214,32 @@ export interface TaskRow {
   finishedAt: string | null;
   lastError: string | null;
   workerName: string | null;
-  publicationId: number | null;
+  publicationId: string | null;
 }
 
 export const TASK_FIELDS = `id type status title createdAt finishedAt lastError workerName publicationId`;
 
 export interface PlanRow {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   name: string;
   isActive: boolean;
   cron: string;
   schedule: PlanSchedule | null;
   brief: string;
-  topicId: number | null;
-  topic: { id: number; name: string; color: string | null } | null;
+  topicId: string | null;
+  topic: { id: string; name: string; color: string | null } | null;
   /** Bound post type: the plan posts to its platforms minus excludedAccountIds. */
-  postTypeId: number | null;
-  postType: { id: number; name: string } | null;
-  excludedAccountIds: number[];
-  prototypeAccountId: number | null;
+  postTypeId: string | null;
+  postType: { id: string; name: string } | null;
+  excludedAccountIds: string[];
+  prototypeAccountId: string | null;
   variantFormats: Record<string, string>;
-  accountIds: number[];
+  accountIds: string[];
   /** Chunks every run attaches (on top of the auto ones). */
-  chunkIds: number[];
+  chunkIds: string[];
   /** Effective platforms (from the post type when bound). */
-  accounts: Array<{ id: number; name: string; socialNetwork: string }>;
+  accounts: Array<{ id: string; name: string; socialNetwork: string }>;
   formats: string[];
   lastRunAt: string | null;
   nextRunAt: string | null;
@@ -250,11 +250,11 @@ export const PLAN_FIELDS = `id projectId name isActive cron schedule { frequency
   topic { id name color } postTypeId postType { id name } excludedAccountIds prototypeAccountId variantFormats accountIds chunkIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
 
 export interface WorkerRow {
-  id: number;
+  id: string;
   name: string;
   keyPrefix: string;
   status: "active" | "paused" | "revoked";
-  allowedProjectIds: number[];
+  allowedProjectIds: string[];
   lastSeenAt: string | null;
   connection: "online" | "offline" | "never";
   openTaskCount: number;

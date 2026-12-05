@@ -11,12 +11,12 @@ import { WorkflowError, type Actor, type PlanScheduler, type ProjectAccess } fro
  * ∩ allowedProjectIds when that is non-empty; the admin key (system) and admins see all.
  */
 export function simpleAccess(): ProjectAccess {
-  const projectIdsFor = async (actor: Actor): Promise<number[] | null> => {
+  const projectIdsFor = async (actor: Actor): Promise<string[] | null> => {
     if (actor.type === "system" || (actor.type === "user" && actor.isAdmin)) return null;
     const ownerId = actor.type === "user" ? actor.userId : actor.ownerId;
     if (ownerId === null) return [];
     const rows = await ProjectModel.findAll({ where: { ownerId }, attributes: ["id"] });
-    let ids = rows.map((row) => Number(row.id));
+    let ids = rows.map((row) => String(row.id));
     if (actor.type === "agent" && actor.allowedProjectIds.length) {
       ids = ids.filter((id) => actor.allowedProjectIds.includes(id));
     }
@@ -40,7 +40,7 @@ export function fakeScheduler() {
     start: vi.fn(),
     stop: vi.fn(),
     tick: vi.fn(async () => 0),
-    runNow: vi.fn(async (_actor: Actor, planId: number) => ({ planId, taskId: 999, ranAt: new Date().toISOString() })),
+    runNow: vi.fn(async (_actor: Actor, planId: string) => ({ planId, taskId: "00000000-0000-0000-0000-000000000000", ranAt: new Date().toISOString() })),
     preview: vi.fn((cron: string) => {
       if (cron.trim().split(/\s+/).length !== 5) throw new WorkflowError("VALIDATION", `Bad cron '${cron}'`);
       return ["2030-01-07T07:00:00.000Z", "2030-01-14T07:00:00.000Z", "2030-01-21T07:00:00.000Z"];

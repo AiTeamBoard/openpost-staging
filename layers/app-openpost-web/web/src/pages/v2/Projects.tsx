@@ -235,7 +235,7 @@ export default function ProjectsPage(props: V2ServerProps) {
         requireText={deleting?.name}
         onConfirm={async () => {
           if (!deleting) return;
-          await gql(`mutation G1DeleteProject($id: Int!) { deleteProject(id: $id) }`, { id: deleting.id });
+          await gql(`mutation G1DeleteProject($id: ID!) { deleteProject(id: $id) }`, { id: deleting.id });
           toast.success(`Проект «${deleting.name}» удалён`);
           // Full reload: the project rail in the shell keeps its own copy of the list.
           navigate(window.location.pathname);

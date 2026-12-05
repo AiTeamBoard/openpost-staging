@@ -23,7 +23,7 @@ const T0 = Date.parse("2026-12-01T10:00:00Z");
 async function world() {
   const ownerId = await db.fixtures.user();
   const project = await db.fixtures.project(ownerId, { timezone: "Europe/Moscow" } as never);
-  const projectId = Number(project.id);
+  const projectId = String(project.id);
   const fb = await AccountModel.create({
     projectId, name: "Facebook es", socialNetwork: "facebook", category: "social", credentials: {},
     language: "es", timezone: "Europe/Madrid", postTime: "10:00",
@@ -33,9 +33,9 @@ async function world() {
   } as never);
   const w = await AgentWorkerModel.create({ ownerId, name: "bot", keyPrefix: "opw_test", keyHash: randomUUID() });
   const user: UserActor = { type: "user", userId: ownerId, isAdmin: false };
-  const agent: AgentActor = { type: "agent", workerId: Number(w.id), ownerId, allowedProjectIds: [] };
+  const agent: AgentActor = { type: "agent", workerId: String(w.id), ownerId, allowedProjectIds: [] };
   const svc = createWorkflowService({ now: () => new Date(T0), leaseSeconds: 60 });
-  return { projectId, fbId: Number(fb.id), hnId: Number(hn.id), user, agent, svc };
+  return { projectId, fbId: String(fb.id), hnId: String(hn.id), user, agent, svc };
 }
 
 async function expectCode(p: Promise<unknown>, code: WorkflowError["code"]) {

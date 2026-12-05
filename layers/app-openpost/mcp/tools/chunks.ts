@@ -18,7 +18,7 @@ import {
 import { findPostType } from "../../services/postTypes.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
-import { bool, defineTool, idSchema, int, intList, paging, pagingSchema, service, type Params } from "../util.js";
+import { bool, defineTool, idSchema, int, idList, paging, pagingSchema, service, type Params, uuid, idItemSchema } from "../util.js";
 
 /** Chunks («Чанки»): the project's ready pieces the agent gets with its tasks. services/chunks.ts. */
 
@@ -31,14 +31,14 @@ const GROUP_DESCRIPTION =
   "a generate task pins the current version, so later edits don't change it. Files are project media: upload with " +
   "openpost.content.media.uploadSlot (+ PUT), then pass mediaIds. In a task, the context's `chunks` + `chunkRules` say what to use.";
 
-async function loadChunk(actor: Actor, id: number): Promise<ChunkModel> {
+async function loadChunk(actor: Actor, id: string): Promise<ChunkModel> {
   const row = await ChunkModel.findByPk(id);
   if (!row) throw notFound("Chunk");
-  await assertProject(actor, Number(row.projectId));
+  await assertProject(actor, String(row.projectId));
   return row;
 }
 
-const idList = (what: string) => ({ type: "array", items: { type: "integer", minimum: 1 }, description: what });
+const idListSchema = (what: string) => ({ type: "array", items: idItemSchema, description: what });
 
 const bindingsSchema = {
   type: "object",
@@ -47,10 +47,10 @@ const bindingsSchema = {
     "topicIds / postTypeIds match the task; audienceIds / accountIds / networks / formats match its platforms (the chunk is then " +
     "for those platforms only). Replaces all bindings on update.",
   properties: {
-    topicIds: idList("Topics (openpost.topics), e.g. only announcements."),
-    postTypeIds: idList("Post types (openpost.postTypes)."),
-    audienceIds: idList("Audiences (openpost.audiences)."),
-    accountIds: idList("Accounts (platforms)."),
+    topicIds: idListSchema("Topics (openpost.topics), e.g. only announcements."),
+    postTypeIds: idListSchema("Post types (openpost.postTypes)."),
+    audienceIds: idListSchema("Audiences (openpost.audiences)."),
+    accountIds: idListSchema("Accounts (platforms)."),
     networks: { type: "array", items: { type: "string", enum: [...SOCIAL_NETWORKS] }, description: "Networks, e.g. [\"vk\"]." },
     formats: {
       type: "array",
@@ -81,7 +81,7 @@ const metaSchema = {
 const contentSchema = {
   text: { type: ["string", "null"], description: "The content: a prompt, the exact text or links to insert, or what the files are." },
   usage: { type: ["string", "null"], description: "How and where to use it («логотип в правом нижнем углу, 10% ширины», «в конце ролика»)." },
-  mediaIds: idList("Files (project media ids, uploaded and ready), in order. Replaces the list."),
+  mediaIds: idListSchema("Files (project media ids, uploaded and ready), in order. Replaces the list."),
   note: { type: ["string", "null"], maxLength: 2000, description: "What changed (shown in the version history)." },
 };
 
@@ -107,7 +107,7 @@ export const chunksTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const { limit, offset } = paging(p);
-      const where: Record<string, unknown> = { ...(await projectScope(actor, int(p, "projectId"))) };
+      const where: Record<string, unknown> = { ...(await projectScope(actor, uuid(p, "projectId"))) };
       if (!bool(p, "includeInactive")) where.isActive = true;
       const { rows, count } = await ChunkModel.findAndCountAll({ where, order: [["id", "ASC"]], limit, offset });
       return { items: await Promise.all(rows.map((r) => chunkDTO(r))), total: count };
@@ -125,7 +125,7 @@ export const chunksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadChunk(actor, int(p, "id", { required: true }));
+      const row = await loadChunk(actor, uuid(p, "id", { required: true }));
       const dto = await chunkDTO(row, { versions: true });
       const number = int(p, "version");
       if (number == null) return dto;
@@ -146,7 +146,7 @@ export const chunksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const projectId = int(p, "projectId", { required: true });
+      const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
       if (!(await ProjectModel.findByPk(projectId, { attributes: ["id"] }))) throw notFound("Project");
       return chunkDTO(await createChunk(projectId, rest(p), actor), { versions: true });
@@ -166,7 +166,7 @@ export const chunksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadChunk(actor, int(p, "id", { required: true }));
+      const row = await loadChunk(actor, uuid(p, "id", { required: true }));
       return chunkDTO(await updateChunk(row, rest(p)), { versions: true });
     },
   }),
@@ -184,7 +184,7 @@ export const chunksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadChunk(actor, int(p, "id", { required: true }));
+      const row = await loadChunk(actor, uuid(p, "id", { required: true }));
       await addChunkVersion(row, rest(p), actor);
       return chunkDTO(row, { versions: true });
     },
@@ -201,7 +201,7 @@ export const chunksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadChunk(actor, int(p, "id", { required: true }));
+      const row = await loadChunk(actor, uuid(p, "id", { required: true }));
       await setCurrentChunkVersion(row, int(p, "version", { required: true }));
       return chunkDTO(row, { versions: true });
     },
@@ -218,8 +218,8 @@ export const chunksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const row = await loadChunk(actor, int(p, "id", { required: true }));
-      const id = Number(row.id);
+      const row = await loadChunk(actor, uuid(p, "id", { required: true }));
+      const id = String(row.id);
       await deleteChunk(row);
       return { deleted: true, id };
     },
@@ -237,7 +237,7 @@ export const chunksTools: IMcpTool[] = [
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const context = await service("workflow").getTask(actor, int(p, "taskId", { required: true }));
+      const context = await service("workflow").getTask(actor, uuid(p, "taskId", { required: true }));
       return { taskId: context.task.id, chunks: context.chunks, chunkRules: context.chunkRules };
     },
   }),
@@ -250,23 +250,23 @@ export const chunksTools: IMcpTool[] = [
       type: "object",
       properties: {
         projectId: idSchema("Project"),
-        accountIds: idList("The task's accounts."),
+        accountIds: idListSchema("The task's accounts."),
         topicId: idSchema("Topic"),
         postTypeId: idSchema("Post type"),
-        chunkIds: idList("Chunks named explicitly."),
+        chunkIds: idListSchema("Chunks named explicitly."),
       },
       required: ["projectId"],
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const projectId = int(p, "projectId", { required: true });
+      const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
-      const postTypeId = int(p, "postTypeId") ?? null;
+      const postTypeId = uuid(p, "postTypeId") ?? null;
       if (postTypeId != null) await findPostType(projectId, postTypeId);
       const pins = await pickChunks(projectId, {
-        topicId: int(p, "topicId") ?? null,
+        topicId: uuid(p, "topicId") ?? null,
         postTypeId,
-        accountIds: intList(p, "accountIds") ?? [],
+        accountIds: idList(p, "accountIds") ?? [],
         explicitIds: (await chunkIdsInput(projectId, p.chunkIds)) ?? [],
       });
       const chunks = await resolvePins(pins);

@@ -1,5 +1,5 @@
 /**
- * OpenPost v2 GraphQL schema (UI, user session only). Ids are Int, dates are ISO-8601 strings,
+ * OpenPost v2 GraphQL schema (UI, user session only). Ids are UUID strings (users keep their numbers), dates are ISO-8601 strings,
  * statuses are strings (values in models/enums.ts). Every operation requires a signed-in user;
  * errors carry `extensions.code`: UNAUTHENTICATED | NOT_FOUND | FORBIDDEN | INVALID_TRANSITION |
  * VALIDATION | CONFLICT | LEASE_LOST | INTERNAL_SERVER_ERROR.
@@ -22,7 +22,7 @@ type ProjectCounters {
 }
 
 type Project {
-  id: Int!
+  id: ID!
   name: String!
   description: String
   "Main brief for the agent: tone, audience, what not to do."
@@ -54,8 +54,8 @@ input ProjectInput {
 
 "A platform of the project. Credentials are never exposed."
 type Account {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   name: String!
   "telegram | vk | ok | max | dzen | vc | pikabu | teletype | youtube | instagram | tiktok | yandex_maps | twogis | google_business | zoon | website | twitter | facebook | webhook | other | threads | bluesky | linkedin | reddit | hackernews | medium | devto | sostav | tenchat | workspace | tbank | producthunt | sourceforge | alternativeto | selfhst | dockerhub | github | a2is | soware | toolfox | crmindex | crunchbase | saashub | google_play | app_store | rutube | pinterest | mastodon | discord | viber | tumblr | bitrix24"
   socialNetwork: String!
@@ -74,7 +74,7 @@ type Account {
   "Formats this platform has: post | short | video | story | video_note. The first is the default."
   formats: [String!]!
   "The audience the account speaks to; null = none chosen."
-  audienceId: Int
+  audienceId: ID
   audience: Audience
   "Language of the posts — the audience's (null without an audience). Read-only: change the audience."
   language: String
@@ -110,7 +110,7 @@ input AccountInput {
   "agent | openpost | human. openpost only for networks OpenPost can post to itself (telegram); else VALIDATION."
   publishMode: String
   "Audience of the same project; the account takes its language. null clears."
-  audienceId: Int
+  audienceId: ID
   "IANA timezone; null or an empty string = the project timezone."
   timezone: String
   "HH:MM; null or an empty string clears."
@@ -131,7 +131,7 @@ type ReadinessCheck {
 
 "Can this variant go out as its format: content checks + the sender (Telegram: bot rights, business connection)."
 type PublishReadiness {
-  variantId: Int!
+  variantId: ID!
   format: String!
   "Russian name of the format on this platform: Пост, Shorts, Reels, Клип, Сторис, Кружок…"
   formatLabel: String!
@@ -155,8 +155,8 @@ type SenderCheck {
 # ---- topics (темы, RubricModel) ---------------------------------------------------------------
 
 type Topic {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   name: String!
   color: String
   prompt: String
@@ -179,8 +179,8 @@ input TopicInput {
 
 "Who a group of the project's platforms speaks to, e.g. «Англоговорящие рестораторы». Owns the language of its accounts."
 type Audience {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   name: String!
   "Who they are and how to talk to them; passed to the agent."
   description: String
@@ -203,20 +203,20 @@ input AudienceInput {
 
 "Where an auto chunk applies: every non-empty list must match; all empty = everywhere."
 type ChunkBindings {
-  topicIds: [Int!]!
-  postTypeIds: [Int!]!
-  audienceIds: [Int!]!
-  accountIds: [Int!]!
+  topicIds: [ID!]!
+  postTypeIds: [ID!]!
+  audienceIds: [ID!]!
+  accountIds: [ID!]!
   networks: [String!]!
   "post | short | video | story | video_note (кружок)"
   formats: [String!]!
 }
 
 input ChunkBindingsInput {
-  topicIds: [Int!]
-  postTypeIds: [Int!]
-  audienceIds: [Int!]
-  accountIds: [Int!]
+  topicIds: [ID!]
+  postTypeIds: [ID!]
+  audienceIds: [ID!]
+  accountIds: [ID!]
   networks: [String!]
   "post | short | video | story | video_note"
   formats: [String!]
@@ -224,24 +224,24 @@ input ChunkBindingsInput {
 
 "One version of a chunk's content (immutable)."
 type ChunkVersion {
-  id: Int!
-  chunkId: Int!
+  id: ID!
+  chunkId: ID!
   number: Int!
   text: String
   usage: String
-  mediaIds: [Int!]!
+  mediaIds: [ID!]!
   media: [Media!]!
   "What changed."
   note: String
   createdByUserId: Int
-  createdByWorkerId: Int
+  createdByWorkerId: ID
   createdAt: String!
 }
 
 "A ready piece of the project (prompt, text, links, logo, sticker, audio, video, template…) the agent gets with its tasks."
 type Chunk {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   name: String!
   "prompt | text | link | logo | image | sticker | audio | video | template | file"
   kind: String!
@@ -268,18 +268,18 @@ input ChunkInput {
   bindings: ChunkBindingsInput
   text: String
   usage: String
-  mediaIds: [Int!]
+  mediaIds: [ID!]
   note: String
 }
 
 "A chunk a human attaches to a task (e.g. «На доработку») and what to do with it there."
 input ChunkRequestInput {
-  chunkId: Int!
+  chunkId: ID!
   note: String
 }
 
 type TaskChunkFile {
-  id: Int!
+  id: ID!
   name: String!
   kind: String!
   mimeType: String!
@@ -289,8 +289,8 @@ type TaskChunkFile {
 
 "A chunk as a task pinned it."
 type TaskChunk {
-  chunkId: Int!
-  versionId: Int!
+  chunkId: ID!
+  versionId: ID!
   version: Int
   "Current version of the chunk now (newer than version = changed after the task was made)."
   latestVersion: Int
@@ -301,7 +301,7 @@ type TaskChunk {
   usage: String
   media: [TaskChunkFile!]!
   "Only for these of the task's accounts; null = all."
-  forAccountIds: [Int!]
+  forAccountIds: [ID!]
   "Only for variants of these formats; null = any."
   forFormats: [String!]
   "explicit (named by the plan / task) | auto (matched by bindings)"
@@ -315,12 +315,12 @@ type TaskChunk {
 
 "A named set of the project's platforms, e.g. «Анонс». Fills the platforms of new posts, tasks and plans. Each platform writes in its audience's language."
 type PostType {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   name: String!
   "What kind of post this is; passed to the agent."
   description: String
-  accountIds: [Int!]!
+  accountIds: [ID!]!
   "The type's accounts in its order (deleted accounts dropped)."
   accounts: [Account!]!
   "Preselected in new publications and tasks (one per project)."
@@ -332,7 +332,7 @@ type PostType {
 input PostTypeInput {
   name: String
   description: String
-  accountIds: [Int!]
+  accountIds: [ID!]
   isDefault: Boolean
 }
 
@@ -356,27 +356,27 @@ input PlanScheduleInput {
 }
 
 type ContentPlan {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   name: String!
   isActive: Boolean!
   cron: String!
   "null when the cron is not a simple daily/weekly/monthly one («свой cron»)."
   schedule: PlanSchedule
   brief: String!
-  topicId: Int
+  topicId: ID
   topic: Topic
   "When set, the plan publishes to the type's platforms minus excludedAccountIds; accountIds is ignored."
-  postTypeId: Int
+  postTypeId: ID
   postType: PostType
-  excludedAccountIds: [Int!]!
+  excludedAccountIds: [ID!]!
   "The platform made first on each run (null = the first one); after its approval a human picks the next ones."
-  prototypeAccountId: Int
+  prototypeAccountId: ID
   "Account id → variant format the plan asks for there."
   variantFormats: JSON!
-  accountIds: [Int!]!
+  accountIds: [ID!]!
   "Chunks every run attaches, on top of the auto ones that match."
-  chunkIds: [Int!]!
+  chunkIds: [ID!]!
   chunks: [Chunk!]!
   "Effective platforms (from the post type when bound)."
   accounts: [Account!]!
@@ -398,14 +398,14 @@ input ContentPlanInput {
   cron: String
   schedule: PlanScheduleInput
   brief: String
-  topicId: Int
+  topicId: ID
   "null unbinds the plan from its post type."
-  postTypeId: Int
-  excludedAccountIds: [Int!]
-  prototypeAccountId: Int
+  postTypeId: ID
+  excludedAccountIds: [ID!]
+  prototypeAccountId: ID
   variantFormats: JSON
-  accountIds: [Int!]
-  chunkIds: [Int!]
+  accountIds: [ID!]
+  chunkIds: [ID!]
   formats: [String!]
 }
 
@@ -416,8 +416,8 @@ type CronPreview {
 }
 
 type PlanRunResult {
-  planId: Int!
-  taskId: Int!
+  planId: ID!
+  taskId: ID!
   ranAt: String!
   task: Task
 }
@@ -425,22 +425,22 @@ type PlanRunResult {
 # ---- tasks (задания) --------------------------------------------------------------------------
 
 type Task {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform) | check_feedback (read new comments/reviews; result = FeedbackReport) | manual (a human's reminder; agents never get it)"
   type: String!
   "pending | claimed | done | failed | cancelled"
   status: String!
   title: String!
   instructions: String
-  planId: Int
-  publicationId: Int
-  variantId: Int
-  accountIds: [Int!]!
+  planId: ID
+  publicationId: ID
+  variantId: ID
+  accountIds: [ID!]!
   payload: JSON
   runAt: String!
-  workerId: Int
-  assignedWorkerId: Int
+  workerId: ID
+  assignedWorkerId: ID
   "Name of the worker holding (or assigned to) the task."
   workerName: String
   claimedAt: String
@@ -492,10 +492,10 @@ type TaskQuestionAnswer {
 
 "A question the agent asked a human on a task."
 type TaskQuestion {
-  id: Int!
-  taskId: Int!
-  projectId: Int!
-  workerId: Int
+  id: ID!
+  taskId: ID!
+  projectId: ID!
+  workerId: ID
   header: String
   question: String!
   options: [TaskQuestionOption!]!
@@ -513,8 +513,8 @@ type TaskQuestion {
 
 "A line of the task's work log: lifecycle (kind status) or the agent's plan / progress."
 type TaskLogEntry {
-  id: Int!
-  taskId: Int!
+  id: ID!
+  taskId: ID!
   attempt: Int!
   "status | plan | progress | question | answer"
   kind: String!
@@ -527,7 +527,7 @@ type TaskLogEntry {
   "user | agent | system"
   actorType: String!
   userId: Int
-  workerId: Int
+  workerId: ID
   createdAt: String!
 }
 
@@ -537,16 +537,16 @@ type TaskPage {
 }
 
 input TaskFilterInput {
-  projectId: Int
+  projectId: ID
   status: [String!]
   type: [String!]
-  workerId: Int
+  workerId: ID
   limit: Int
   offset: Int
 }
 
 type TaskProject {
-  id: Int!
+  id: ID!
   name: String!
   description: String
   agentPrompt: String
@@ -554,7 +554,7 @@ type TaskProject {
 }
 
 type TaskTopic {
-  id: Int!
+  id: ID!
   name: String!
   prompt: String
   expectedOutput: String
@@ -588,30 +588,30 @@ type TaskContext {
 input CreateTaskInput {
   "Account id → variant format (post, short, video, story, video_note) the human wants there."
   variantFormats: JSON
-  projectId: Int!
+  projectId: ID!
   type: String
   title: String
   instructions: String
-  accountIds: [Int!]
+  accountIds: [ID!]
   "The post type the platforms came from; stored in payload.postType for the agent."
-  postTypeId: Int
+  postTypeId: ID
   "generate: which of accountIds is made first (null = the first one); the others wait (payload.prototype)."
-  prototypeAccountId: Int
-  topicId: Int
+  prototypeAccountId: ID
+  topicId: ID
   formats: [String!]
   "When the task may be taken (default now)."
   runAt: String
   "Desired publish time («Когда опубликовать»); null = as soon as possible. Stored in payload.publishAt."
   publishAt: String
-  assignedWorkerId: Int
-  publicationId: Int
-  variantId: Int
+  assignedWorkerId: ID
+  publicationId: ID
+  variantId: ID
   "Reference links; stored in payload.references."
   references: [String!]
   "Reference media (uploaded via POST /api/media/upload); stored in payload.referenceMediaIds."
-  referenceMediaIds: [Int!]
+  referenceMediaIds: [ID!]
   "Chunks to attach on top of the auto ones (generate / update_listing); the task pins their current versions."
-  chunkIds: [Int!]
+  chunkIds: [ID!]
   "chunkId → what to do with that chunk in this task."
   chunkNotes: JSON
 }
@@ -619,17 +619,17 @@ input CreateTaskInput {
 # ---- content: publications, variants, revisions, journal --------------------------------------
 
 type Revision {
-  id: Int!
-  variantId: Int!
+  id: ID!
+  variantId: ID!
   number: Int!
   content: String!
   title: String
-  mediaIds: [Int!]!
+  mediaIds: [ID!]!
   media: [Media!]!
   "user | agent | system"
   authorType: String!
   authorUserId: Int
-  authorWorkerId: Int
+  authorWorkerId: ID
   note: String
   "Video edit data from the agent: {scenes: [{start, end, label}], subtitles: [{start, end, text}]} (seconds)."
   video: JSON
@@ -637,9 +637,9 @@ type Revision {
 }
 
 type ReviewEvent {
-  id: Int!
-  variantId: Int!
-  revisionId: Int
+  id: ID!
+  variantId: ID!
+  revisionId: ID
   "created | revision_added | submitted | approved | changes_requested | rejected | approval_revoked | redo_requested | publish_started | published | publish_failed | manual_published | reassigned | cancelled | commented | generation_started | publish_returned | generation_returned | scheduled | unschedule_requested"
   action: String!
   fromStatus: String
@@ -647,43 +647,43 @@ type ReviewEvent {
   comment: String
   actorType: String!
   userId: Int
-  workerId: Int
-  taskId: Int
+  workerId: ID
+  taskId: ID
   data: JSON
   createdAt: String!
 }
 
 type PublicationInfo {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   name: String!
-  topicId: Int
+  topicId: ID
   scheduledAt: String
 }
 
 "The post for one platform; approved and published on its own."
 type Variant {
-  id: Int!
-  publicationId: Int!
+  id: ID!
+  publicationId: ID!
   publication: PublicationInfo!
-  accountId: Int
+  accountId: ID
   account: Account
   "draft | generating | pending_review | changes_requested | approved | rejected | publishing | scheduled | published | failed | cancelled"
   status: String!
   content: String!
-  mediaIds: [Int!]!
+  mediaIds: [ID!]!
   media: [Media!]!
   scheduledAt: String
   "scheduledAt, else the publication's scheduledAt."
   effectiveScheduledAt: String
-  currentRevisionId: Int
+  currentRevisionId: ID
   currentRevisionNumber: Int
   currentRevision: Revision
-  approvedRevisionId: Int
+  approvedRevisionId: ID
   approvedAt: String
   approvedByUserId: Int
   externalUrl: String
-  screenshotMediaId: Int
+  screenshotMediaId: ID
   screenshotUrl: String
   publishedAt: String
   "status scheduled: when it goes out — queued by the agent on the platform's own delayed posting, or in OpenPost's sender."
@@ -694,7 +694,7 @@ type Variant {
   format: String!
   errorReason: String
   needsHuman: Boolean!
-  openTaskId: Int
+  openTaskId: ID
   "When the variant last entered pending_review (queue waiting time)."
   waitingSince: String
   "Oldest first."
@@ -716,19 +716,19 @@ type VariantPage {
 
 input VariantFilterInput {
   "Omit for all accessible projects."
-  projectId: Int
+  projectId: ID
   status: [String!]
-  accountId: Int
+  accountId: ID
   needsHuman: Boolean
   limit: Int
   offset: Int
 }
 
 type Publication {
-  id: Int!
-  projectId: Int!
+  id: ID!
+  projectId: ID!
   name: String!
-  topicId: Int
+  topicId: ID
   topic: Topic
   scheduledAt: String
   "draft | in_progress | approved (all live variants approved/publishing/scheduled) | partially_published | published | needs_help | rejected"
@@ -739,10 +739,10 @@ type Publication {
 }
 
 type PublicationPrototype {
-  accountId: Int!
+  accountId: ID!
   approved: Boolean!
-  waitingAccountIds: [Int!]!
-  queuedAccountIds: [Int!]!
+  waitingAccountIds: [ID!]!
+  queuedAccountIds: [ID!]!
 }
 
 type PublicationPage {
@@ -751,8 +751,8 @@ type PublicationPage {
 }
 
 input ReviewQueueFilterInput {
-  accountId: Int
-  topicId: Int
+  accountId: ID
+  topicId: ID
   limit: Int
   offset: Int
 }
@@ -775,20 +775,20 @@ type SaveRevisionResult {
 }
 
 input PublicationVariantInput {
-  accountId: Int!
+  accountId: ID!
   "post | short | video | story | video_note; omit for the platform's default. A format the platform lacks → VALIDATION."
   format: String
   scheduledAt: String
   content: String!
   title: String
-  mediaIds: [Int!]
+  mediaIds: [ID!]
 }
 
 "Manual post. submit=true → variants go to pending_review, else draft."
 input CreatePublicationInput {
-  projectId: Int!
+  projectId: ID!
   name: String!
-  topicId: Int
+  topicId: ID
   scheduledAt: String
   submit: Boolean
   variants: [PublicationVariantInput!]!
@@ -797,9 +797,9 @@ input CreatePublicationInput {
 # ---- media ------------------------------------------------------------------------------------
 
 type Media {
-  id: Int!
-  projectId: Int!
-  variantId: Int
+  id: ID!
+  projectId: ID!
+  variantId: ID
   name: String!
   "image | video | audio | other"
   kind: String!
@@ -869,45 +869,45 @@ type VideoNoteMessage {
   "user | agent | system"
   actorType: String!
   userId: Int
-  workerId: Int
+  workerId: ID
   text: String!
   "done | declined | reopened when the message changed the status"
   status: String
-  revisionId: Int
+  revisionId: ID
   at: String!
 }
 
 type NoteAudience {
-  variantId: Int!
-  accountId: Int
+  variantId: ID!
+  accountId: ID
   accountName: String!
   socialNetwork: String
 }
 
 "A review note on a variant's media: timecoded on a video, or a spot / area on a picture (cover): what to change, or a text / image / audio insert."
 type VideoNote {
-  id: Int!
+  id: ID!
   "video | image — what the note is placed on (image notes have no time)."
   mediaKind: String
   "The variant the edit was placed on."
-  variantId: Int!
-  publicationId: Int
+  variantId: ID!
+  publicationId: ID
   "true: for every platform of the publication with this video; false: only for variantId."
   shared: Boolean!
   "Platforms the edit applies to."
   audience: [NoteAudience!]!
   "The revision the note was placed on."
-  revisionId: Int
+  revisionId: ID
   revisionNumber: Int
   "The video or picture of that revision."
-  mediaId: Int
+  mediaId: ID
   "comment | text | image | audio | chunk"
   kind: String!
   startSec: Float!
   "null = a point in time"
   endSec: Float
   text: String
-  assetMediaId: Int
+  assetMediaId: ID
   asset: Media
   "kind chunk: the chunk to use (props.chunkId); null if it was deleted."
   chunk: NoteChunk
@@ -917,14 +917,14 @@ type VideoNote {
   status: String!
   "The agent's latest answer."
   reply: String
-  resolvedRevisionId: Int
+  resolvedRevisionId: ID
   "Where the moment is in the new revision, when the edit shifted it."
   newStartSec: Float
   newEndSec: Float
   thread: [VideoNoteMessage!]!
   authorType: String!
   authorUserId: Int
-  authorWorkerId: Int
+  authorWorkerId: ID
   frameUrl: String
   endFrameUrl: String
   createdAt: String!
@@ -932,7 +932,7 @@ type VideoNote {
 }
 
 type NoteChunk {
-  id: Int!
+  id: ID!
   name: String!
   kind: String!
 }
@@ -943,9 +943,9 @@ input VideoNoteInput {
   startSec: Float
   endSec: Float
   text: String
-  assetMediaId: Int
+  assetMediaId: ID
   "Video or picture of the current revision (default: its first video, else its first picture). Picture notes ignore startSec/endSec."
-  mediaId: Int
+  mediaId: ID
   props: JSON
   "For all platforms with this video (default for new edits) or only for this one."
   shared: Boolean
@@ -968,14 +968,14 @@ type MediaUploadInfo {
 # ---- workers (агенты) -------------------------------------------------------------------------
 
 type Worker {
-  id: Int!
+  id: ID!
   name: String!
   "First characters of the key, for display."
   keyPrefix: String!
   "active | paused | revoked"
   status: String!
   "Empty = all of the owner's projects."
-  allowedProjectIds: [Int!]!
+  allowedProjectIds: [ID!]!
   lastSeenAt: String
   "online (seen in the last 5 min) | offline | never"
   connection: String!
@@ -998,21 +998,21 @@ type IssuedWorkerKey {
 
 type Notification {
   "ReviewEvent id (review kinds) or task log id (task kinds); unique only with the source — use key."
-  id: Int!
+  id: ID!
   "Unique: review:<id> | task:<id>."
   key: String!
   "submitted | publish_failed | published | manual_published | task_failed (an agent task failed) | task_error (the agent reported it could not do something) | task_question (the agent asks a human)"
   kind: String!
   createdAt: String!
-  projectId: Int!
+  projectId: ID!
   "Null for a task not tied to a post."
-  publicationId: Int
+  publicationId: ID
   publicationName: String
-  variantId: Int
+  variantId: ID
   "Task kinds: the task."
-  taskId: Int
+  taskId: ID
   taskTitle: String
-  accountId: Int
+  accountId: ID
   accountName: String
   socialNetwork: String
   comment: String
@@ -1022,151 +1022,151 @@ type Notification {
 extend type Query {
   "Accessible projects with counters (admin: all)."
   projects: [Project!]!
-  project(id: Int!): Project
+  project(id: ID!): Project
 
-  accounts(projectId: Int!, category: String): [Account!]!
+  accounts(projectId: ID!, category: String): [Account!]!
   "Accounts grouped by category: listing, social, blog, community (always four groups)."
-  accountGroups(projectId: Int!): [AccountGroup!]!
-  account(id: Int!): Account
+  accountGroups(projectId: ID!): [AccountGroup!]!
+  account(id: ID!): Account
 
-  topics(projectId: Int!): [Topic!]!
-  audiences(projectId: Int!): [Audience!]!
-  postTypes(projectId: Int!): [PostType!]!
-  chunks(projectId: Int!, includeInactive: Boolean): [Chunk!]!
-  chunk(id: Int!): Chunk
+  topics(projectId: ID!): [Topic!]!
+  audiences(projectId: ID!): [Audience!]!
+  postTypes(projectId: ID!): [PostType!]!
+  chunks(projectId: ID!, includeInactive: Boolean): [Chunk!]!
+  chunk(id: ID!): Chunk
   "Which chunks a new task with these settings would get."
-  chunkPreview(projectId: Int!, accountIds: [Int!], topicId: Int, postTypeId: Int, chunkIds: [Int!]): [TaskChunk!]!
+  chunkPreview(projectId: ID!, accountIds: [ID!], topicId: ID, postTypeId: ID, chunkIds: [ID!]): [TaskChunk!]!
 
-  contentPlans(projectId: Int!): [ContentPlan!]!
-  contentPlan(id: Int!): ContentPlan
+  contentPlans(projectId: ID!): [ContentPlan!]!
+  contentPlan(id: ID!): ContentPlan
   "Live hint for the plan form: give cron or schedule."
-  previewCron(projectId: Int!, cron: String, schedule: PlanScheduleInput, count: Int = 3): CronPreview!
+  previewCron(projectId: ID!, cron: String, schedule: PlanScheduleInput, count: Int = 3): CronPreview!
 
   tasks(filter: TaskFilterInput): TaskPage!
-  task(id: Int!): TaskContext!
+  task(id: ID!): TaskContext!
   "Questions of the agent (default: open ones) across accessible projects."
-  taskQuestions(projectId: Int, status: [String!]): [TaskQuestion!]!
+  taskQuestions(projectId: ID, status: [String!]): [TaskQuestion!]!
 
   "Variants waiting for a decision, grouped by publication."
-  reviewQueue(projectId: Int!, filter: ReviewQueueFilterInput): ReviewQueue!
-  publication(id: Int!): Publication!
+  reviewQueue(projectId: ID!, filter: ReviewQueueFilterInput): ReviewQueue!
+  publication(id: ID!): Publication!
   "Publications of a project, newest first (content board)."
-  publications(projectId: Int!, limit: Int, offset: Int): PublicationPage!
-  variant(id: Int!): Variant!
+  publications(projectId: ID!, limit: Int, offset: Int): PublicationPage!
+  variant(id: ID!): Variant!
   "Results registry (публикация × площадка)."
   variants(filter: VariantFilterInput): VariantPage!
   "Variants whose effective scheduledAt, publishedAt or (status scheduled) platformScheduledAt falls in [from, to)."
-  calendar(projectId: Int!, from: String!, to: String!, accountId: Int, status: [String!]): [Variant!]!
+  calendar(projectId: ID!, from: String!, to: String!, accountId: ID, status: [String!]): [Variant!]!
 
-  media(projectId: Int!, kind: String, limit: Int, offset: Int): MediaPage!
+  media(projectId: ID!, kind: String, limit: Int, offset: Int): MediaPage!
   "One file by id (a link to it may point past the first page of the library)."
-  mediaItem(id: Int!): Media!
-  mediaUploadInfo(projectId: Int!): MediaUploadInfo!
-  videoNotes(variantId: Int!): [VideoNote!]!
+  mediaItem(id: ID!): Media!
+  mediaUploadInfo(projectId: ID!): MediaUploadInfo!
+  videoNotes(variantId: ID!): [VideoNote!]!
 
   "The user's workers (admin: all)."
   workers: [Worker!]!
 
   "Checks the stored sender credentials of a publishMode=openpost account against the platform."
-  checkSender(accountId: Int!): SenderCheck!
+  checkSender(accountId: ID!): SenderCheck!
   "Content vs format and, for publishMode=openpost, the bot's rights for this format (calls the Telegram API)."
-  publishReadiness(variantId: Int!): PublishReadiness!
+  publishReadiness(variantId: ID!): PublishReadiness!
 
   "Latest submitted / publish_failed / published events across accessible projects, newest first."
-  notifications(limit: Int = 30, since: String, projectId: Int, kinds: [String!]): [Notification!]!
+  notifications(limit: Int = 30, since: String, projectId: ID, kinds: [String!]): [Notification!]!
 }
 
 extend type Mutation {
   createProject(input: ProjectInput!): Project!
-  updateProject(id: Int!, input: ProjectInput!): Project!
+  updateProject(id: ID!, input: ProjectInput!): Project!
   "Deletes the project and everything in it."
-  deleteProject(id: Int!): Boolean!
+  deleteProject(id: ID!): Boolean!
 
-  createAccount(projectId: Int!, input: AccountInput!): Account!
-  updateAccount(id: Int!, input: AccountInput!): Account!
-  deleteAccount(id: Int!): Boolean!
+  createAccount(projectId: ID!, input: AccountInput!): Account!
+  updateAccount(id: ID!, input: AccountInput!): Account!
+  deleteAccount(id: ID!): Boolean!
   "Telegram account: checks the bot (getMe + getChat + admin rights) and stores {botToken, chatId} only when the check passes."
-  setTelegramSender(accountId: Int!, botToken: String!, chatId: String!): SenderCheck!
+  setTelegramSender(accountId: ID!, botToken: String!, chatId: String!): SenderCheck!
   "Telegram stories: stores the bot's business connection (given, or the latest one from getUpdates) when it may manage stories. businessConnectionId empty → clears it."
-  setTelegramStories(accountId: Int!, businessConnectionId: String, clear: Boolean): SenderCheck!
+  setTelegramStories(accountId: ID!, businessConnectionId: String, clear: Boolean): SenderCheck!
   "Removes the stored sender credentials (publishMode stays; sending fails until set again)."
-  clearSender(accountId: Int!): Account!
+  clearSender(accountId: ID!): Account!
 
-  createTopic(projectId: Int!, input: TopicInput!): Topic!
-  updateTopic(id: Int!, input: TopicInput!): Topic!
-  deleteTopic(id: Int!): Boolean!
+  createTopic(projectId: ID!, input: TopicInput!): Topic!
+  updateTopic(id: ID!, input: TopicInput!): Topic!
+  deleteTopic(id: ID!): Boolean!
 
-  createAudience(projectId: Int!, input: AudienceInput!): Audience!
-  updateAudience(id: Int!, input: AudienceInput!): Audience!
+  createAudience(projectId: ID!, input: AudienceInput!): Audience!
+  updateAudience(id: ID!, input: AudienceInput!): Audience!
   "Its accounts stay, without an audience and without a language."
-  deleteAudience(id: Int!): Boolean!
+  deleteAudience(id: ID!): Boolean!
 
   "Needs text or mediaIds (version 1)."
-  createChunk(projectId: Int!, input: ChunkInput!): Chunk!
+  createChunk(projectId: ID!, input: ChunkInput!): Chunk!
   "Content fields given → a new version (becomes current); the rest changes the chunk itself."
-  updateChunk(id: Int!, input: ChunkInput!): Chunk!
+  updateChunk(id: ID!, input: ChunkInput!): Chunk!
   "Make an existing version current again."
-  setChunkVersion(id: Int!, version: Int!): Chunk!
+  setChunkVersion(id: ID!, version: Int!): Chunk!
   "Deletes the chunk and its versions (files stay in Медиа)."
-  deleteChunk(id: Int!): Boolean!
+  deleteChunk(id: ID!): Boolean!
 
-  createPostType(projectId: Int!, input: PostTypeInput!): PostType!
-  updatePostType(id: Int!, input: PostTypeInput!): PostType!
+  createPostType(projectId: ID!, input: PostTypeInput!): PostType!
+  updatePostType(id: ID!, input: PostTypeInput!): PostType!
   "Plans bound to the type keep their current platforms (copied into accountIds)."
-  deletePostType(id: Int!): Boolean!
+  deletePostType(id: ID!): Boolean!
 
-  createContentPlan(projectId: Int!, input: ContentPlanInput!): ContentPlan!
-  updateContentPlan(id: Int!, input: ContentPlanInput!): ContentPlan!
-  deleteContentPlan(id: Int!): Boolean!
-  runPlanNow(id: Int!): PlanRunResult!
+  createContentPlan(projectId: ID!, input: ContentPlanInput!): ContentPlan!
+  updateContentPlan(id: ID!, input: ContentPlanInput!): ContentPlan!
+  deleteContentPlan(id: ID!): Boolean!
+  runPlanNow(id: ID!): PlanRunResult!
 
   createTask(input: CreateTaskInput!): Task!
   "After the prototype is approved: a task for some of its waiting platforms."
-  continuePrototype(publicationId: Int!, accountIds: [Int!]!): Task!
-  cancelTask(id: Int!): Task!
+  continuePrototype(publicationId: ID!, accountIds: [ID!]!): Task!
+  cancelTask(id: ID!): Task!
   "workerId null = anyone may take it."
-  reassignTask(id: Int!, workerId: Int): Task!
-  completeTask(id: Int!, result: JSON): Task!
+  reassignTask(id: ID!, workerId: ID): Task!
+  completeTask(id: ID!, result: JSON): Task!
   "Answer the agent's question: chosen option labels and / or text."
-  answerTaskQuestion(id: Int!, selected: [String!], text: String): TaskQuestion!
+  answerTaskQuestion(id: ID!, selected: [String!], text: String): TaskQuestion!
 
-  approveVariant(variantId: Int!, expectedRevisionId: Int!, comment: String): Variant!
+  approveVariant(variantId: ID!, expectedRevisionId: ID!, comment: String): Variant!
   "comment is optional when the variant has open video notes or chunks: they go to the agent with the task. chunks: chunks to use in the rework, each with what to do with it."
-  requestChanges(variantId: Int!, comment: String, chunks: [ChunkRequestInput!]): Variant!
+  requestChanges(variantId: ID!, comment: String, chunks: [ChunkRequestInput!]): Variant!
   "redo=true → a new generate task for this platform («Сделать заново»)."
-  rejectVariant(variantId: Int!, comment: String, redo: Boolean): Variant!
-  revokeApproval(variantId: Int!, comment: String): Variant!
+  rejectVariant(variantId: ID!, comment: String, redo: Boolean): Variant!
+  revokeApproval(variantId: ID!, comment: String): Variant!
   "«Отправить на согласование» (draft/changes_requested → pending_review)."
-  submitVariant(variantId: Int!, comment: String): Variant!
+  submitVariant(variantId: ID!, comment: String): Variant!
   "«Сохранить» (approve=false) / «Сохранить и утвердить» (approve=true): a new revision by the user, then approval of exactly that revision."
-  saveVariantRevision(variantId: Int!, content: String!, title: String, mediaIds: [Int!], note: String, approve: Boolean): SaveRevisionResult!
-  addVariantComment(variantId: Int!, comment: String!): ReviewEvent!
+  saveVariantRevision(variantId: ID!, content: String!, title: String, mediaIds: [ID!], note: String, approve: Boolean): SaveRevisionResult!
+  addVariantComment(variantId: ID!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
-  addVariant(publicationId: Int!, accountId: Int!, content: String!, title: String, mediaIds: [Int!], submit: Boolean, format: String): Variant!
+  addVariant(publicationId: ID!, accountId: ID!, content: String!, title: String, mediaIds: [ID!], submit: Boolean, format: String): Variant!
   "post | short | video | story | video_note. Only before approval (draft, generating, pending_review, changes_requested); else CONFLICT."
-  setVariantFormat(variantId: Int!, format: String!): Variant!
-  setVariantSchedule(variantId: Int!, scheduledAt: String): Variant!
+  setVariantFormat(variantId: ID!, format: String!): Variant!
+  setVariantSchedule(variantId: ID!, scheduledAt: String): Variant!
 
   "«Повторить» / «Передать другому агенту» (workerId)."
-  retryPublish(variantId: Int!, workerId: Int): Variant!
+  retryPublish(variantId: ID!, workerId: ID): Variant!
   "«Опубликовал вручную»."
-  markPublishedManually(variantId: Int!, externalUrl: String!, screenshotMediaId: Int, publishedAt: String): Variant!
-  cancelVariant(variantId: Int!, comment: String): Variant!
+  markPublishedManually(variantId: ID!, externalUrl: String!, screenshotMediaId: ID, publishedAt: String): Variant!
+  cancelVariant(variantId: ID!, comment: String): Variant!
 
-  deleteMedia(id: Int!): Boolean!
+  deleteMedia(id: ID!): Boolean!
 
   "Video review (human): place / change / delete an open note."
-  addVideoNote(variantId: Int!, input: VideoNoteInput!): VideoNote!
-  updateVideoNote(id: Int!, input: VideoNoteInput!): VideoNote!
-  deleteVideoNote(id: Int!): Boolean!
+  addVideoNote(variantId: ID!, input: VideoNoteInput!): VideoNote!
+  updateVideoNote(id: ID!, input: VideoNoteInput!): VideoNote!
+  deleteVideoNote(id: ID!): Boolean!
   "Close a note yourself: done | declined."
-  resolveVideoNote(id: Int!, status: String!, reply: String): VideoNote!
-  reopenVideoNote(id: Int!, comment: String): VideoNote!
-  replyVideoNote(id: Int!, text: String!): VideoNote!
+  resolveVideoNote(id: ID!, status: String!, reply: String): VideoNote!
+  reopenVideoNote(id: ID!, comment: String): VideoNote!
+  replyVideoNote(id: ID!, text: String!): VideoNote!
 
-  issueWorkerKey(name: String!, allowedProjectIds: [Int!]): IssuedWorkerKey!
-  rotateWorkerKey(id: Int!): IssuedWorkerKey!
-  setWorkerStatus(id: Int!, status: String!): Worker!
+  issueWorkerKey(name: String!, allowedProjectIds: [ID!]): IssuedWorkerKey!
+  rotateWorkerKey(id: ID!): IssuedWorkerKey!
+  setWorkerStatus(id: ID!, status: String!): Worker!
 }
 `;
 

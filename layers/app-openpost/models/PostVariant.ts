@@ -1,6 +1,6 @@
+import { newId } from "./ids.js";
 import { AdminizerField, AdminizerModel } from "@nodeknit/app-adminizer";
 import {
-  AutoIncrement,
   BelongsTo,
   Column,
   DataType,
@@ -27,21 +27,21 @@ import { PublicationModel } from "./Publication.js";
   underscored: true,
 })
 export class PostVariantModel extends Model {
-  @AdminizerField({ title: "ID", type: "integer", views: { add: false, edit: false } })
+  @AdminizerField({ title: "ID", type: "string", views: { add: false, edit: false } })
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => PublicationModel)
-  @AdminizerField({ title: "Publication ID", type: "integer", required: true })
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "publication_id" })
-  declare publicationId: number;
+  @AdminizerField({ title: "Publication ID", type: "string", required: true })
+  @Column({ type: DataType.UUID, allowNull: false, field: "publication_id" })
+  declare publicationId: string;
 
   @ForeignKey(() => AccountModel)
-  @AdminizerField({ title: "Account ID", type: "integer" })
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "account_id" })
-  declare accountId: number | null;
+  @AdminizerField({ title: "Account ID", type: "string" })
+  @Column({ type: DataType.UUID, allowNull: true, field: "account_id" })
+  declare accountId: string | null;
 
   @AdminizerField({ title: "Content", type: "longtext", required: true })
   @Column({ type: DataType.TEXT, allowNull: false })
@@ -71,12 +71,12 @@ export class PostVariantModel extends Model {
   declare format: VariantFormat;
 
   /** Latest revision; `content`/`mediaIds` mirror it. */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "current_revision_id" })
-  declare currentRevisionId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "current_revision_id" })
+  declare currentRevisionId: string | null;
 
   /** The revision a human approved. A newer revision resets the approval. */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "approved_revision_id" })
-  declare approvedRevisionId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "approved_revision_id" })
+  declare approvedRevisionId: string | null;
 
   @Column({ type: DataType.INTEGER, allowNull: true, field: "approved_by_user_id" })
   declare approvedByUserId: number | null;
@@ -87,14 +87,14 @@ export class PostVariantModel extends Model {
   /** Media attached to the current revision, in order (MediaFile ids). */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "media_ids" })
-  declare mediaIds: number[];
+  declare mediaIds: string[];
 
   @AdminizerField({ title: "External URL", type: "string" })
   @Column({ type: DataType.TEXT, allowNull: true, field: "external_url" })
   declare externalUrl: string | null;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "screenshot_media_id" })
-  declare screenshotMediaId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "screenshot_media_id" })
+  declare screenshotMediaId: string | null;
 
   @Column({ type: DataType.DATE, allowNull: true, field: "published_at" })
   declare publishedAt: Date | null;

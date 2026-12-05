@@ -17,7 +17,7 @@ import * as React from "react";
 export interface LiveSignal {
   /** Entities that changed (e.g. "task", "variant"); empty = «refetch everything» (reconnect, focus). */
   entities: string[];
-  projectIds: Array<number | null>;
+  projectIds: Array<string | null>;
 }
 
 /** connecting: first connect; online: stream open; offline: lost, waiting for the server. */

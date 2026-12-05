@@ -212,7 +212,7 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     );
     ids.project = createProject.id;
 
-    const account = `mutation($projectId: Int!, $input: AccountInput!) { createAccount(projectId: $projectId, input: $input) { id socialNetwork category } }`;
+    const account = `mutation($projectId: ID!, $input: AccountInput!) { createAccount(projectId: $projectId, input: $input) { id socialNetwork category } }`;
     const vk = await gql(account, { projectId: ids.project, input: { name: "VK кофейни", socialNetwork: "vk", url: "https://vk.com/e2e" } });
     const dzen = await gql(account, { projectId: ids.project, input: { name: "Дзен кофейни", socialNetwork: "dzen", url: "https://dzen.ru/e2e" } });
     ids.vk = vk.createAccount.id;
@@ -220,13 +220,13 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     expect(dzen.createAccount.category).toBe("blog");
 
     const { createTopic } = await gql(
-      `mutation($projectId: Int!, $input: TopicInput!) { createTopic(projectId: $projectId, input: $input) { id } }`,
+      `mutation($projectId: ID!, $input: TopicInput!) { createTopic(projectId: $projectId, input: $input) { id } }`,
       { projectId: ids.project, input: { name: "Новинки меню", prompt: "Расскажи о новинке", formats: ["text", "image"] } },
     );
     ids.topic = createTopic.id;
 
     const { createContentPlan } = await gql(
-      `mutation($projectId: Int!, $input: ContentPlanInput!) {
+      `mutation($projectId: ID!, $input: ContentPlanInput!) {
          createContentPlan(projectId: $projectId, input: $input) { id cron accountIds nextRunAt }
        }`,
       {
@@ -245,7 +245,7 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     expect(createContentPlan.accountIds).toEqual([ids.vk, ids.dzen]);
 
     const { issueWorkerKey } = await gql(
-      `mutation($name: String!, $p: [Int!]) { issueWorkerKey(name: $name, allowedProjectIds: $p) { key header mcpUrl worker { id status } } }`,
+      `mutation($name: String!, $p: [ID!]) { issueWorkerKey(name: $name, allowedProjectIds: $p) { key header mcpUrl worker { id status } } }`,
       { name: "fake agent", p: [ids.project] },
     );
     workerKey = issueWorkerKey.key;
@@ -265,7 +265,7 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
   });
 
   it("runPlanNow creates a generate task; the agent makes the prototype, then the platform the user picks", async () => {
-    const { runPlanNow } = await gql(`mutation($id: Int!) { runPlanNow(id: $id) { planId taskId task { type status accountIds } } }`, {
+    const { runPlanNow } = await gql(`mutation($id: ID!) { runPlanNow(id: $id) { planId taskId task { type status accountIds } } }`, {
       id: ids.plan,
     });
     expect(runPlanNow.task).toMatchObject({ type: "generate", status: "pending" });
@@ -280,21 +280,21 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
 
     // The user approves the prototype and picks Dzen; then takes the approval back for the steps below.
     const prototypeId = step.outcome.variantIds[0];
-    const proto = await gql(`query($id: Int!) { variant(id: $id) { currentRevisionId } }`, { id: prototypeId });
-    await gql(`mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`, {
+    const proto = await gql(`query($id: ID!) { variant(id: $id) { currentRevisionId } }`, { id: prototypeId });
+    await gql(`mutation($v: ID!, $r: ID!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`, {
       v: prototypeId,
       r: proto.variant.currentRevisionId,
     });
-    const state = await gql(`query($id: Int!) { publication(id: $id) { prototype { approved waitingAccountIds } } }`, { id: ids.publication });
+    const state = await gql(`query($id: ID!) { publication(id: $id) { prototype { approved waitingAccountIds } } }`, { id: ids.publication });
     expect(state.publication.prototype).toEqual({ approved: true, waitingAccountIds: [ids.dzen] });
-    await gql(`mutation($p: Int!, $a: [Int!]!) { continuePrototype(publicationId: $p, accountIds: $a) { id } }`, {
+    await gql(`mutation($p: ID!, $a: [ID!]!) { continuePrototype(publicationId: $p, accountIds: $a) { id } }`, {
       p: ids.publication,
       a: [ids.dzen],
     });
     expect(((await agent.step(["generate"])) as StepResult).outcome.kind).toBe("generated");
-    await gql(`mutation($v: Int!) { revokeApproval(variantId: $v) { status } }`, { v: prototypeId });
+    await gql(`mutation($v: ID!) { revokeApproval(variantId: $v) { status } }`, { v: prototypeId });
 
-    const { publication } = await gql(`query($id: Int!) { publication(id: $id) { id rollup variants { ${VARIANT_FIELDS} } } }`, {
+    const { publication } = await gql(`query($id: ID!) { publication(id: $id) { id rollup variants { ${VARIANT_FIELDS} } } }`, {
       id: ids.publication,
     });
     expect(publication.variants).toHaveLength(2);
@@ -306,7 +306,7 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     ids.vkVariant = publication.variants.find((v: any) => v.accountId === ids.vk).id;
     ids.dzenVariant = publication.variants.find((v: any) => v.accountId === ids.dzen).id;
 
-    const { task } = await gql(`query($id: Int!) { task(id: $id) { task { status } } }`, { id: runPlanNow.taskId });
+    const { task } = await gql(`query($id: ID!) { task(id: $id) { task { status } } }`, { id: runPlanNow.taskId });
     expect(task.task.status).toBe("done");
   });
 
@@ -327,9 +327,9 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     });
     expect(call.status).toBe(404);
 
-    const variant = await gql(`query($id: Int!) { variant(id: $id) { currentRevisionId } }`, { id: ids.vkVariant });
+    const variant = await gql(`query($id: ID!) { variant(id: $id) { currentRevisionId } }`, { id: ids.vkVariant });
     const asAgent = await gqlRaw(
-      `mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`,
+      `mutation($v: ID!, $r: ID!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`,
       { v: ids.vkVariant, r: variant.variant.currentRevisionId },
       { Authorization: `Bearer ${workerKey}` },
     );
@@ -345,21 +345,21 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     expect(queryAdminKey.status).toBe(401);
 
     // Still waiting for a human.
-    const after = await gql(`query($id: Int!) { variant(id: $id) { status approvedRevisionId } }`, { id: ids.vkVariant });
+    const after = await gql(`query($id: ID!) { variant(id: $id) { status approvedRevisionId } }`, { id: ids.vkVariant });
     expect(after.variant).toEqual({ status: "pending_review", approvedRevisionId: null });
   });
 
   it("the user approves VK and requests changes on Dzen; the agent revises Dzen; the user approves it", async () => {
-    const vk = await gql(`query($id: Int!) { variant(id: $id) { currentRevisionId } }`, { id: ids.vkVariant });
+    const vk = await gql(`query($id: ID!) { variant(id: $id) { currentRevisionId } }`, { id: ids.vkVariant });
     const { approveVariant } = await gql(
-      `mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r, comment: "ок") { status approvedRevisionId } }`,
+      `mutation($v: ID!, $r: ID!) { approveVariant(variantId: $v, expectedRevisionId: $r, comment: "ок") { status approvedRevisionId } }`,
       { v: ids.vkVariant, r: vk.variant.currentRevisionId },
     );
     expect(approveVariant).toEqual({ status: "approved", approvedRevisionId: vk.variant.currentRevisionId });
 
     const feedback = "Добавьте цену и время работы";
     const { requestChanges } = await gql(
-      `mutation($v: Int!, $c: String!) { requestChanges(variantId: $v, comment: $c) { status openTaskId } }`,
+      `mutation($v: ID!, $c: String!) { requestChanges(variantId: $v, comment: $c) { status openTaskId } }`,
       { v: ids.dzenVariant, c: feedback },
     );
     expect(requestChanges.status).toBe("changes_requested");
@@ -371,18 +371,18 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     expect(revise.context.lastFeedback).toBe(feedback);
     expect(revise.outcome).toMatchObject({ kind: "revised", variantId: ids.dzenVariant, feedback });
 
-    const dzen = await gql(`query($id: Int!) { variant(id: $id) { status currentRevisionId currentRevisionNumber content } }`, {
+    const dzen = await gql(`query($id: ID!) { variant(id: $id) { status currentRevisionId currentRevisionNumber content } }`, {
       id: ids.dzenVariant,
     });
     expect(dzen.variant.status).toBe("pending_review");
     expect(dzen.variant.currentRevisionNumber).toBe(2);
     expect(dzen.variant.content).toContain(feedback);
 
-    const { task } = await gql(`query($id: Int!) { task(id: $id) { task { status } } }`, { id: revise.context.task.id });
+    const { task } = await gql(`query($id: ID!) { task(id: $id) { task { status } } }`, { id: revise.context.task.id });
     expect(task.task.status).toBe("done");
 
     const approved = await gql(
-      `mutation($v: Int!, $r: Int!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`,
+      `mutation($v: ID!, $r: ID!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status } }`,
       { v: ids.dzenVariant, r: dzen.variant.currentRevisionId },
     );
     expect(approved.approveVariant.status).toBe("approved");
@@ -409,7 +409,7 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     const dzen = variants.items.find((v: any) => v.id === ids.dzenVariant);
     expect(vk).toMatchObject({ status: "published", needsHuman: false });
     expect(vk.externalUrl).toMatch(/^https:\/\/example\.com\/vk\/posts\//);
-    expect(vk.screenshotMediaId).toBeTypeOf("number");
+    expect(vk.screenshotMediaId).toMatch(/^[0-9a-f-]{36}$/);
     expect(vk.screenshotUrl).toBe(`/media/${vk.screenshotMediaId}`);
     expect(vk.publishedAt).toBeTruthy();
     expect(dzen).toMatchObject({ status: "failed", needsHuman: true });
@@ -451,7 +451,7 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
 
   it("the user marks Dzen as published manually", async () => {
     const { markPublishedManually } = await gql(
-      `mutation($v: Int!, $u: String!) { markPublishedManually(variantId: $v, externalUrl: $u) { ${VARIANT_FIELDS} } }`,
+      `mutation($v: ID!, $u: String!) { markPublishedManually(variantId: $v, externalUrl: $u) { ${VARIANT_FIELDS} } }`,
       { v: ids.dzenVariant, u: "https://dzen.ru/a/e2e-manual" },
     );
     expect(markPublishedManually).toMatchObject({
@@ -461,7 +461,7 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     });
     expect(markPublishedManually.events.map((e: any) => e.action)).toContain("manual_published");
 
-    const { publication } = await gql(`query($id: Int!) { publication(id: $id) { rollup variants { status } } }`, {
+    const { publication } = await gql(`query($id: ID!) { publication(id: $id) { rollup variants { status } } }`, {
       id: ids.publication,
     });
     expect(publication.variants.map((v: any) => v.status)).toEqual(["published", "published"]);

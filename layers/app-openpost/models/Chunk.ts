@@ -1,4 +1,5 @@
-import { AutoIncrement, BelongsTo, Column, DataType, Default, ForeignKey, HasMany, Model, PrimaryKey, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, HasMany, Model, PrimaryKey, Table } from "sequelize-typescript";
 import { ProjectModel } from "./Project.js";
 import type { ChunkKind } from "./enums.js";
 
@@ -12,13 +13,13 @@ import type { ChunkKind } from "./enums.js";
 @Table({ tableName: "chunks", timestamps: true, underscored: true })
 export class ChunkModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ProjectModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "project_id" })
-  declare projectId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "project_id" })
+  declare projectId: string;
 
   @Column({ type: DataType.STRING(255), allowNull: false })
   declare name: string;
@@ -51,8 +52,8 @@ export class ChunkModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false })
   declare bindings: Record<string, unknown>;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "current_version_id" })
-  declare currentVersionId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "current_version_id" })
+  declare currentVersionId: string | null;
 
   @BelongsTo(() => ProjectModel, { foreignKey: "projectId", as: "project" })
   declare project?: ProjectModel;
@@ -68,13 +69,13 @@ export class ChunkModel extends Model {
 @Table({ tableName: "chunk_versions", timestamps: true, updatedAt: false, underscored: true })
 export class ChunkVersionModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => ChunkModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "chunk_id" })
-  declare chunkId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "chunk_id" })
+  declare chunkId: string;
 
   /** 1, 2, 3… within the chunk. */
   @Column({ type: DataType.INTEGER, allowNull: false })
@@ -91,7 +92,7 @@ export class ChunkVersionModel extends Model {
   /** Files of this version (media ids of the project), in order. */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "media_ids" })
-  declare mediaIds: number[];
+  declare mediaIds: string[];
 
   /** What changed against the previous version. */
   @Column({ type: DataType.TEXT, allowNull: true })
@@ -100,8 +101,8 @@ export class ChunkVersionModel extends Model {
   @Column({ type: DataType.BIGINT, allowNull: true, field: "created_by_user_id" })
   declare createdByUserId: number | null;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "created_by_worker_id" })
-  declare createdByWorkerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "created_by_worker_id" })
+  declare createdByWorkerId: string | null;
 
   @BelongsTo(() => ChunkModel, { foreignKey: "chunkId", as: "chunk" })
   declare chunk?: ChunkModel;

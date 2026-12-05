@@ -1,4 +1,5 @@
-import { AutoIncrement, BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import type { ActorType, VideoNoteKind, VideoNoteStatus } from "./enums.js";
 import { PostVariantModel } from "./PostVariant.js";
 
@@ -6,12 +7,12 @@ import { PostVariantModel } from "./PostVariant.js";
 export interface VideoNoteMessage {
   actorType: ActorType;
   userId: number | null;
-  workerId: number | null;
+  workerId: string | null;
   text: string;
   /** done / declined / reopened — set when the message changed the note's status. */
   status?: VideoNoteStatus | "reopened";
   /** Revision the message refers to (the agent's new revision on resolve). */
-  revisionId?: number | null;
+  revisionId?: string | null;
   at: string;
 }
 
@@ -23,17 +24,17 @@ export interface VideoNoteMessage {
 @Table({ tableName: "video_notes", timestamps: true, underscored: true })
 export class VideoNoteModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => PostVariantModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "variant_id" })
-  declare variantId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "variant_id" })
+  declare variantId: string;
 
   /** Publication of the variant (shared notes are looked up by it). */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "publication_id" })
-  declare publicationId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "publication_id" })
+  declare publicationId: string | null;
 
   /**
    * The edit applies to every variant of the publication that uses the same video (mediaId), not
@@ -44,12 +45,12 @@ export class VideoNoteModel extends Model {
   declare shared: boolean;
 
   /** The revision the human was looking at when they placed the note. */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "revision_id" })
-  declare revisionId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "revision_id" })
+  declare revisionId: string | null;
 
   /** Which video of the revision (when it has several). */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "media_id" })
-  declare mediaId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "media_id" })
+  declare mediaId: string | null;
 
   @Column({ type: DataType.STRING(16), allowNull: false })
   declare kind: VideoNoteKind;
@@ -66,8 +67,8 @@ export class VideoNoteModel extends Model {
   declare text: string | null;
 
   /** Image / audio file of the insert (media library). */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "asset_media_id" })
-  declare assetMediaId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "asset_media_id" })
+  declare assetMediaId: string | null;
 
   /** Position and style: {x, y, w, fontSize, color, background, bold, fullFrame, volume, audioMode, duckDb}. */
   @Default({})
@@ -79,8 +80,8 @@ export class VideoNoteModel extends Model {
   declare status: VideoNoteStatus;
 
   /** Revision in which the agent (or a human) closed the note. */
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "resolved_revision_id" })
-  declare resolvedRevisionId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "resolved_revision_id" })
+  declare resolvedRevisionId: string | null;
 
   /** Where this moment is in the new revision when the edit shifted the timeline. */
   @Column({ type: DataType.DOUBLE, allowNull: true, field: "new_start_sec" })
@@ -99,8 +100,8 @@ export class VideoNoteModel extends Model {
   @Column({ type: DataType.INTEGER, allowNull: true, field: "author_user_id" })
   declare authorUserId: number | null;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "author_worker_id" })
-  declare authorWorkerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "author_worker_id" })
+  declare authorWorkerId: string | null;
 
   @BelongsTo(() => PostVariantModel, { foreignKey: "variantId", as: "variant" })
   declare variant?: PostVariantModel;

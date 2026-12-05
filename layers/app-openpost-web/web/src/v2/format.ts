@@ -74,3 +74,6 @@ export function colorFromString(value: string): string {
   for (let i = 0; i < value.length; i++) hash = (hash * 31 + value.charCodeAt(i)) | 0;
   return `hsl(${Math.abs(hash) % 360} 55% 45%)`;
 }
+
+/** A uuid as a label: its last six characters (the start is the creation time, alike for neighbours). */
+export const shortId = (id: string | number | null | undefined): string => String(id ?? "").slice(-6);

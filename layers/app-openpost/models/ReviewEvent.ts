@@ -1,4 +1,5 @@
-import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import type { ActorType, ReviewAction, VariantStatus } from "./enums.js";
 import { PostVariantModel } from "./PostVariant.js";
 
@@ -6,16 +7,16 @@ import { PostVariantModel } from "./PostVariant.js";
 @Table({ tableName: "review_events", timestamps: true, updatedAt: false, underscored: true })
 export class ReviewEventModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   @ForeignKey(() => PostVariantModel)
-  @Column({ type: DataType.BIGINT, allowNull: false, field: "variant_id" })
-  declare variantId: number;
+  @Column({ type: DataType.UUID, allowNull: false, field: "variant_id" })
+  declare variantId: string;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "revision_id" })
-  declare revisionId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "revision_id" })
+  declare revisionId: string | null;
 
   @Column({ type: DataType.STRING(32), allowNull: false })
   declare action: ReviewAction;
@@ -35,11 +36,11 @@ export class ReviewEventModel extends Model {
   @Column({ type: DataType.INTEGER, allowNull: true, field: "user_id" })
   declare userId: number | null;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "worker_id" })
-  declare workerId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "worker_id" })
+  declare workerId: string | null;
 
-  @Column({ type: DataType.BIGINT, allowNull: true, field: "task_id" })
-  declare taskId: number | null;
+  @Column({ type: DataType.UUID, allowNull: true, field: "task_id" })
+  declare taskId: string | null;
 
   @Default({})
   @Column({ type: DataType.JSON, allowNull: false })

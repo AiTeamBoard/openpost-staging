@@ -21,57 +21,57 @@ import { pathToFileURL } from "node:url";
 // ---- shapes returned by the MCP tools (subset the agent reads) ----------------------------
 
 export interface AgentTask {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   type: "generate" | "revise" | "publish" | "update_listing" | "verify" | "unschedule" | string;
   status: string;
   title: string;
   instructions: string | null;
   payload?: Record<string, unknown>;
-  publicationId: number | null;
-  variantId: number | null;
-  accountIds: number[];
+  publicationId: string | null;
+  variantId: string | null;
+  accountIds: string[];
   lockedUntil: string | null;
 }
 
 export interface AgentVariant {
-  id: number;
-  publicationId: number;
-  accountId: number | null;
+  id: string;
+  publicationId: string;
+  accountId: string | null;
   status: string;
   content: string;
-  mediaIds: number[];
+  mediaIds: string[];
   scheduledAt?: string | null;
   platformScheduledAt?: string | null;
   externalUrl?: string | null;
 }
 
 export interface AgentRevision {
-  id: number;
+  id: string;
   number: number;
   content: string;
   title: string | null;
-  mediaIds: number[];
+  mediaIds: string[];
 }
 
 export interface AgentTaskContext {
   task: AgentTask;
-  project: { id: number; name: string; agentPrompt: string | null; timezone: string };
-  topic: { id: number; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
-  accounts: Array<{ id: number; name: string; socialNetwork: string; category: string; url: string | null; postingDescription: string | null }>;
+  project: { id: string; name: string; agentPrompt: string | null; timezone: string };
+  topic: { id: string; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
+  accounts: Array<{ id: string; name: string; socialNetwork: string; category: string; url: string | null; postingDescription: string | null }>;
   variant: AgentVariant | null;
   currentRevision: AgentRevision | null;
   lastFeedback: string | null;
 }
 
 export type StepOutcome =
-  | { kind: "generated"; publicationId: number; variantIds: number[]; mediaIds: number[] }
-  | { kind: "revised"; variantId: number; revisionId: number; feedback: string | null }
-  | { kind: "published"; variantId: number; externalUrl: string; screenshotMediaId: number }
-  | { kind: "publish_failed"; variantId: number; reason: string }
-  | { kind: "scheduled"; variantId: number; scheduledFor: string; externalUrl: string }
-  | { kind: "verified"; variantId: number; externalUrl: string }
-  | { kind: "unscheduled"; variantId: number | null }
+  | { kind: "generated"; publicationId: string; variantIds: string[]; mediaIds: string[] }
+  | { kind: "revised"; variantId: string; revisionId: string; feedback: string | null }
+  | { kind: "published"; variantId: string; externalUrl: string; screenshotMediaId: string }
+  | { kind: "publish_failed"; variantId: string; reason: string }
+  | { kind: "scheduled"; variantId: string; scheduledFor: string; externalUrl: string }
+  | { kind: "verified"; variantId: string; externalUrl: string }
+  | { kind: "unscheduled"; variantId: string | null }
   | { kind: "released"; reason: string };
 
 export interface StepResult {
@@ -96,7 +96,7 @@ export interface FakeAgentOptions {
   /** Heartbeat interval while working, ms (default 60 s). One heartbeat is always sent when work starts. */
   heartbeatMs?: number;
   /** Only claim tasks of this project. */
-  projectId?: number;
+  projectId?: string;
   log?: (message: string) => void;
 }
 
@@ -184,8 +184,8 @@ export class FakeAgent {
   // ---- media ------------------------------------------------------------------------------
 
   /** uploadSlot + HTTP PUT of the bytes; returns the media id (status ready). */
-  async upload(projectId: number, name: string, mimeType: string, bytes: Uint8Array, generationPrompt?: string): Promise<number> {
-    const slot = await this.call<{ mediaId: number; uploadUrl: string }>("openpost.content.media.uploadSlot", {
+  async upload(projectId: string, name: string, mimeType: string, bytes: Uint8Array, generationPrompt?: string): Promise<string> {
+    const slot = await this.call<{ mediaId: string; uploadUrl: string }>("openpost.content.media.uploadSlot", {
       projectId,
       name,
       mimeType,
@@ -203,7 +203,7 @@ export class FakeAgent {
     return slot.mediaId;
   }
 
-  uploadPng(projectId: number, name: string, seed: string): Promise<number> {
+  uploadPng(projectId: string, name: string, seed: string): Promise<string> {
     return this.upload(projectId, name, "image/png", generatePng(seed), `fake image for "${seed}"`);
   }
 
@@ -262,7 +262,7 @@ export class FakeAgent {
     }
   }
 
-  private async startHeartbeat(taskId: number): Promise<() => void> {
+  private async startHeartbeat(taskId: string): Promise<() => void> {
     await this.call("openpost.tasks.heartbeat", { taskId });
     const timer = setInterval(() => {
       this.call("openpost.tasks.heartbeat", { taskId }).catch((error) => {
@@ -304,7 +304,7 @@ export class FakeAgent {
     // A redo of one variant: a new revision of it.
     if (task.variantId) {
       const mediaId = await this.uploadPng(project.id, `redo-${task.variantId}.png`, `${subject}#${task.id}`);
-      const written = await this.call<{ revision: { id: number } }>("openpost.content.variants.upsert", {
+      const written = await this.call<{ revision: { id: string } }>("openpost.content.variants.upsert", {
         variantId: task.variantId,
         taskId: task.id,
         content: `<p>${escapeHtml(subject)}: новая версия (задание #${task.id}).</p>`,
@@ -316,7 +316,7 @@ export class FakeAgent {
       return { kind: "revised", variantId: task.variantId, revisionId: written.revision.id, feedback: context.lastFeedback };
     }
 
-    const mediaIds: number[] = [];
+    const mediaIds: string[] = [];
     const variants = [];
     for (const account of accounts) {
       const mediaId = await this.uploadPng(project.id, `${account.socialNetwork}-${task.id}.png`, `${subject}/${account.socialNetwork}`);
@@ -330,14 +330,14 @@ export class FakeAgent {
       });
     }
 
-    let publicationId: number;
-    let variantIds: number[];
+    let publicationId: string;
+    let variantIds: string[];
     if (task.publicationId) {
       // The publication exists: add the missing platforms.
       publicationId = task.publicationId;
       variantIds = [];
       for (const variant of variants) {
-        const added = await this.call<{ id: number }>("openpost.content.variants.add", {
+        const added = await this.call<{ id: string }>("openpost.content.variants.add", {
           publicationId,
           ...variant,
           submit: true,
@@ -345,7 +345,7 @@ export class FakeAgent {
         variantIds.push(added.id);
       }
     } else {
-      const publication = await this.call<{ id: number; variants: Array<{ id: number }> }>("openpost.content.publications.create", {
+      const publication = await this.call<{ id: string; variants: Array<{ id: string }> }>("openpost.content.publications.create", {
         taskId: task.id,
         name: `${subject} — ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
         variants,
@@ -363,7 +363,7 @@ export class FakeAgent {
     const variantId = variant?.id ?? task.variantId;
     if (!variantId) return this.release(context, "revise task without a variant");
     const base = currentRevision?.content ?? variant?.content ?? "";
-    const written = await this.call<{ revision: { id: number } }>("openpost.content.variants.upsert", {
+    const written = await this.call<{ revision: { id: string } }>("openpost.content.variants.upsert", {
       variantId,
       taskId: task.id,
       content: `${base}\n<p>Исправлено по замечанию: ${escapeHtml(lastFeedback ?? task.instructions ?? "—")}</p>`,
@@ -443,7 +443,7 @@ export class FakeAgent {
     return { kind: "unscheduled", variantId: task.variantId };
   }
 
-  private async completeIfOpen(taskId: number, result: Record<string, unknown>): Promise<void> {
+  private async completeIfOpen(taskId: string, result: Record<string, unknown>): Promise<void> {
     const context = await this.call<AgentTaskContext>("openpost.tasks.get", { taskId });
     if (context.task.status === "claimed") {
       await this.call("openpost.tasks.complete", { taskId, result });
@@ -579,7 +579,7 @@ async function main(): Promise<void> {
     url,
     key,
     failPublish: failPublishOption(failArg === true ? "1" : (failArg ?? process.env.FAIL_PUBLISH)),
-    projectId: typeof args.project === "string" ? Number(args.project) : undefined,
+    projectId: typeof args.project === "string" ? args.project : undefined,
     schedule: scheduleOption(typeof args.schedule === "string" ? args.schedule : process.env.SCHEDULE),
     scheduleDelayMs: process.env.SCHEDULE_DELAY_SECONDS ? Number(process.env.SCHEDULE_DELAY_SECONDS) * 1000 : undefined,
     heartbeatMs: 30_000,

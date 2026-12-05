@@ -18,14 +18,14 @@ afterAll(async () => {
 async function world() {
   const svc = createWorkflowService({ leaseSeconds: 60 });
   const ownerId = await db.fixtures.user();
-  const projectId = Number((await db.fixtures.project(ownerId)).id);
+  const projectId = String((await db.fixtures.project(ownerId)).id);
   const account = async (name: string, socialNetwork: string) =>
-    Number((await AccountModel.create({ projectId, name, socialNetwork, category: "social", credentials: {} })).id);
+    String((await AccountModel.create({ projectId, name, socialNetwork, category: "social", credentials: {} })).id);
   const vk = await account("VK", "vk");
   const tg = await account("Telegram", "telegram");
   const w = await AgentWorkerModel.create({ ownerId, name: "bot", keyPrefix: "opw_test", keyHash: randomUUID() });
   const user: UserActor = { type: "user", userId: ownerId, isAdmin: false };
-  const agent: AgentActor = { type: "agent", workerId: Number(w.id), ownerId, allowedProjectIds: [] };
+  const agent: AgentActor = { type: "agent", workerId: String(w.id), ownerId, allowedProjectIds: [] };
   const task = await svc.createTask(user, {
     projectId,
     type: "generate",
@@ -37,7 +37,7 @@ async function world() {
   return { svc, projectId, vk, tg, user, agent, task };
 }
 
-const generated = (projectId: number) =>
+const generated = (projectId: string) =>
   AgentTaskModel.findAll({ where: { projectId, type: "generate" }, order: [["id", "ASC"]] });
 
 describe("prototype", () => {

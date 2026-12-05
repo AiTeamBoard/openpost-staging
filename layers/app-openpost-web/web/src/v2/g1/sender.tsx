@@ -62,7 +62,7 @@ export function PublishModeSection({ account, onChanged }: { account: AccountRow
     if (next === mode || saving) return;
     setSaving(true);
     try {
-      await gql(`mutation G1AccountPublishMode($id: Int!, $input: AccountInput!) { updateAccount(id: $id, input: $input) { id } }`, {
+      await gql(`mutation G1AccountPublishMode($id: ID!, $input: AccountInput!) { updateAccount(id: $id, input: $input) { id } }`, {
         id: account.id,
         input: { publishMode: next },
       });

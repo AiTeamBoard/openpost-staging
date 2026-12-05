@@ -5,7 +5,7 @@ import type { PreviewMedia, RevisionDTO } from "@/v2/types";
 import { plainText } from "@/v2/networks";
 import { diffStats, diffWords, type DiffPart } from "@/v2/diff";
 import { ACTOR_LABELS } from "@/v2/statuses";
-import { formatShortDateTime } from "@/v2/format";
+import { formatShortDateTime, shortId } from "@/v2/format";
 import { MediaThumb } from "../preview/parts";
 
 export type RevisionLike = Pick<RevisionDTO, "content"> &
@@ -16,7 +16,7 @@ export interface RevisionDiffProps {
   before: RevisionLike | null;
   after: RevisionLike;
   /** Resolves mediaIds to thumbnails; without it media changes are listed by id. */
-  mediaById?: Record<number, PreviewMedia>;
+  mediaById?: Record<string, PreviewMedia>;
   /** Author names for the header: «Ревизия 3 · агент-01». */
   authorLabel?: (rev: RevisionLike) => string | undefined;
   className?: string;
@@ -54,7 +54,7 @@ function revisionTitle(rev: RevisionLike, authorLabel?: (r: RevisionLike) => str
   return parts.join(" · ");
 }
 
-function MediaChange({ ids, kind, mediaById }: { ids: number[]; kind: "added" | "removed"; mediaById?: Record<number, PreviewMedia> }) {
+function MediaChange({ ids, kind, mediaById }: { ids: string[]; kind: "added" | "removed"; mediaById?: Record<string, PreviewMedia> }) {
   if (ids.length === 0) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -72,7 +72,7 @@ function MediaChange({ ids, kind, mediaById }: { ids: number[]; kind: "added" | 
           />
         ) : (
           <span key={id} className="rounded bg-muted px-1.5 py-0.5 text-xs">
-            #{id}
+            #{shortId(id)}
           </span>
         );
       })}

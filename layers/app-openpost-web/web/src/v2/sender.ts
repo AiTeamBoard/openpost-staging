@@ -20,9 +20,9 @@ export function supportsOpenPostSender(network: string | null | undefined): bool
 }
 
 /** Validates the bot against the channel and saves it on success. */
-export function setTelegramSender(accountId: number, botToken: string, chatId: string): Promise<SenderCheck> {
+export function setTelegramSender(accountId: string, botToken: string, chatId: string): Promise<SenderCheck> {
   return graphqlRequest<{ setTelegramSender: SenderCheck }>(
-    `mutation SetTelegramSender($accountId: Int!, $botToken: String!, $chatId: String!) {
+    `mutation SetTelegramSender($accountId: ID!, $botToken: String!, $chatId: String!) {
       setTelegramSender(accountId: $accountId, botToken: $botToken, chatId: $chatId) { ok label error }
     }`,
     { accountId, botToken, chatId },
@@ -33,28 +33,28 @@ export function setTelegramSender(accountId: number, botToken: string, chatId: s
  * Telegram stories: the bot posts them on behalf of a business account connected to it (Bot API
  * postStory). Without `businessConnectionId` the server takes the latest connection from getUpdates.
  */
-export function setTelegramStories(accountId: number, businessConnectionId: string | null, clear = false): Promise<SenderCheck> {
+export function setTelegramStories(accountId: string, businessConnectionId: string | null, clear = false): Promise<SenderCheck> {
   return graphqlRequest<{ setTelegramStories: SenderCheck }>(
-    `mutation SetTelegramStories($accountId: Int!, $id: String, $clear: Boolean) {
+    `mutation SetTelegramStories($accountId: ID!, $id: String, $clear: Boolean) {
       setTelegramStories(accountId: $accountId, businessConnectionId: $id, clear: $clear) { ok label error }
     }`,
     { accountId, id: businessConnectionId, clear },
   ).then((d) => d.setTelegramStories);
 }
 
-export function clearSender(accountId: number): Promise<boolean> {
-  return graphqlRequest<{ clearSender: { id: number } }>(`mutation ClearSender($accountId: Int!) { clearSender(accountId: $accountId) { id } }`, { accountId }).then(
+export function clearSender(accountId: string): Promise<boolean> {
+  return graphqlRequest<{ clearSender: { id: string } }>(`mutation ClearSender($accountId: ID!) { clearSender(accountId: $accountId) { id } }`, { accountId }).then(
     (d) => Boolean(d.clearSender),
   );
 }
 
-const checkCache = new Map<number, Promise<SenderCheck>>();
+const checkCache = new Map<string, Promise<SenderCheck>>();
 
 /** Checks the stored sender against the platform. Cached per account for the page's lifetime unless `fresh`. */
-export function checkSender(accountId: number, fresh = false): Promise<SenderCheck> {
+export function checkSender(accountId: string, fresh = false): Promise<SenderCheck> {
   if (!fresh && checkCache.has(accountId)) return checkCache.get(accountId)!;
   const p = graphqlRequest<{ checkSender: SenderCheck }>(
-    `query CheckSender($accountId: Int!) { checkSender(accountId: $accountId) { ok label error } }`,
+    `query CheckSender($accountId: ID!) { checkSender(accountId: $accountId) { ok label error } }`,
     { accountId },
   )
     .then((d) => d.checkSender)
@@ -66,6 +66,6 @@ export function checkSender(accountId: number, fresh = false): Promise<SenderChe
   return p;
 }
 
-export function forgetSenderCheck(accountId: number) {
+export function forgetSenderCheck(accountId: string) {
   checkCache.delete(accountId);
 }

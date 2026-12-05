@@ -103,12 +103,12 @@ describe("MediaService + router", () => {
   let root: string;
   let storage: MediaStorage;
   let clock = new Date("2026-11-30T12:00:00Z");
-  let mine: number;
-  let foreign: number;
+  let mine: string;
+  let foreign: string;
   let user: UserActor;
   let agent: AgentActor;
   let stranger: UserActor;
-  const allowed = new Map<string, number[]>();
+  const allowed = new Map<string, string[]>();
   const key = (a: Actor) => (a.type === "user" ? `u${a.userId}` : a.type === "agent" ? `w${a.workerId}` : "system");
   const access: ProjectAccess = {
     async projectIdsFor(a) { return a.type === "system" ? null : allowed.get(key(a)) ?? []; },
@@ -129,7 +129,7 @@ describe("MediaService + router", () => {
     mine = (await db.fixtures.project(owner)).id;
     foreign = (await db.fixtures.project(other)).id;
     user = { type: "user", userId: owner, isAdmin: false };
-    agent = { type: "agent", workerId: 7, ownerId: owner, allowedProjectIds: [] };
+    agent = { type: "agent", workerId: "7", ownerId: owner, allowedProjectIds: [] };
     stranger = { type: "user", userId: other, isAdmin: false };
     allowed.set(key(user), [mine]);
     allowed.set(key(agent), [mine]);
@@ -186,7 +186,7 @@ describe("MediaService + router", () => {
     await expectCode(media.list(user, { projectId: foreign }), "FORBIDDEN");
     const slot = await media.createUploadSlot(stranger, { projectId: foreign, name: "s.png", mimeType: "image/png" });
     await expectCode(media.receiveUpload(agent, slot.mediaId, bytes(10)), "FORBIDDEN");
-    await expectCode(media.get(user, 999999), "NOT_FOUND");
+    await expectCode(media.get(user, "00000000-0000-0000-0000-000000000000"), "NOT_FOUND");
   });
 
   it("upload, list and remove (row and file)", async () => {

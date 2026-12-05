@@ -10,7 +10,7 @@ import { resetServices } from "../../services/registry.js";
 import type { AgentActor } from "../../services/workflow/contracts.js";
 import { call, callError, installTestServices, serverWithTools } from "./helpers.js";
 
-type Item = { id: number; [key: string]: unknown };
+type Item = { id: string; [key: string]: unknown };
 type List = { items: Item[]; total: number };
 
 describe("OpenPost MCP config tools", () => {
@@ -19,15 +19,15 @@ describe("OpenPost MCP config tools", () => {
   let services: ReturnType<typeof installTestServices>;
   let ownerA: number;
   let ownerB: number;
-  let projectA1: number;
-  let projectA2: number;
-  let projectB: number;
+  let projectA1: string;
+  let projectA2: string;
+  let projectB: string;
   let agentA: IMcpCaller;
   let agentB: IMcpCaller;
   let restrictedA: IMcpCaller;
   let restrictedActor: AgentActor;
 
-  const agentCaller = async (ownerId: number, allowedProjectIds: number[] = []) => {
+  const agentCaller = async (ownerId: number, allowedProjectIds: string[] = []) => {
     const { key } = await services.workerKeys.issue({ type: "user", userId: ownerId, isAdmin: false }, { name: "bot", allowedProjectIds });
     const actor = (await services.workerKeys.resolve(key))!;
     return { caller: callerOfAgent(actor), actor };
@@ -108,7 +108,7 @@ describe("OpenPost MCP config tools", () => {
       expect((await callError(server, agentB, "openpost.projects.update", { id: projectA1, name: "x" })).status).toBe(403);
       expect((await callError(server, agentB, "openpost.projects.delete", { id: projectA1, confirm: true })).status).toBe(403);
       expect((await ProjectModel.findByPk(projectA1))!.name).toBe("A1");
-      expect((await callError(server, agentA, "openpost.projects.get", { id: 99999 })).status).toBe(404);
+      expect((await callError(server, agentA, "openpost.projects.get", { id: "00000000-0000-0000-0000-000000000000" })).status).toBe(404);
     });
 
     it("create stamps the agent's owner; update; delete needs confirm", async () => {
@@ -228,7 +228,7 @@ describe("OpenPost MCP config tools", () => {
       expect(services.scheduler.reschedule).toHaveBeenCalledWith(plan.id);
       expect((await callError(server, agentB, "openpost.plans.update", { id: plan.id, name: "x" })).status).toBe(403);
 
-      expect(await call(server, agentA, "openpost.plans.runNow", { id: plan.id })).toMatchObject({ planId: plan.id, taskId: 999 });
+      expect(await call(server, agentA, "openpost.plans.runNow", { id: plan.id })).toMatchObject({ planId: plan.id, taskId: "00000000-0000-0000-0000-000000000000" });
       expect((await callError(server, agentB, "openpost.plans.runNow", { id: plan.id })).status).toBe(403);
       expect(services.scheduler.runNow).toHaveBeenCalledTimes(1);
 
@@ -245,7 +245,7 @@ describe("OpenPost MCP config tools", () => {
   describe("workers", () => {
     it("me shows the worker and its projects", async () => {
       const me = (await call(server, restrictedA, "openpost.workers.me")) as {
-        actor: { type: string; allowedProjectIds: number[] };
+        actor: { type: string; allowedProjectIds: string[] };
         projects: Item[];
         worker: Record<string, unknown>;
       };

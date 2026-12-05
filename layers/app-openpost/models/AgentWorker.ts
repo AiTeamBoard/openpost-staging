@@ -1,4 +1,5 @@
-import { Column, DataType, Default, Model, PrimaryKey, AutoIncrement, Table } from "sequelize-typescript";
+import { newId } from "./ids.js";
+import { Column, DataType, Default, Model, PrimaryKey, Table } from "sequelize-typescript";
 import type { WorkerStatus } from "./enums.js";
 
 /**
@@ -8,9 +9,9 @@ import type { WorkerStatus } from "./enums.js";
 @Table({ tableName: "agent_workers", timestamps: true, underscored: true })
 export class AgentWorkerModel extends Model {
   @PrimaryKey
-  @AutoIncrement
-  @Column(DataType.BIGINT)
-  declare id: number;
+  @Default(newId)
+  @Column(DataType.UUID)
+  declare id: string;
 
   /** UserAP.id that issued the key. */
   @Column({ type: DataType.INTEGER, allowNull: true, field: "owner_id" })
@@ -33,7 +34,7 @@ export class AgentWorkerModel extends Model {
   /** Empty = all projects of the owner. */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "allowed_project_ids" })
-  declare allowedProjectIds: number[];
+  declare allowedProjectIds: string[];
 
   @Column({ type: DataType.DATE, allowNull: true, field: "last_seen_at" })
   declare lastSeenAt: Date | null;

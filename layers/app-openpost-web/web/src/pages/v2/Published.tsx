@@ -9,15 +9,15 @@ import { NetworkBadge, VariantStatusBadge } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
 import { VARIANT_STATUS_META } from "@/v2/statuses";
-import { formatShortDateTime } from "@/v2/format";
+import { formatShortDateTime, shortId } from "@/v2/format";
 import type { VariantStatus } from "@/v2/types";
-import { ACCOUNT_FIELDS, errorText, gql, plannedAt, qInt, qStr, syncQuery, useGql, VARIANT_FIELDS, WORKER_FIELDS, type GAccount, type GVariant, type GWorker } from "@/v2/g3/api";
+import { ACCOUNT_FIELDS, errorText, gql, plannedAt, qId, qStr, syncQuery, useGql, VARIANT_FIELDS, WORKER_FIELDS, type GAccount, type GVariant, type GWorker } from "@/v2/g3/api";
 import { FailureActions } from "@/v2/g3/FailureActions";
 import { EmptyBlock, ErrorBlock, FilterBar, FilterSelect, LoadingBlock, Pager, Spinner } from "@/v2/g3/ui";
 
 const PAGE = 50;
 
-const LOOKUPS = `query G3RegistryLookups($projectId: Int!) { accounts(projectId: $projectId) { ${ACCOUNT_FIELDS} } workers { ${WORKER_FIELDS} } }`;
+const LOOKUPS = `query G3RegistryLookups($projectId: ID!) { accounts(projectId: $projectId) { ${ACCOUNT_FIELDS} } workers { ${WORKER_FIELDS} } }`;
 const VARIANTS = `query G3Registry($filter: VariantFilterInput) { variants(filter: $filter) { total items { ${VARIANT_FIELDS} } } }`;
 
 /** Registry presets: what «результат» means here (post-approval statuses). */
@@ -39,9 +39,9 @@ function csvCell(v: unknown): string {
 }
 
 export default function PublishedPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId ?? props.params.projectId);
+  const projectId = String(props.projectId ?? props.params.projectId);
   const [preset, setPreset] = React.useState(STATUS_PRESETS[qStr(props.query, "status")] ? qStr(props.query, "status") : "results");
-  const [account, setAccount] = React.useState(qInt(props.query, "account") ? String(qInt(props.query, "account")) : "");
+  const [account, setAccount] = React.useState(qId(props.query, "account") ?? "");
   const [offset, setOffset] = React.useState(0);
   const [shot, setShot] = React.useState<GVariant | null>(null);
   const [exporting, setExporting] = React.useState(false);
@@ -54,7 +54,7 @@ export default function PublishedPage(props: V2ServerProps) {
       projectId,
       ...(p.status ? { status: p.status } : {}),
       ...(p.needsHuman ? { needsHuman: true } : {}),
-      ...(account ? { accountId: Number(account) } : {}),
+      ...(account ? { accountId: account } : {}),
     };
   }, [projectId, preset, account]);
   const state = useGql<{ variants: { items: GVariant[]; total: number } }>(VARIANTS, { filter: { ...filter, limit: PAGE, offset } });
@@ -62,7 +62,7 @@ export default function PublishedPage(props: V2ServerProps) {
   React.useEffect(() => syncQuery({ status: preset === "results" ? null : preset, account }), [preset, account]);
 
   useUrlEntity<GVariant>("variant", state.data?.variants.items, shot?.id ?? null, setShot, async (id) =>
-    (await gql<{ variant: GVariant }>(`query G3PublishedShot($id: Int!) { variant(id: $id) { ${VARIANT_FIELDS} } }`, { id })).variant,
+    (await gql<{ variant: GVariant }>(`query G3PublishedShot($id: ID!) { variant(id: $id) { ${VARIANT_FIELDS} } }`, { id })).variant,
   );
 
   const replace = (v: GVariant) =>
@@ -167,7 +167,7 @@ export default function PublishedPage(props: V2ServerProps) {
                       <a href={routes.publication(projectId, v.publicationId, v.id)} className="line-clamp-2 font-medium hover:underline">
                         {v.publication.name}
                       </a>
-                      <span className="text-xs text-muted-foreground">#{v.publicationId}</span>
+                      <span className="text-xs text-muted-foreground">#{shortId(v.publicationId)}</span>
                     </TableCell>
                     <TableCell>{v.account ? <NetworkBadge network={v.account.socialNetwork} label={v.account.name} size="sm" /> : "—"}</TableCell>
                     <TableCell>

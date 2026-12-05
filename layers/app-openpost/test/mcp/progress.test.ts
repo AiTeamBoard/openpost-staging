@@ -20,8 +20,8 @@ describe("task progress: the agent plans its stages and reports them", () => {
   let agentActor: AgentActor;
   let agent: IMcpCaller;
   let other: IMcpCaller;
-  let projectId: number;
-  let accountId: number;
+  let projectId: string;
+  let accountId: string;
 
   beforeAll(async () => {
     db = await createTestDb();
@@ -33,8 +33,8 @@ describe("task progress: the agent plans its stages and reports them", () => {
     server = serverWithTools();
     const ownerId = await db.fixtures.user();
     user = { type: "user", userId: ownerId, isAdmin: false };
-    projectId = Number((await db.fixtures.project(ownerId)).id);
-    accountId = Number((await AccountModel.create({ projectId, name: "YouTube", socialNetwork: "youtube", category: "video", credentials: {} })).id);
+    projectId = String((await db.fixtures.project(ownerId)).id);
+    accountId = String((await AccountModel.create({ projectId, name: "YouTube", socialNetwork: "youtube", category: "video", credentials: {} })).id);
     agentActor = (await workerKeys.resolve((await workerKeys.issue(user, { name: "video-maker" })).key))!;
     agent = callerOfAgent(agentActor);
     other = callerOfAgent((await workerKeys.resolve((await workerKeys.issue(user, { name: "other" })).key))!);

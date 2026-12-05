@@ -11,7 +11,7 @@ import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
 import { TASK_STATUS_META, TASK_TYPE_META } from "@/v2/statuses";
 import { TASK_STATUSES, TASK_TYPES, type TaskStatus } from "@/v2/types";
-import { formatShortDateTime } from "@/v2/format";
+import { formatShortDateTime, shortId } from "@/v2/format";
 import { ACCOUNT_FIELDS, errorText, gql, qStr, syncQuery, TASK_FIELDS, useGql, WORKER_FIELDS, type GAccount, type GTask, type GWorker } from "@/v2/g3/api";
 import { ConfirmDialog, EmptyBlock, ErrorBlock, FilterBar, FilterSelect, LoadingBlock, Pager, SOURCE_LABELS, Spinner } from "@/v2/g3/ui";
 import {
@@ -33,7 +33,7 @@ const PAGE = 50;
 const BOARD_LIMIT = 50;
 const BOARD_COLUMNS: TaskStatus[] = ["pending", "claimed", "done", "failed", "cancelled"];
 
-const LOOKUPS = `query G3TaskLookups($projectId: Int!) { accounts(projectId: $projectId) { ${ACCOUNT_FIELDS} } workers { ${WORKER_FIELDS} } }`;
+const LOOKUPS = `query G3TaskLookups($projectId: ID!) { accounts(projectId: $projectId) { ${ACCOUNT_FIELDS} } workers { ${WORKER_FIELDS} } }`;
 const TASKS = `query G3Tasks($filter: TaskFilterInput) { tasks(filter: $filter) { total items { ${TASK_FIELDS} } } }`;
 
 interface Filter {
@@ -63,7 +63,7 @@ async function fetchNewest(filter: Record<string, unknown>, limit: number, offse
 }
 
 export default function TasksPage(props: V2ServerProps) {
-  const projectId = Number(props.projectId ?? props.params.projectId);
+  const projectId = String(props.projectId ?? props.params.projectId);
   const [view, setView] = React.useState<"list" | "board">(qStr(props.query, "view") === "board" ? "board" : "list");
   const [filter, setFilter] = React.useState<Filter>({
     type: qStr(props.query, "type"),
@@ -85,7 +85,7 @@ export default function TasksPage(props: V2ServerProps) {
   const baseFilter = React.useMemo(() => {
     const f: Record<string, unknown> = { projectId };
     if (filter.type) f.type = [filter.type];
-    if (filter.worker) f.workerId = Number(filter.worker);
+    if (filter.worker) f.workerId = filter.worker;
     return f;
   }, [projectId, filter.type, filter.worker]);
 
@@ -281,13 +281,13 @@ function TaskList({
   accounts,
   now,
 }: {
-  projectId: number;
+  projectId: string;
   baseFilter: Record<string, unknown>;
   status: string;
   source: string;
   offset: number;
   onOffset: (o: number) => void;
-  accounts: Map<number, GAccount>;
+  accounts: Map<string, GAccount>;
   workers: GWorker[];
   now: string;
 }) {
@@ -351,7 +351,7 @@ function TaskList({
                     </a>
                   </div>
                   <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                    <span>#{t.id}</span>
+                    <span>#{shortId(t.id)}</span>
                     <SourceBadge source={t.source} />
                     {t.lastError && (
                       <span className="inline-flex min-w-0 items-center gap-1 truncate text-red-700 dark:text-red-300" title={t.lastError}>
@@ -399,10 +399,10 @@ function TaskBoard({
   accounts,
   now,
 }: {
-  projectId: number;
+  projectId: string;
   baseFilter: Record<string, unknown>;
   source: string;
-  accounts: Map<number, GAccount>;
+  accounts: Map<string, GAccount>;
   workers: GWorker[];
   now: string;
 }) {
@@ -435,10 +435,10 @@ function BoardColumn({
   onChanged,
 }: {
   status: TaskStatus;
-  projectId: number;
+  projectId: string;
   filter: Record<string, unknown>;
   source: string;
-  accounts: Map<number, GAccount>;
+  accounts: Map<string, GAccount>;
   now: string;
   onChanged: () => void;
 }) {
@@ -462,7 +462,7 @@ function BoardColumn({
             <div className="flex items-center gap-1.5">
               <TaskTypeBadge type={t.type} size="sm" />
               <SourceBadge source={t.source} />
-              <span className="ml-auto text-xs text-muted-foreground">#{t.id}</span>
+              <span className="ml-auto text-xs text-muted-foreground">#{shortId(t.id)}</span>
             </div>
             <a href={taskHref(t)} className="mt-1.5 line-clamp-2 block font-medium hover:underline">
               {t.title}

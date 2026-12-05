@@ -46,12 +46,12 @@ describe("live model hooks", () => {
     const pub = await PublicationModel.create({ projectId: project.id, name: "Hello" } as never);
     await settle();
     expect(batches.flatMap((b) => b.entities)).toEqual(expect.arrayContaining(["project", "publication"]));
-    expect(batches.flatMap((b) => b.projectIds)).toContain(Number(project.id));
+    expect(batches.flatMap((b) => b.projectIds)).toContain(String(project.id));
 
     batches = [];
     await PublicationModel.update({ name: "Bye" } as never, { where: { id: pub.id } });
     await settle();
-    expect(batches).toEqual([{ entities: ["publication"], projectIds: [Number(project.id)] }]);
+    expect(batches).toEqual([{ entities: ["publication"], projectIds: [String(project.id)] }]);
   });
 
   it("waits for commit and drops rolled-back writes", async () => {
@@ -141,7 +141,7 @@ describe("GET /graphql/live", () => {
 
       const events = text.split("\n\n").filter((e) => e.startsWith("event: changes"));
       expect(events).toHaveLength(1);
-      expect(JSON.parse(events[0].split("data: ")[1])).toEqual({ entities: ["publication"], projectIds: [Number(mine.id)] });
+      expect(JSON.parse(events[0].split("data: ")[1])).toEqual({ entities: ["publication"], projectIds: [String(mine.id)] });
     } finally {
       server.closeAllConnections?.();
       server.close();
