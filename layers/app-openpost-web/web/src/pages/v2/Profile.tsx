@@ -1,6 +1,6 @@
 // Screen 19 «Профиль» (UI-v2 §19, P2): user info and logout. Agent G1.
 import * as React from "react";
-import { Bot, Info, LogOut } from "lucide-react";
+import { Bot, Info, LogOut, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -46,6 +46,11 @@ export default function ProfilePage(props: V2ServerProps) {
         </section>
 
         <section className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <a href={routes.connectApp()}>
+              <Smartphone className="mr-1.5 h-4 w-4" aria-hidden /> Подключить приложение
+            </a>
+          </Button>
           <Button asChild variant="outline">
             <a href={routes.agents()}>
               <Bot className="mr-1.5 h-4 w-4" aria-hidden /> Агенты и ключи

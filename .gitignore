@@ -14,3 +14,6 @@ data/
 /adminizer
 /docs
 
+
+# devtools/mobile-dev: local dev servers for the mobile app
+/.dev-mobile/

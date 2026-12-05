@@ -192,7 +192,7 @@ function loginUrl(next: string | null, error = false): string {
 // resolves props without access to `res`, so redirects for unauthenticated
 // visitors are handled here, before the page routes run.
 function createAuthGuard() {
-  const protectedExact = new Set(["/", "/agents", "/profile"]);
+  const protectedExact = new Set(["/", "/agents", "/profile", "/profile/app"]);
   const protectedPrefixes = ["/projects/", "/project/", "/p/"];
   return function authGuard(req: Request, res: Response, next: express.NextFunction): void {
     if (req.method !== "GET") {

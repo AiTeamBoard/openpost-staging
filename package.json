@@ -52,6 +52,7 @@
     "next-themes": "^0.3.0",
     "password-hash": "^1.2.2",
     "pg": "^8.18.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^18.3.1",
     "react-day-picker": "^8.10.1",
     "react-dom": "^18.3.1",

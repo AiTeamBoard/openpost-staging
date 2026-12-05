@@ -17,6 +17,7 @@ import {
   Store,
   Puzzle,
   Tags,
+  Smartphone,
   User,
   WifiOff,
   Hourglass,
@@ -438,6 +439,9 @@ function UserMenu({ user, onNavigate, onLogout }: { user: ShellUser; onNavigate?
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => go(routes.profile())}>
           <User className="mr-2 h-4 w-4" aria-hidden /> Профиль и Telegram
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => go(routes.connectApp())}>
+          <Smartphone className="mr-2 h-4 w-4" aria-hidden /> Подключить приложение
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => go(routes.agents())}>
           <Bot className="mr-2 h-4 w-4" aria-hidden /> Агенты

@@ -41,6 +41,8 @@ export const routes = {
   settings: (projectId: Id) => `/project/${projectId}/settings`,
   agents: () => "/agents",
   profile: () => "/profile",
+  /** «Подключить приложение»: QR for the mobile app and the connected devices. */
+  connectApp: () => "/profile/app",
   kit: () => "/v2/kit",
 };
 
