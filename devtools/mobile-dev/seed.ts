@@ -391,10 +391,10 @@ async function seedRestoApp(anna: Person, agent: Agent, video: Agent): Promise<v
   // YouTube: notes of every kind, changes requested, the agent answers some notes and submits a new cut.
   const noteIds = [
     await anna.note(sv[acc.yt], { kind: "comment", startSec: 1.5, text: "Слишком долгий первый кадр — начните сразу с кухни" }),
-    await anna.note(sv[acc.yt], { kind: "text", startSec: 4, endSec: 7.5, text: "Титр: «Чеки больше не теряются»", props: { fontSize: 48, color: "#FFFFFF", background: "#0D264F", bold: true, x: 0.5, y: 0.8 } }),
-    await anna.note(sv[acc.yt], { kind: "comment", startSec: 9, endSec: 12, text: "Убрать логотип в углу на этом отрезке", props: { x: 0.72, y: 0.04, w: 0.24, h: 0.1 } }),
+    await anna.note(sv[acc.yt], { kind: "text", startSec: 4, endSec: 7.5, text: "Титр: «Чеки больше не теряются»", props: { fontSize: 7, color: "#FFFFFF", background: "#0D264F", bold: true, x: 50, y: 80 } }),
+    await anna.note(sv[acc.yt], { kind: "comment", startSec: 9, endSec: 12, text: "Убрать логотип в углу на этом отрезке", props: { x: 82, y: 8, w: 24, h: 10 } }),
     await anna.note(sv[acc.yt], { kind: "chunk", startSec: 0, text: "Поставьте заставку в самое начало", props: { chunkId: chunks.intro } }),
-    await anna.note(sv[acc.yt], { kind: "image", startSec: 12, endSec: 15, text: "Логотип на финале", assetMediaId: m["logo-restoapp.png"], props: { x: 0.7, y: 0.05, w: 0.25, h: 0.14 } }),
+    await anna.note(sv[acc.yt], { kind: "image", startSec: 12, endSec: 15, text: "Логотип на финале", assetMediaId: m["logo-restoapp.png"], props: { x: 78, y: 10, w: 25 } }),
   ];
   await anna.requestChanges(sv[acc.yt], "Посмотрите правки на таймлайне.");
   {
@@ -443,9 +443,9 @@ async function seedRestoApp(anna: Person, agent: Agent, video: Agent): Promise<v
       { accountId: acc.tg, format: "story", content: "−20% на внедрение до конца месяца", mediaIds: [m["story-promo-9x16.jpg"]] },
   ], {});
   const bv = Object.fromEntries(banner.variants.map((v) => [v.accountId, v.id]));
-  await anna.note(bv[acc.vk], { mediaId: m["banner-wide-16x9.png"], kind: "comment", text: "Логотип крупнее и в левый верхний угол", props: { x: 0.04, y: 0.05, w: 0.22, h: 0.18 } });
-  await anna.note(bv[acc.vk], { mediaId: m["banner-wide-16x9.png"], kind: "text", text: "Сюда текст «−20 %» крупно", props: { x: 0.55, y: 0.6, fontSize: 64, color: "#FFFFFF", bold: true } });
-  await anna.note(bv[acc.vk], { mediaId: m["banner-wide-16x9.png"], kind: "comment", text: "Проверьте контраст фона" , props: { x: 0.5, y: 0.3 } });
+  await anna.note(bv[acc.vk], { mediaId: m["banner-wide-16x9.png"], kind: "comment", text: "Логотип крупнее и в левый верхний угол", props: { x: 15, y: 14, w: 22, h: 18 } });
+  await anna.note(bv[acc.vk], { mediaId: m["banner-wide-16x9.png"], kind: "text", text: "Сюда текст «−20 %» крупно", props: { x: 55, y: 60, fontSize: 12, color: "#FFFFFF", bold: true } });
+  await anna.note(bv[acc.vk], { mediaId: m["banner-wide-16x9.png"], kind: "comment", text: "Проверьте контраст фона" , props: { x: 50, y: 30 } });
 
   log("RestoApp: human draft and a manual post");
   const draft = await anna.gql(`mutation($i: CreatePublicationInput!) { createPublication(input: $i) { id variants { id accountId } } }`, {
