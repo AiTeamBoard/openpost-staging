@@ -150,10 +150,23 @@ export const contentQueries: Record<string, Resolver> = {
       offset,
     });
     const topicId = optId(f.topicId, "topicId");
+    // Longest waiting first (as `waitingSince` shows it: the last time it went to review), never-sent last;
+    // a publication goes where its longest-waiting variant is.
+    const sentAt = new Map<string, number>();
+    const events = await ReviewEventModel.findAll({
+      where: { variantId: { [Op.in]: items.map((v) => v.id) }, toStatus: "pending_review" },
+      attributes: ["variantId", "createdAt"],
+    });
+    for (const e of events) {
+      const key = String(e.variantId);
+      const at = new Date(e.createdAt).getTime();
+      if (!(sentAt.get(key)! >= at)) sentAt.set(key, at);
+    }
+    const waited = (v: VariantDTO) => sentAt.get(String(v.id)) ?? Number.MAX_SAFE_INTEGER;
+    const sorted = [...items].reverse().sort((a, b) => waited(a) - waited(b));
     const order: string[] = [];
     const byPub = new Map<string, VariantDTO[]>();
-    // Longest waiting first: the service lists newest first.
-    for (const v of [...items].reverse()) {
+    for (const v of sorted) {
       if (!byPub.has(v.publicationId)) {
         byPub.set(v.publicationId, []);
         order.push(v.publicationId);

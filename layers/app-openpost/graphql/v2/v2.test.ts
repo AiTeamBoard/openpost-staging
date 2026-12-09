@@ -10,6 +10,7 @@ import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
+import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { createLocalDiskStorage, createMediaService } from "../../services/media/index.js";
 import { resetServices, setServices } from "../../services/registry.js";
 import { createPlanScheduler } from "../../services/scheduler/PlanSchedulerImpl.js";
@@ -491,6 +492,28 @@ describe("review", () => {
     expect(
       await errCode(w.userId, `mutation($v: ID!) { approveVariant(variantId: $v, expectedRevisionId: "00000000-0000-0000-0000-000000000000") { id } }`, { v: vk.id }),
     ).toBe("CONFLICT");
+  });
+
+  it("reviewQueue lists the longest waiting first", async () => {
+    const w = await world();
+    const older = await agentPublication(w);
+    const newer = await agentPublication(w);
+    // The newer publication's TG variant was sent to review first of all.
+    const waitedSince = async (variantId: string, at: string) => {
+      await ReviewEventModel.sequelize!.query(`UPDATE review_events SET created_at = :at WHERE variant_id = :id`, { replacements: { at: new Date(at), id: variantId } });
+    };
+    const [olderVk, olderTg] = older.variants;
+    const [newerVk, newerTg] = newer.variants;
+    await waitedSince(olderVk.id, "2030-01-03T00:00:00Z");
+    await waitedSince(olderTg.id, "2030-01-02T00:00:00Z");
+    await waitedSince(newerVk.id, "2030-01-04T00:00:00Z");
+    await waitedSince(newerTg.id, "2030-01-01T00:00:00Z");
+
+    const queue = await ok(w.userId, `query($p: ID!) { reviewQueue(projectId: $p) { groups { publication { id } variants { id } } } }`, { p: w.projectId });
+    expect(queue.reviewQueue.groups.map((g: { publication: { id: string }; variants: { id: string }[] }) => [g.publication.id, g.variants.map((v) => v.id)])).toEqual([
+      [newer.id, [newerTg.id, newerVk.id]],
+      [older.id, [olderTg.id, olderVk.id]],
+    ]);
   });
 
   it("saveVariantRevision approve=true approves the new revision", async () => {
