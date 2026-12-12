@@ -20,7 +20,8 @@ import { ERROR_STATUS, MobileError } from "../lib/errors.js";
 import { consumePairingCode, linkPairingDevice } from "../lib/pairing.js";
 import { signPath } from "../lib/signedUrl.js";
 import { Op } from "sequelize";
-import { ADMINIZER_COOKIE, assistantAvailable, openAssistantSession, SessionError } from "../../app-openpost/assistant/session.js";
+import { assistantAvailable, openAssistantSession, SessionError, type OpenedSession } from "../../app-openpost/assistant/session.js";
+import { AGENT_PROXY_BASE, proxyAgent } from "./assistantProxy.js";
 
 /**
  * The connection part of the OpenPost app (protocol 1) at `/api/mobile`. Data itself goes through
@@ -333,35 +334,56 @@ export function createMobileApiRouter(deps: MobileRouterDeps = {}): Router {
    * without headers. The file must be visible to the person (404 otherwise).
    */
   /**
-   * The assistant's door for the app: a device token is exchanged for a one-hour adminizer JWT, which the app
-   * sends as a cookie to `base` (adminizer's agent routes: history, runs, SSE). Not an MCP tool: a device token
-   * is a person, and the answer is a credential. Rights are adminizer's — the group «OpenPost users».
-   * → {transport, model, title, base, cookie: {name, value}, expiresAt}. 401 dead token, 403 not allowed, 503 off.
+   * Opens adminizer's session for the person behind the device token. The same check as the web door
+   * (`openAssistantSession`): the assistant must be on, and the person's group must carry its right.
+   * Throws MobileError: 401 dead token, 403 not allowed, 503 off.
+   */
+  const openFor = async (req: Request, lang: Lang): Promise<OpenedSession> => {
+    const { user } = await sessionOf(req, lang);
+    try {
+      return await openAssistantSession(deps.adminizer?.(), user, { lang });
+    } catch (error) {
+      if (error instanceof SessionError) {
+        throw new MobileError(error.code === "assistant_off" ? "unavailable" : "forbidden", error.message, { retryable: false });
+      }
+      throw error;
+    }
+  };
+
+  /**
+   * The assistant's door for the app, asked first: may this person use it, and where are its routes. Nothing
+   * secret in the answer — the app reaches the agent through `base` (see assistantProxy.ts) with its device token.
+   * → {transport: "mobile-proxy", model, title, base}. 401 dead token, 403 not allowed (the words say whom to ask),
+   * 503 off.
    */
   router.post("/assistant/session", async (req, res) => {
     const lang = langOf(req);
-    const t = say(lang);
     try {
-      const { user } = await sessionOf(req, lang);
-      let opened;
-      try {
-        opened = await openAssistantSession(deps.adminizer?.(), user, { lang });
-      } catch (error) {
-        if (error instanceof SessionError) {
-          throw new MobileError(error.code === "assistant_off" ? "unavailable" : "forbidden", error.message, { retryable: false });
-        }
-        throw error;
-      }
+      const opened = await openFor(req, lang);
       send(res, {
-        transport: "adminizer-agent",
+        transport: "mobile-proxy",
         model: opened.model,
-        title: t("Ассистент OpenPost", "OpenPost assistant"),
-        base: opened.base,
-        cookie: { name: ADMINIZER_COOKIE, value: opened.token },
-        expiresAt: opened.expiresAt,
+        title: say(lang)("Ассистент OpenPost", "OpenPost assistant"),
+        base: AGENT_PROXY_BASE,
       });
     } catch (error) {
       fail(res, error, lang);
+    }
+  });
+
+  /**
+   * The agent's routes for the chat — status, history, conversations, runs and a run's event stream — as the person
+   * behind the device token; adminizer's session is opened per request and never leaves the server. The answers are
+   * the agent's own (not the `{result}` envelope); a refusal of this door is the envelope. See assistantProxy.ts.
+   */
+  router.all("/assistant/agent/*", async (req, res) => {
+    const lang = langOf(req);
+    try {
+      const opened = await openFor(req, lang);
+      await proxyAgent(req, res, opened, req.path.slice("/assistant/agent/".length).replace(/\/+$/, ""), lang);
+    } catch (error) {
+      if (res.headersSent) res.destroy();
+      else fail(res, error, lang);
     }
   });
 

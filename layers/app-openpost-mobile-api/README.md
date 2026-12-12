@@ -48,7 +48,8 @@
 | `GET /me` | да | `{user, rights, device, projects, server}` |
 | `GET /media/:id/url?variant=original\|preview\|storyboard` | да | подписанная ссылка для плеера: `{url, path, expiresAt, mimeType, kind}` |
 | `GET /live/url` | да | подписанная ссылка на `/graphql/live` для `EventSource` браузера |
-| `POST /assistant/session` | да | вход в ассистента: `{transport: "adminizer-agent", model, title, base, cookie: {name, value}, expiresAt}` (см. «Ассистент») |
+| `POST /assistant/session` | да | первый вопрос ассистенту — можно ли этому человеку и где маршруты: `{transport: "mobile-proxy", model, title, base}` (см. «Ассистент») |
+| `GET/POST/DELETE /assistant/agent/<маршрут>` | да | маршруты агента для чата (статус, история, диалоги, запуск, SSE) от имени человека; ответы агента как есть (см. «Ассистент») |
 
 `device = {name: "Pixel 8", platform: "android" | "ios" | "web" | "desktop", appVersion?: "0.1.0"}`.
 `login` — e-mail или логин adminizer. `captchaSolution` — строка, которую вернул `Puzzle.solve(Uint8Array.from(task))`;
@@ -229,26 +230,43 @@ GET /api/mobile/media/<id>/url   (Authorization: Bearer opm_…)
 
 Приложение разговаривает с тем же агентом, что и веб-чат (`/assistant`): маршруты ИИ-ассистента adminizer
 `<routePrefix>/api/ai-assistant/agent/openpost-assistant/…` (история, диалоги, запуск, SSE). Они читают пользователя
-только из cookie `adminizer_jwt`, поэтому приложение сначала меняет токен устройства на такую сессию:
+только из cookie `adminizer_jwt`, а браузерная сборка приложения cookie отправить не может. Поэтому сессию adminizer
+держит сервер, а приложению хватает токена устройства:
 
 ```
-POST /api/mobile/assistant/session   (Authorization: Bearer opm_…)   [?lang=ru|en]
-→ { "transport": "adminizer-agent", "model": "openpost-assistant", "title": "Ассистент OpenPost",
-    "base": "/admin/api/ai-assistant/agent/openpost-assistant",
-    "cookie": { "name": "adminizer_jwt", "value": "<jwt>" }, "expiresAt": "<через час>" }
+POST /api/mobile/assistant/session            (Authorization: Bearer opm_…)   [?lang=ru|en]
+→ { "transport": "mobile-proxy", "model": "openpost-assistant", "title": "Ассистент OpenPost",
+    "base": "/api/mobile/assistant/agent" }
+
+GET    /api/mobile/assistant/agent/status|meta|history|conversations
+POST   /api/mobile/assistant/agent/conversations            (новый диалог)
+POST   /api/mobile/assistant/agent/conversations/<id>/select
+DELETE /api/mobile/assistant/agent/conversations/<id>
+POST   /api/mobile/assistant/agent/runs                      (JSON {"message"} или форма) → 202 {runId, stream}
+GET    /api/mobile/assistant/agent/runs/<runId>/stream       (SSE; Last-Event-ID продолжает с места)
 ```
 
-Дальше приложение шлёт `Cookie: adminizer_jwt=<jwt>` на `<сервер><base>/…` и за ~2 минуты до `expiresAt` (или после
-401 от агента) просит новую сессию. Права — группы adminizer: токен ассистента есть у группы «OpenPost users»
-(в неё попадают вошедшие через Telegram; остальных добавляет администратор), администратор проходит всегда.
+Каждый запрос к `agent/…` сервер сам проверяет и выполняет: открывает сессию adminizer для человека за токеном
+(`openAssistantSession`, те же правила, что у веб-двери), вызывает настоящий маршрут агента на этом же процессе с
+cookie `adminizer_jwt` и отдаёт его ответ как есть. Единственная правка — адрес потока в ответе на `runs`: он указывает
+на этот прокси. Cookie adminizer наружу не выходит; CORS — общий для `/api/mobile/*` (Bearer, `Last-Event-ID`), так что
+работает и из браузерной сборки. Открыты только перечисленные маршруты: смена модели, админ-страницы adminizer и всё
+прочее недоступны (404). Права — группы adminizer: токен ассистента есть у группы «OpenPost users» (в неё попадают
+вошедшие через Telegram; остальных добавляет администратор), администратор проходит всегда; права проверяются на
+каждом запросе, так что отзыв токена устройства или выход из группы действуют сразу.
+
+`POST /assistant/session` — первый вопрос приложения: ничего секретного в ответе нет, но 403 и 503 приходят со словами
+сервера на языке человека. Отказы двери (и этой ручки, и `agent/…`):
 
 | Ответ | Когда |
 |---|---|
 | 401 `unauthorized` | токен устройства неизвестен или отозван — приложение разлогинивает подключение |
 | 403 `forbidden` | человека нет в группе с токеном ассистента, или аккаунт adminizer просрочен |
-| 503 `unavailable` | на сервере ассистент выключен (нет `OPENPOST_AI_API_KEY` / `OPENPOST_AI_ENABLED=true`); `retryable: false` |
+| 404 `not_found` | маршрута нет среди разрешённых (или сервер старше двери) |
+| 503 `unavailable` | на сервере ассистент выключен (нет `OPENPOST_AI_API_KEY` / `OPENPOST_AI_ENABLED=true`) или агент не ответил / не принял сессию |
 
-Это не MCP-инструмент (ответ — учётные данные), и веб-cookie тут не годится: только токен устройства.
+Отказы самого агента (например, «Create or select another conversation before deleting this one») приходят в его
+виде, `{"error": "слова"}`, не в конверте. Это не MCP-инструмент, и веб-cookie тут не годится: только токен устройства.
 Сам агент ходит в OpenPost через MCP от имени этого человека и не может согласовывать/отклонять (`via: "assistant"`).
 Подробности — `documentation/assistant.md`.
 

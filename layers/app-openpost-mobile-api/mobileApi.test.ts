@@ -7,6 +7,7 @@
  *
  * Skip with E2E=0 (boots in ~10 s).
  */
+import http from "node:http";
 import path from "node:path";
 import Puzzle from "crypto-puzzle";
 import { Sequelize } from "sequelize";
@@ -150,6 +151,12 @@ describe.skipIf(!ENABLED)("mobile API (/api/mobile)", () => {
     expect(en.body.error?.message).toContain("switched off");
     expect(off.headers.get("x-mobile-protocol")).toBe("1");
     expect(JSON.stringify(off.body)).not.toMatch(/adminizer_jwt|eyJ/);
+
+    // The agent's routes behind the same door: closed without a token, 503 with the assistant off.
+    expect((await api("GET", "/assistant/agent/status")).status).toBe(401);
+    const proxied = await api("GET", "/assistant/agent/status", { token });
+    expect(proxied.status).toBe(503);
+    expect(proxied.body.error).toMatchObject({ code: "unavailable" });
   }, 30_000);
 
   it("login needs the captcha and a device; wrong password → invalid_credentials; too many → 429", async () => {
@@ -433,24 +440,27 @@ describe.skipIf(!ENABLED)("mobile API (/api/mobile)", () => {
 });
 
 /**
- * The app's assistant door with the assistant on (a fake key: no turn is run here — the turn itself is
- * tested in app-openpost/test/assistant). The credential must be adminizer's own: the real agent routes
- * accept it, and only for people whose group carries the assistant's token.
+ * The app's assistant door with the assistant on. The turn itself is tested in app-openpost/test/assistant; here the
+ * LLM behind is a stub that refuses the key, so a run ends at once with the agent's own `error` event — enough to
+ * prove the whole way: device token → adminizer's session opened by the server → the agent's real routes → SSE back.
+ * The credential of adminizer never reaches the device; only people whose group carries the assistant's token get in.
  */
-describe.skipIf(!ENABLED)("mobile API: assistant session (assistant on)", () => {
+describe.skipIf(!ENABLED)("mobile API: the assistant's door (assistant on)", () => {
   let on: App;
   let onDb: Sequelize;
+  let llm: http.Server;
 
-  async function call<T = any>(method: string, route: string, opts: { token?: string; body?: unknown } = {}) {
+  async function call<T = any>(method: string, route: string, opts: { token?: string; body?: unknown; headers?: Record<string, string> } = {}) {
     const res = await fetch(`${on.base}${route}`, {
       method,
       headers: {
         ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
+        ...opts.headers,
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
-    return { status: res.status, body: (await res.json().catch(() => ({}))) as Envelope<T>, headers: res.headers };
+    return { status: res.status, body: (await res.json().catch(() => ({}))) as Envelope<T> & Record<string, any>, headers: res.headers };
   }
 
   async function deviceToken(login: string, password: string): Promise<string> {
@@ -461,14 +471,24 @@ describe.skipIf(!ENABLED)("mobile API: assistant session (assistant on)", () => 
     return res.body.result.token as string;
   }
 
+  const PROXY = "/api/mobile/assistant/agent";
+
   beforeAll(async () => {
     process.env.AP_PASSWORD_SALT ||= "FIXTURE";
+    // An OpenAI-compatible stub that refuses every call: a run fails fast with the provider's message.
+    llm = http.createServer((_req, res) => {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "stub: bad key", type: "invalid_request_error" } }));
+    });
+    await new Promise<void>((resolve) => llm.listen(0, "127.0.0.1", resolve));
     on = await bootApp({
       PUBLISHER: "off",
       CAPTCHA_POW_DIFFICULTY: "20",
       SECRET: "mobile-test-secret",
       OPENPOST_AI_ENABLED: "true",
       OPENPOST_AI_API_KEY: "fake-key-not-used",
+      OPENPOST_AI_MODEL: "stub-model",
+      OPENPOST_AI_BASE_URL: `http://127.0.0.1:${(llm.address() as { port: number }).port}/v1`,
     });
     onDb = new Sequelize({ dialect: "sqlite", storage: path.join(on.tmp, "openpost.sqlite"), logging: false });
   }, 90_000);
@@ -476,66 +496,143 @@ describe.skipIf(!ENABLED)("mobile API: assistant session (assistant on)", () => 
   afterAll(async () => {
     await onDb?.close();
     await on?.stop();
+    await new Promise((resolve) => llm?.close(resolve));
   });
 
   it("/about says the server has the assistant", async () => {
     expect((await call("GET", "/api/mobile/about")).body.result.assistant).toBe(true);
   });
 
-  it("an administrator gets adminizer's session that its agent routes accept; the cookie never leaves the JSON", async () => {
+  it("the first question: an administrator is let in, and the answer holds no credential", async () => {
     const token = await deviceToken("admin@openpost.io", "password");
     const res = await call("POST", "/api/mobile/assistant/session", { token });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const s = res.body.result;
-    expect(s).toMatchObject({ transport: "adminizer-agent", model: "openpost-assistant", title: "Ассистент OpenPost" });
-    expect(s.base).toBe("/admin/api/ai-assistant/agent/openpost-assistant");
-    expect(s.cookie.name).toBe("adminizer_jwt");
-    expect(s.cookie.value).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
-    const left = Date.parse(s.expiresAt) - Date.now();
-    expect(left).toBeGreaterThan(55 * 60_000);
-    expect(left).toBeLessThanOrEqual(60 * 60_000);
+    expect(s).toMatchObject({ transport: "mobile-proxy", model: "openpost-assistant", title: "Ассистент OpenPost", base: PROXY });
+    expect(JSON.stringify(s)).not.toMatch(/jwt|cookie|eyJ/i);
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(res.headers.get("cache-control")).toBe("no-store");
-
-    const agent = (cookie?: string) =>
-      fetch(`${on.base}${s.base}/status`, { headers: cookie ? { Cookie: `${s.cookie.name}=${cookie}` } : {} });
-    expect((await agent()).status).toBe(401);
-    expect((await agent(s.cookie.value)).status).toBe(200);
-    expect((await agent(s.cookie.value + "x")).status).toBe(401);
   }, 60_000);
 
-  it("a person outside the group «OpenPost users» is refused (403) until an administrator adds them", async () => {
+  it("the agent's real routes answer through the proxy to the device token alone; nothing else opens them", async () => {
+    const token = await deviceToken("admin@openpost.io", "password");
+    const status = await call("GET", `${PROXY}/status`, { token });
+    expect(status.status, JSON.stringify(status.body)).toBe(200);
+    expect(status.headers.get("set-cookie")).toBeNull();
+    expect(status.headers.get("cache-control")).toContain("no-store");
+
+    // No token, a forged token, a web cookie alone: the door is closed (and in the envelope).
+    expect((await call("GET", `${PROXY}/status`)).status).toBe(401);
+    expect((await call("GET", `${PROXY}/status`, { token: "opm_" + "A".repeat(43) })).status).toBe(401);
+    const cookieOnly = await fetch(`${on.base}${PROXY}/status`, { headers: { Cookie: on.cookie } });
+    expect(cookieOnly.status).toBe(401);
+
+    // Routes the chat does not use stay shut, however they are spelled: the model, the admin pages, a way out by `..`.
+    expect((await call("POST", `${PROXY}/model`, { token, body: { model: "x" } })).status).toBe(404);
+    expect((await call("GET", `${PROXY}/limits`, { token })).status).toBe(404);
+    expect((await call("DELETE", `${PROXY}/status`, { token })).status).toBe(404);
+    expect((await call("GET", `${PROXY}/..%2F..%2F..%2Fmodel%2Fuserap`, { token })).status).toBe(404);
+    expect((await call("GET", `${PROXY}/conversations/a%2Fb/select`, { token })).status).toBe(404);
+    expect((await call("GET", `${PROXY}/status`, { token })).status).toBe(200);
+  }, 60_000);
+
+  it("conversations: create, list, select and delete go through as the same person's; the agent's own refusal arrives as it is", async () => {
+    const token = await deviceToken("admin@openpost.io", "password");
+    const first = await call("POST", `${PROXY}/conversations`, { token, body: {} });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const second = await call("POST", `${PROXY}/conversations`, { token, body: {} });
+    const [a, b] = [first.body.conversation.id, second.body.conversation.id] as string[];
+    const listed = await call("GET", `${PROXY}/conversations`, { token });
+    expect(listed.body.conversations.map((c: { id: string }) => c.id)).toEqual(expect.arrayContaining([a, b]));
+
+    // The newest is the active one: the agent refuses to delete it, in its own words (not the envelope's).
+    const refused = await call("DELETE", `${PROXY}/conversations/${encodeURIComponent(b)}`, { token });
+    expect(refused.status).toBe(400);
+    expect(String(refused.body.error)).toContain("another conversation");
+
+    expect((await call("POST", `${PROXY}/conversations/${encodeURIComponent(a)}/select`, { token, body: {} })).status).toBe(200);
+    expect((await call("DELETE", `${PROXY}/conversations/${encodeURIComponent(b)}`, { token })).status).toBe(200);
+    const after = await call("GET", `${PROXY}/conversations`, { token });
+    expect(after.body.conversations.map((c: { id: string }) => c.id)).not.toContain(b);
+    expect((await call("POST", `${PROXY}/conversations/nope/select`, { token, body: {} })).status).toBe(404);
+  }, 60_000);
+
+  it("a run: started with JSON or a form, its stream named by the proxy, the events read through it to the end", async () => {
+    const token = await deviceToken("admin@openpost.io", "password");
+    for (const asForm of [false, true]) {
+      const started = asForm
+        ? await (async () => {
+            const form = new FormData();
+            form.append("message", "привет");
+            const res = await fetch(`${on.base}${PROXY}/runs`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+            return { status: res.status, body: (await res.json()) as any };
+          })()
+        : await call("POST", `${PROXY}/runs`, { token, body: { message: "привет" } });
+      expect(started.status, JSON.stringify(started.body)).toBe(202);
+      const { runId, stream } = started.body;
+      expect(stream).toBe(`${PROXY}/runs/${runId}/stream`);
+
+      // The stream is refused without the token — a run id alone is not a key.
+      expect((await fetch(`${on.base}${stream}`)).status).toBe(401);
+
+      const res = await fetch(`${on.base}${stream}`, { headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" } });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toContain("text/event-stream");
+      const text = await res.text();
+      expect(text).toContain("event: agent");
+      // The stub refuses the key: the agent's own `error` event ends the run, with the provider's words.
+      expect(text).toMatch(/"type":"error"/);
+      expect(text).toContain("stub: bad key");
+    }
+  }, 90_000);
+
+  it("a person outside the group «OpenPost users» is refused (403) on both doors until an administrator adds them", async () => {
     const token = await deviceToken("viewer@openpost.io", "viewer");
-    const refused = await call("POST", "/api/mobile/assistant/session", { token });
-    expect(refused.status).toBe(403);
-    expect(refused.body.error).toMatchObject({ code: "forbidden", retryable: false });
-    expect(refused.body.error?.message).toContain("OpenPost users");
-    expect(refused.body.error?.message).toContain("Ассистент");
-    const en = await call("POST", "/api/mobile/assistant/session?lang=en", { token });
+    for (const route of [["POST", "/api/mobile/assistant/session"], ["GET", `${PROXY}/status`]] as const) {
+      const refused = await call(route[0], route[1], { token });
+      expect(refused.status, route[1]).toBe(403);
+      expect(refused.body.error).toMatchObject({ code: "forbidden", retryable: false });
+      expect(refused.body.error?.message).toContain("OpenPost users");
+      expect(refused.body.error?.message).toContain("Ассистент");
+    }
+    const en = await call("GET", `${PROXY}/status?lang=en`, { token });
     expect(en.body.error?.message).toContain("ask an administrator");
 
     await onDb.query('INSERT INTO groupapuserap ("UserAPId", "GroupAPId", "createdAt", "updatedAt") SELECT u.id, g.id, datetime(), datetime() FROM userap u, groupap g WHERE u.login = ? AND g.name = ?', {
       replacements: ["viewer", "OpenPost users"],
     });
-    const allowed = await call("POST", "/api/mobile/assistant/session", { token });
-    expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
-    const s = allowed.body.result;
-    const status = await fetch(`${on.base}${s.base}/status`, { headers: { Cookie: `${s.cookie.name}=${s.cookie.value}` } });
-    expect(status.status).toBe(200);
+    expect((await call("POST", "/api/mobile/assistant/session", { token })).status).toBe(200);
+    expect((await call("GET", `${PROXY}/status`, { token })).status).toBe(200);
 
-    // The credential opens the assistant only: adminizer's own pages stay closed to a non-administrator.
-    const admin = await fetch(`${on.base}/admin/model/userap`, { headers: { Cookie: `${s.cookie.name}=${s.cookie.value}` }, redirect: "manual" });
+    // The proxy opens the assistant's routes only: adminizer's own pages stay closed to the person.
+    const admin = await fetch(`${on.base}/admin/model/userap`, { headers: { Authorization: `Bearer ${token}` }, redirect: "manual" });
     expect([301, 302, 303, 307, 401, 403]).toContain(admin.status);
   }, 60_000);
 
-  it("a signed-out device (revoked token) cannot ask for the session: 401", async () => {
+  it("a signed-out device (revoked token) is closed out of both doors: 401", async () => {
     const token = await deviceToken("admin@openpost.io", "password");
+    expect((await call("GET", `${PROXY}/status`, { token })).status).toBe(200);
     expect((await call("POST", "/api/mobile/auth/logout", { token })).status).toBe(200);
     expect((await call("POST", "/api/mobile/assistant/session", { token })).status).toBe(401);
+    expect((await call("GET", `${PROXY}/status`, { token })).status).toBe(401);
   }, 60_000);
 
   it("a web cookie alone does not get the app's session (device token only)", async () => {
     const res = await fetch(`${on.base}/api/mobile/assistant/session`, { method: "POST", headers: { Cookie: on.cookie, "Content-Type": "application/json" }, body: "{}" });
     expect(res.status).toBe(401);
   });
+
+  it("a browser build may call it: the preflight names the headers the chat sends, and a bearer answer carries CORS", async () => {
+    const preflight = await fetch(`${on.base}${PROXY}/runs`, {
+      method: "OPTIONS",
+      headers: { Origin: "https://app.example", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization, content-type, last-event-id" },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("*");
+    expect((preflight.headers.get("access-control-allow-headers") ?? "").toLowerCase()).toContain("last-event-id");
+    const token = await deviceToken("admin@openpost.io", "password");
+    const res = await fetch(`${on.base}${PROXY}/status`, { headers: { Authorization: `Bearer ${token}`, Origin: "https://app.example" } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+  }, 60_000);
 });
