@@ -46,7 +46,8 @@ const SHORT_NAMES: Partial<Record<SocialNetwork, string>> = {
   dzen: "Ролик",
   rutube: "Shorts",
   tiktok: "Видео TikTok",
-  telegram: "Шортс",
+  // Telegram has no Shorts: its `short` is a vertical video in a channel post.
+  telegram: "Вертикальное видео",
   max: "Шортс",
 };
 const BASE_NAMES: Record<VariantFormat, string> = {
@@ -110,7 +111,117 @@ export const FORMAT_GUIDE =
   "Variant `format`: post = a regular feed post; short = one vertical 9:16 video with a short caption " +
   "(YouTube Shorts, Reels, VK/OK Клипы, TikTok, a vertical video in Telegram/MAX); video = one regular video; " +
   "story = one photo or vertical video, lives 24 h; video_note = Telegram «кружок»: one square video ≤ 60 s, " +
-  "no caption (any text goes as a separate message). Omit to use the account's default (its first format).";
+  "no caption (any text goes as a separate message). Omit to use the account's default (its first format). " +
+  "Some platforms show only part of the frame — the format's `safeField` (task `accounts[].safeFields`, " +
+  "`openpost.video.probe`): Telegram has no Shorts, its vertical video shows in the channel feed as the centre " +
+  "square of the 9:16 frame (autoplay, no sound) and as a whole only after a tap — compose for both views.";
+
+// ---- safe field: the part of the frame the platform shows -----------------------------------
+
+export type FieldShape = "square" | "circle";
+
+/**
+ * Where a platform crops the picture. The field is always centred and as large as the frame's shorter
+ * side, so it depends on the frame only through its proportions. Outside the field the video is still
+ * there (seen when it is opened full screen), it just is not what the feed shows.
+ */
+export const SAFE_FIELDS: Partial<Record<SocialNetwork, Partial<Record<VariantFormat, FieldShape>>>> = {
+  // Telegram's channel feed shows a tall video in a near-square window (measured on a phone: the middle ~64 % of
+  // a 9:16 frame); the square is the stricter, client-independent choice. A «кружок» is a circle in its square.
+  telegram: { short: "square", video_note: "circle" },
+};
+
+/** The frame a format is made in when the real video is not known yet. */
+const CANONICAL_FRAME: Partial<Record<VariantFormat, { width: number; height: number }>> = {
+  short: { width: 1080, height: 1920 },
+  video_note: { width: 640, height: 640 },
+};
+
+export interface SafeField {
+  shape: FieldShape;
+  /** The field's box in % of the frame, top-left corner + size (a circle: the square it is inscribed in). */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** The same in pixels of the frame it was computed for. */
+  px: { x: number; y: number; w: number; h: number; frameWidth: number; frameHeight: number };
+}
+
+export function fieldShapeOf(network: string, format: VariantFormat): FieldShape | null {
+  return SAFE_FIELDS[network as SocialNetwork]?.[format] ?? null;
+}
+
+/** The field box for a frame (centred, side = the shorter side). */
+export function fieldBox(shape: FieldShape, frameWidth: number, frameHeight: number): SafeField {
+  const side = Math.min(frameWidth, frameHeight);
+  const left = Math.round((frameWidth - side) / 2);
+  const top = Math.round((frameHeight - side) / 2);
+  const pct = (n: number, of: number) => Math.round((n / of) * 10000) / 100;
+  return {
+    shape,
+    x: pct(left, frameWidth),
+    y: pct(top, frameHeight),
+    w: pct(side, frameWidth),
+    h: pct(side, frameHeight),
+    px: { x: left, y: top, w: side, h: side, frameWidth, frameHeight },
+  };
+}
+
+/** The field of a format on a network, for the real frame size (or the format's usual one); null = no crop. */
+export function safeFieldOf(network: string, format: VariantFormat, size?: { width?: number | null; height?: number | null }): SafeField | null {
+  const shape = fieldShapeOf(network, format);
+  if (!shape) return null;
+  const canon = CANONICAL_FRAME[format] ?? { width: 1080, height: 1920 };
+  const width = size?.width && size.height ? size.width : canon.width;
+  const height = size?.width && size.height ? size.height : canon.height;
+  return fieldBox(shape, width, height);
+}
+
+/** Fields of every format the network has (in the format's usual frame): `{ short: …, video_note: … }`. */
+export function safeFieldsOf(network: string): Partial<Record<VariantFormat, SafeField & { guide: string }>> {
+  const out: Partial<Record<VariantFormat, SafeField & { guide: string }>> = {};
+  for (const format of formatsOf(network)) {
+    const field = safeFieldOf(network, format);
+    if (field) out[format] = { ...field, guide: fieldGuide(network, field) };
+  }
+  return out;
+}
+
+const NETWORK_NAMES: Partial<Record<SocialNetwork, string>> = { telegram: "Telegram" };
+
+/** The brief for whoever makes the video (English: the agent reads it). */
+export function fieldGuide(network: string, field: SafeField): string {
+  const name = NETWORK_NAMES[network as SocialNetwork] ?? network;
+  const { px } = field;
+  if (field.shape === "circle") {
+    return (
+      `${name} cuts a circle of diameter ${px.w} px out of the ${px.frameWidth}×${px.frameHeight} frame; the corners are not shown. ` +
+      "Keep the face / the main subject and any text well inside the circle."
+    );
+  }
+  const tall = px.frameHeight > px.frameWidth;
+  const axis = tall ? "y" : "x";
+  const from = tall ? px.y : px.x;
+  const to = from + px.w;
+  const full = tall ? px.frameHeight : px.frameWidth;
+  return (
+    `${name} shows in the feed (autoplay, no sound) only the centre ${px.w}×${px.h} square of the ${px.frameWidth}×${px.frameHeight} ` +
+    `frame (${axis} ${from}–${to} px); the rest is seen only after the viewer opens the video. Inside the field: the opening frame, ` +
+    "the headline and the main picture of every scene, so it looks finished on its own. Outside it " +
+    `(${axis} 0–${from} and ${to}–${full} px): the background (it must fill the whole frame), captions / subtitles, a logo — nothing the viewer needs before opening.`
+  );
+}
+
+/** One line for the human (readiness check). */
+function fieldNote(network: string, field: SafeField): string {
+  const name = NETWORK_NAMES[network as SocialNetwork] ?? network;
+  const { px } = field;
+  if (field.shape === "circle") return `${name}: кружок обрезает кадр по кругу, углы не видны. Лицо и главное держите внутри круга`;
+  const tall = px.frameHeight > px.frameWidth;
+  const range = tall ? `от ${px.y} до ${px.y + px.h} px по высоте` : `от ${px.x} до ${px.x + px.w} px по ширине`;
+  return `${name} в ленте показывает только центральный квадрат кадра (${px.w}×${px.h}, ${range}). Заголовок и главное — внутри, фон на весь кадр, титры можно за полем`;
+}
 
 // ---- readiness: does the content fit the format ------------------------------------------
 
@@ -267,6 +378,8 @@ export function contentChecks(
       else if (r > 0.6) out.push({ ok: false, level: "warning", text: `Видео не вертикальное (${v.width}×${v.height}), для шортса нужно 9:16` });
       else out.push({ ok: true, level: "info", text: `Вертикальное видео ${v.width}×${v.height}` });
     }
+    const field = safeFieldOf(network, format, v);
+    if (field) out.push({ ok: true, level: "info", text: fieldNote(network, field) });
     if (format === "video_note") {
       if (r !== null && Math.abs(r - 1) > 0.02) out.push({ ok: false, level: "warning", text: `Кружок квадратный: видео ${v.width}×${v.height} будет обрезано` });
       if (v.durationSec && v.durationSec > 60) out.push({ ok: false, level: "error", text: `Кружок не длиннее 60 с (${Math.round(v.durationSec)} с)` });

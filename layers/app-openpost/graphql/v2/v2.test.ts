@@ -802,10 +802,17 @@ describe("variant formats (post / short / story…) and readiness", () => {
   it("format on create (default per network), change before approval, readiness for agent mode", async () => {
     const w = await world();
     const yt = String((await AccountModel.create({ projectId: w.projectId, name: "YT", socialNetwork: "youtube", category: "social" } as never)).id);
-    const accounts = await ok(w.userId, `query($p: ID!) { accounts(projectId: $p) { socialNetwork formats storiesConfigured } }`, { p: w.projectId });
+    const accounts = await ok(w.userId, `query($p: ID!) { accounts(projectId: $p) { socialNetwork formats storiesConfigured safeFields { format shape x y w h guide } } }`, { p: w.projectId });
     const byNet = Object.fromEntries((accounts.accounts as Array<{ socialNetwork: string; formats: string[] }>).map((a) => [a.socialNetwork, a.formats]));
     expect(byNet.youtube).toEqual(["short", "video"]);
     expect(byNet.telegram).toEqual(["post", "short", "video_note", "story"]);
+    // Telegram crops a vertical video to the centre square and a «кружок» to its circle; YouTube shows the frame whole
+    const fields = Object.fromEntries((accounts.accounts as Array<{ socialNetwork: string; safeFields: unknown[] }>).map((a) => [a.socialNetwork, a.safeFields]));
+    expect(fields.youtube).toEqual([]);
+    expect(fields.telegram).toMatchObject([
+      { format: "short", shape: "square", x: 0, y: 21.88, w: 100, h: 56.25 },
+      { format: "video_note", shape: "circle", x: 0, y: 0, w: 100, h: 100 },
+    ]);
 
     const created = await ok(
       w.userId,

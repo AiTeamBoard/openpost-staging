@@ -202,7 +202,7 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
     return video;
   };
 
-  /** GET /media/:id/frame?t=12.5&w=640 → JPEG of the video frame at t seconds (cached). */
+  /** GET /media/:id/frame?t=12.5&w=640[&crop=square|circle] → JPEG of the video frame at t seconds (cached); `crop`: what a feed shows of it. */
   router.get(
     "/media/:id/frame",
     withActor(async (req, res, actor) => {
@@ -210,9 +210,11 @@ export function createMediaRouter(deps: MediaRouterDeps): express.Router {
       const t = Number(req.query.t ?? 0);
       const w = Number(req.query.w ?? 640);
       if (!Number.isFinite(t) || t < 0) throw new WorkflowError("VALIDATION", "t must be seconds ≥ 0");
+      const crop = req.query.crop === undefined ? undefined : String(req.query.crop);
+      if (crop !== undefined && crop !== "square" && crop !== "circle") throw new WorkflowError("VALIDATION", "crop must be square or circle");
       let file: string;
       try {
-        file = await videoOf().frameFile(dto.id, t, Number.isFinite(w) && w > 0 ? w : 640);
+        file = await videoOf().frameFile(dto.id, t, Number.isFinite(w) && w > 0 ? w : 640, crop);
       } catch (e) {
         if (e instanceof FfmpegError) throw new WorkflowError("NOT_FOUND", `No frame: ${e.message}`);
         throw e;

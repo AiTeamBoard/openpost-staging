@@ -52,6 +52,19 @@ input ProjectInput {
 
 # ---- accounts (площадки) ----------------------------------------------------------------------
 
+"The part of the frame a platform shows for a format, centred; x/y/w/h in % of the frame (a circle: the square around it)."
+type SafeField {
+  format: String!
+  "square | circle"
+  shape: String!
+  x: Float!
+  y: Float!
+  w: Float!
+  h: Float!
+  "What goes inside and what may stay outside, for whoever makes the video."
+  guide: String!
+}
+
 "A platform of the project. Credentials are never exposed."
 type Account {
   id: ID!
@@ -73,6 +86,8 @@ type Account {
   storiesConfigured: Boolean!
   "Formats this platform has: post | short | video | story | video_note. The first is the default."
   formats: [String!]!
+  "Formats whose picture the platform crops (Telegram: a vertical video shows as its centre square, a «кружок» as a circle), in the format's usual frame."
+  safeFields: [SafeField!]!
   "The audience the account speaks to; null = none chosen."
   audienceId: ID
   audience: Audience

@@ -5,7 +5,7 @@
  */
 import { setUrlModels, urlId } from "@/v2/url";
 import * as React from "react";
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Link2, Loader2, Maximize, Minimize, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Info, Link2, Loader2, Maximize, Minimize, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,7 @@ import {
 import { EmptyState, NativeSelect } from "../ui";
 import { DEFAULT_PROPS, NotesPanel, noteSummary, type NoteDraft } from "./NotesPanel";
 import { Player, type Overlay } from "./Player";
-import { platformChecks, VIDEO_PLATFORMS } from "./platform";
+import { fieldBox, fieldNote, platformChecks, VIDEO_PLATFORMS } from "./platform";
 import { clamp, formatTime } from "./time";
 import { Timeline, type Selection, type TimelineNote } from "./Timeline";
 
@@ -130,6 +130,12 @@ export function VideoReview({
   const [muted, setMuted] = React.useState(false);
   const [loop, setLoop] = React.useState(false);
   const [showZones, setShowZones] = React.useState(false);
+  // The platform's crop of the frame (Telegram's feed): shown dimmed by default, «Как в ленте» cuts the player to it.
+  const [showField, setShowField] = React.useState(true);
+  const [feed, setFeed] = React.useState(false);
+  React.useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("feed") === "1") setFeed(true);
+  }, []);
   const [showInserts, setShowInserts] = React.useState(true);
   const [selection, setSelection] = React.useState<Selection | null>(null);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
@@ -144,6 +150,8 @@ export function VideoReview({
   const duration = av?.durationSec || elementDuration || 0;
   const fps = av?.fps || 30;
   const platform = VIDEO_PLATFORMS[network];
+  const fieldRule = variant.account?.safeFields?.find((f) => f.format === variant.format) ?? null;
+  const field = fieldRule ? fieldBox(fieldRule.shape, av?.width ?? 1080, av?.height ?? 1920) : null;
   const canEdit = !!viewRev && viewRev.id === currentId && REVIEWABLE.has(variant.status);
   const readOnlyReason = !viewRev
     ? null
@@ -583,6 +591,8 @@ export function VideoReview({
     url.searchParams.set("variant", String(variant.id));
     url.searchParams.set("video", "1");
     url.searchParams.set("t", time.toFixed(1));
+    if (feed) url.searchParams.set("feed", "1");
+    else url.searchParams.delete("feed");
     void navigator.clipboard?.writeText(url.toString()).then(
       () => toast.success(`Ссылка на ${formatTime(time)} скопирована`),
       () => toast.error("Не удалось скопировать"),
@@ -689,6 +699,9 @@ export function VideoReview({
                   overlays={[]}
                   zones={platform?.zones ?? []}
                   showZones={showZones}
+                  field={field}
+                  showField={showField}
+                  feed={feed}
                   onSelect={() => undefined}
                   onMove={() => undefined}
                   onCommit={() => undefined}
@@ -709,6 +722,9 @@ export function VideoReview({
                 overlays={overlays}
                 zones={platform?.zones ?? []}
                 showZones={showZones}
+                field={field}
+                showField={showField}
+                feed={feed}
                 onSelect={(key) => key !== "draft" && setSelectedId(key)}
                 onMove={onOverlayMove}
                 onCommit={onOverlayCommit}
@@ -794,6 +810,25 @@ export function VideoReview({
                 {compact ? "Зоны" : `Зоны ${platform.label}`}
               </label>
             ) : null}
+            {field && (
+              <>
+                <label className={cn("flex items-center gap-1.5 text-xs", feed && "opacity-50")}>
+                  <Checkbox checked={showField} disabled={feed} onCheckedChange={(v) => setShowField(v === true)} />
+                  {compact ? "Поле" : field.shape === "circle" ? "Круг кружка" : `Поле ${platform?.label ?? ""}`.trim()}
+                </label>
+                <Button
+                  type="button"
+                  variant={feed ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-8 text-xs"
+                  aria-pressed={feed}
+                  title="Показать кадр так, как его показывает лента: только поле, остальное видно на весь экран"
+                  onClick={() => setFeed((f) => !f)}
+                >
+                  Как в ленте
+                </Button>
+              </>
+            )}
             <Button type="button" variant="ghost" size="sm" className="ml-auto h-8 text-xs" onClick={copyLink} title="Скопировать ссылку на этот момент" aria-label="Скопировать ссылку на этот момент">
               <Link2 className="h-3.5 w-3.5" />
               {!compact && `Ссылка на ${formatTime(time, { tenths: false })}`}
@@ -841,6 +876,12 @@ export function VideoReview({
               <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-200">
                 <AlertTriangle className="h-3 w-3" aria-hidden />
                 Не удалось разобрать видео: {av.error}
+              </span>
+            )}
+            {field && (
+              <span className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300">
+                <Info className="h-3 w-3" aria-hidden />
+                {fieldNote(platform?.label ?? network, field, av?.width ?? 1080, av?.height ?? 1920)}
               </span>
             )}
             {checks.map((c) => (

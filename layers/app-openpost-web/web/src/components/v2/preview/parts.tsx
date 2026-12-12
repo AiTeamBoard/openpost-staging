@@ -184,6 +184,7 @@ export function MediaThumb({
   showPlay = true,
   index,
   playable = false,
+  cover = false,
 }: {
   media: PreviewMedia;
   className?: string;
@@ -191,6 +192,8 @@ export function MediaThumb({
   index?: number;
   /** Video: ▶ starts it right here (post previews). Off for list thumbnails, where a click selects the row. */
   playable?: boolean;
+  /** Fill the box (centre crop) instead of fitting the whole picture into it, also while playing. */
+  cover?: boolean;
 }) {
   const [playing, setPlaying] = React.useState(false);
   const src = media.kind === "video" ? media.previewUrl : media.previewUrl || media.url;
@@ -200,7 +203,7 @@ export function MediaThumb({
   if (canPlay && playing) {
     return (
       <div className={cn("relative overflow-hidden bg-black", className)}>
-        <video src={media.playUrl ?? media.url} controls autoPlay playsInline className="h-full w-full object-contain" aria-label={alt} />
+        <video src={media.playUrl ?? media.url} controls autoPlay playsInline className={cn("h-full w-full", cover ? "object-cover" : "object-contain")} aria-label={alt} />
         <VideoActions media={media} />
       </div>
     );
@@ -252,15 +255,37 @@ export function MediaThumb({
  * Photo grid like feeds do it: 1 = full width, 2 = halves, 3 = big + 2, 4+ = 2×2 with «+N».
  * `max` caps how many tiles are drawn (the rest go into «+N»).
  */
-export function MediaGrid({ media, max = 4, className, rounded = "rounded-lg" }: { media: PreviewMedia[]; max?: number; className?: string; rounded?: string }) {
+export function MediaGrid({
+  media,
+  max = 4,
+  className,
+  rounded = "rounded-lg",
+  feedCrop = false,
+}: {
+  media: PreviewMedia[];
+  max?: number;
+  className?: string;
+  rounded?: string;
+  /** A single tall video is shown as its centre square — how Telegram's channel feed shows it (safe field, services/formats.ts). */
+  feedCrop?: boolean;
+}) {
   if (media.length === 0) return null;
   const shown = media.slice(0, Math.min(max, 4));
   const rest = media.length - shown.length;
 
   if (shown.length === 1) {
+    const only = shown[0];
+    const tall = only.kind === "video" && (only.height ?? 0) > (only.width ?? Infinity);
+    const square = feedCrop && tall;
     return (
       <div className={cn("overflow-hidden", rounded, className)}>
-        <MediaThumb media={shown[0]} index={0} playable className={shown[0].kind === "video" ? "aspect-[9/16] max-h-[420px] w-full" : "aspect-[4/3] w-full"} />
+        <MediaThumb
+          media={only}
+          index={0}
+          playable
+          cover={square}
+          className={square ? "aspect-square w-full" : only.kind === "video" ? "aspect-[9/16] max-h-[420px] w-full" : "aspect-[4/3] w-full"}
+        />
       </div>
     );
   }

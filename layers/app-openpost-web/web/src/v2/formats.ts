@@ -57,7 +57,8 @@ const SHORT_NAMES: Record<string, string> = {
   dzen: "Ролик",
   rutube: "Shorts",
   tiktok: "Видео TikTok",
-  telegram: "Шортс",
+  // Telegram has no Shorts: its `short` is a vertical video in a channel post.
+  telegram: "Вертикальное видео",
   max: "Шортс",
 };
 
@@ -119,7 +120,8 @@ export function formatLabel(network: string, format: VariantFormat): string {
 
 /** Which mockup renders the variant. */
 export function previewKindFor(network: string, format: VariantFormat): PreviewKind {
-  if (format === "short") return "shorts";
+  // Telegram has no Shorts: its vertical video is a channel post (the feed shows the centre square, see services/formats.ts).
+  if (format === "short") return network === "telegram" ? "telegram" : "shorts";
   if (format === "story") return "story";
   if (format === "video_note") return "video_note";
   if (format === "video") return "video";

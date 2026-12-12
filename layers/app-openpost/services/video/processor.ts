@@ -5,6 +5,7 @@ import { MediaFileModel } from "../../models/MediaFile.js";
 import { WorkflowError, type MediaStorage } from "../workflow/contracts.js";
 import {
   frame,
+  type FrameCrop,
   needsProxy,
   probe,
   proxy,
@@ -78,7 +79,8 @@ export function derivedKeyOf(mediaId: string, metadata: unknown): string {
 export const derivedDir = (key: string) => `.derived/${key}`;
 const storyboardPath = (key: string) => `${derivedDir(key)}/storyboard.jpg`;
 const proxyPath = (key: string) => `${derivedDir(key)}/preview.mp4`;
-const framePath = (key: string, ms: number, width: number) => `${derivedDir(key)}/frames/${ms}_${width}.jpg`;
+const framePath = (key: string, ms: number, width: number, crop?: FrameCrop) =>
+  `${derivedDir(key)}/frames/${ms}_${width}${crop ? `_${crop}` : ""}.jpg`;
 
 export const FRAME_WIDTHS = [160, 320, 640, 1280] as const;
 
@@ -93,8 +95,8 @@ export interface VideoProcessor {
   idle(): Promise<void>;
   /** Process one row now (tests and the queue). */
   process(mediaId: string): Promise<AvMeta | null>;
-  /** Absolute path of a cached JPEG frame at `atSec`, cut on first request. */
-  frameFile(mediaId: string, atSec: number, width?: number): Promise<string>;
+  /** Absolute path of a cached JPEG frame at `atSec`, cut on first request. `crop`: only what the platform's feed shows. */
+  frameFile(mediaId: string, atSec: number, width?: number, crop?: FrameCrop): Promise<string>;
   /** Absolute path of the storyboard sprite, or null when there is none (yet). */
   storyboardFile(mediaId: string): Promise<string | null>;
   /** Absolute path of the light playback copy, or null when there is none (yet). */
@@ -264,7 +266,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
 
     process: processOne,
 
-    async frameFile(mediaId, atSec, width = 640) {
+    async frameFile(mediaId, atSec, width = 640, crop) {
       const row = await loadForFrame(mediaId);
       const w = FRAME_WIDTHS.reduce((best, x) => (Math.abs(x - width) < Math.abs(best - width) ? x : best), FRAME_WIDTHS[0] as number);
       const duration = avMetaOf(row.metadata)?.durationSec ?? null;
@@ -272,14 +274,14 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
       // The last frame starts a bit before the end; asking past it yields no picture.
       if (duration && duration > 0) t = Math.min(t, Math.max(0, duration - 0.05));
       const ms = Math.round(t * 1000);
-      const rel = framePath(derivedKeyOf(mediaId, row.metadata), ms, w);
+      const rel = framePath(derivedKeyOf(mediaId, row.metadata), ms, w, crop);
       const out = local(rel);
       if (await exists(out)) return out;
       const pending = frameInFlight.get(rel);
       if (pending) return pending;
       const job = withFrameSlot(async () => {
         await mkdir(path.dirname(out), { recursive: true });
-        await frame(local(row.storagePath!), ms / 1000, out, w);
+        await frame(local(row.storagePath!), ms / 1000, out, w, crop);
         if (!(await exists(out))) throw new WorkflowError("NOT_FOUND", "No frame at this time");
         return out;
       }).finally(() => frameInFlight.delete(rel));

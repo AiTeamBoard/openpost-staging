@@ -1,7 +1,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import type { VideoNoteKind, VideoNoteProps } from "../api";
-import { hitsZone, type SafeZone } from "./platform";
+import { fieldZones, hitsZone, type FieldBox, type SafeZone } from "./platform";
 import { clamp } from "./time";
 
 /** A text / image insert or a pinned comment drawn over the video at its time. */
@@ -29,6 +29,12 @@ export interface PlayerProps {
   overlays: Overlay[];
   zones: SafeZone[];
   showZones: boolean;
+  /** What the platform's feed shows of the frame (Telegram: the centre square / a circle); null = it shows all. */
+  field?: FieldBox | null;
+  /** Dim what lies outside the field. */
+  showField?: boolean;
+  /** Show only the field, as the feed does (the rest is seen when the video is opened). */
+  feed?: boolean;
   onSelect: (key: string) => void;
   /** While dragging (local preview). */
   onMove: (key: string, props: VideoNoteProps) => void;
@@ -57,6 +63,9 @@ export function Player({
   overlays,
   zones,
   showZones,
+  field = null,
+  showField = false,
+  feed = false,
   onSelect,
   onMove,
   onCommit,
@@ -90,54 +99,92 @@ export function Player({
 
   const w0 = width ?? natural?.w ?? 1080;
   const h0 = height ?? natural?.h ?? 1920;
-  const aspect = w0 / h0;
-  const boxH = Math.max(120, Math.min(maxH, outerW ? outerW / aspect : maxH));
-  const boxW = boxH * aspect;
+  // Feed view: the window is the field only, the whole frame (the «stage») sits behind it, shifted.
+  const feedOn = feed && !!field;
+  const seenW = feedOn ? (field.w / 100) * w0 : w0;
+  const seenH = feedOn ? (field.h / 100) * h0 : h0;
+  const seenAspect = seenW / seenH;
+  const winH = Math.max(120, Math.min(maxH, outerW ? outerW / seenAspect : maxH));
+  const winW = winH * seenAspect;
+  const scale = winW / seenW;
+  const boxW = w0 * scale;
+  const boxH = h0 * scale;
+  const offX = feedOn ? (field.x / 100) * boxW : 0;
+  const offY = feedOn ? (field.y / 100) * boxH : 0;
+  // An insert outside a square field is not seen in the feed: flag it like a platform zone.
+  const hitZones = [...(showZones ? zones : []), ...(showField && field && !feedOn ? fieldZones(field) : [])];
 
   return (
     <div ref={outerRef} className={cn("flex w-full justify-center", fill && "min-h-0 flex-1 items-center overflow-hidden", className)}>
-      <div className="relative overflow-hidden rounded-lg bg-black" style={{ width: boxW, height: boxH }}>
-        <video
-          ref={videoRef}
-          src={src}
-          poster={poster ?? undefined}
-          preload="auto"
-          playsInline
-          className="absolute inset-0 h-full w-full object-contain"
-          onLoadedMetadata={(e) => {
-            const v = e.currentTarget;
-            if (v.videoWidth && v.videoHeight) setNatural({ w: v.videoWidth, h: v.videoHeight });
-          }}
-          onClick={(e) => {
-            if (!onPictureClick) return;
-            const r = e.currentTarget.getBoundingClientRect();
-            onPictureClick(((e.clientX - r.left) / r.width) * 100, ((e.clientY - r.top) / r.height) * 100);
-          }}
-        />
-        {showZones &&
-          zones.map((z, i) => (
-            <div
-              key={i}
-              aria-hidden
-              className="pointer-events-none absolute border border-dashed border-amber-300/80 bg-amber-300/15"
-              style={{ left: `${z.x}%`, top: `${z.y}%`, width: `${z.w}%`, height: `${z.h}%` }}
-            >
-              <span className="absolute left-1 top-0.5 text-[10px] font-medium text-amber-100 drop-shadow">{z.label}</span>
-            </div>
-          ))}
-        {overlays.map((o) => (
-          <OverlayBox
-            key={o.key}
-            overlay={o}
-            boxW={boxW}
-            boxH={boxH}
-            zones={showZones ? zones : []}
-            onSelect={onSelect}
-            onMove={onMove}
-            onCommit={onCommit}
+      <div
+        className={cn("relative overflow-hidden bg-black", feedOn && field.shape === "circle" ? "rounded-full" : "rounded-lg")}
+        style={{ width: winW, height: winH }}
+      >
+        <div className="absolute" style={{ width: boxW, height: boxH, left: -offX, top: -offY }}>
+          <video
+            ref={videoRef}
+            src={src}
+            poster={poster ?? undefined}
+            preload="auto"
+            playsInline
+            className="absolute inset-0 h-full w-full object-contain"
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget;
+              if (v.videoWidth && v.videoHeight) setNatural({ w: v.videoWidth, h: v.videoHeight });
+            }}
+            onClick={(e) => {
+              if (!onPictureClick) return;
+              const r = e.currentTarget.getBoundingClientRect();
+              onPictureClick(((e.clientX - r.left) / r.width) * 100, ((e.clientY - r.top) / r.height) * 100);
+            }}
           />
-        ))}
-        {children}
+          {showZones &&
+            zones.map((z, i) => (
+              <div
+                key={i}
+                aria-hidden
+                className="pointer-events-none absolute border border-dashed border-amber-300/80 bg-amber-300/15"
+                style={{ left: `${z.x}%`, top: `${z.y}%`, width: `${z.w}%`, height: `${z.h}%` }}
+              >
+                <span className="absolute left-1 top-0.5 text-[10px] font-medium text-amber-100 drop-shadow">{z.label}</span>
+              </div>
+            ))}
+          {field && showField && !feedOn && (
+            <>
+              {/* The shadow of this box dims everything around it (the stage clips it). */}
+              <div
+                aria-hidden
+                data-testid="safe-field"
+                className={cn("pointer-events-none absolute border-2 border-dashed border-sky-300/90", field.shape === "circle" && "rounded-full")}
+                style={{ left: `${field.x}%`, top: `${field.y}%`, width: `${field.w}%`, height: `${field.h}%`, boxShadow: "0 0 0 9999px rgba(0,0,0,.55)" }}
+              >
+                <span className="absolute left-1.5 top-1 rounded bg-sky-500/90 px-1 text-[10px] font-medium text-white">в ленте</span>
+              </div>
+              {field.shape === "square" && field.y > 8 && (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 -translate-y-1/2 text-center text-[10px] font-medium text-white/80"
+                  style={{ top: `${field.y / 2}%` }}
+                >
+                  вне ленты · видно на весь экран
+                </span>
+              )}
+            </>
+          )}
+          {overlays.map((o) => (
+            <OverlayBox
+              key={o.key}
+              overlay={o}
+              boxW={boxW}
+              boxH={boxH}
+              zones={hitZones}
+              onSelect={onSelect}
+              onMove={onMove}
+              onCommit={onCommit}
+            />
+          ))}
+          {children}
+        </div>
       </div>
     </div>
   );

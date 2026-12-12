@@ -33,6 +33,18 @@ Never put the key in a URL, a file or the log. Full guide: `openpost.help.workfl
    Can't do it → `tasks.release`. Broken → `tasks.fail { error, retry }`.
 6. Back to 1.
 
+## Video: compose for the frame the platform shows (safe field)
+
+Some platforms show only part of the frame. It is in `accounts[].safeFields` of the task (per format: `shape`, box in % and
+pixels, a `guide`) and in `openpost.video.probe { mediaId, variantId }` → `safeField` (pixels of your real video).
+- **Telegram has no Shorts.** A vertical video in a channel plays in the feed (autoplay, no sound) as the **centre square** of
+  the 9:16 frame — for 1080×1920 that is y 420–1500 — and as a whole only after a tap. A «кружок» (`video_note`) is a circle in its square.
+- Compose for **both views**. Inside the field: the opening frame, the headline and the main picture of every scene — the feed view
+  must look finished on its own. The background fills the whole frame (no black bars). Captions / subtitles, a logo and extras may sit
+  outside the field (seen when opened); anything the viewer must read before tapping goes inside.
+- Before you upload, check with `openpost.video.frame { mediaId, t, view: "feed", variantId }` — the frame cut the way the feed shows it.
+  Look at the first frame and a few scenes. The human sees the same in «Проверка видео» (checkbox «Поле», button «Как в ленте»).
+
 ## Chunks: the project's ready pieces
 
 `generate` and `update_listing` tasks carry `chunks`: prompts, fixed texts, links, logos, stickers, music, intro/outro clips,

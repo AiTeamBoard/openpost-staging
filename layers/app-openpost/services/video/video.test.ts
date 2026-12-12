@@ -378,6 +378,16 @@ describe.skipIf(!hasFfmpeg)("video processing (ffmpeg)", () => {
     const last = await video.frameFile(dto.id, 99, 160);
     expect((await stat(last)).size).toBeGreaterThan(500);
 
+    // what a feed shows of it: the centre square, or its circle; cached apart from the whole frame
+    const square = await video.frameFile(dto.id, 1.5, 320, "square");
+    expect(square).toMatch(/frames\/1500_320_square\.jpg$/);
+    const size = (f: string) => JSON.parse(execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", f]).toString()).streams[0];
+    expect(size(square)).toMatchObject({ width: 320, height: 320 });
+    expect(size(frame)).toMatchObject({ width: 320, height: 568 });
+    const circle = await video.frameFile(dto.id, 1.5, 320, "circle");
+    expect(size(circle)).toMatchObject({ width: 320, height: 320 });
+    expect(circle).not.toBe(square);
+
     // a small h264 original plays as is: no copy
     expect(av.proxy).toBeNull();
     expect((await media.get(w.user, dto.id)).av?.proxy).toBeNull();

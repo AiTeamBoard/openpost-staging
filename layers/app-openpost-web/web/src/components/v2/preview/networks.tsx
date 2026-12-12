@@ -81,7 +81,7 @@ export function TelegramPreview({ network, text, media, account, date, limit, mo
         </div>
       </div>
       <div className={cn("overflow-hidden rounded-2xl rounded-bl-md bg-white shadow-sm", mode === "mobile" ? "mr-6" : "mr-24")}>
-        {album.length > 0 && <MediaGrid media={album} max={album.length} rounded="rounded-none" />}
+        {album.length > 0 && <MediaGrid media={album} max={album.length} rounded="rounded-none" feedCrop={network === "telegram"} />}
         {text && (
           <div className="px-3 pt-2 text-[15px] leading-snug text-slate-900">
             <ExpandableText text={text} limit={limit} foldAt={meta.limits.foldAt} moreLabel="Читать далее" />

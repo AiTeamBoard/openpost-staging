@@ -332,6 +332,9 @@ export interface PreviewMedia {
   downloadUrl?: string;
   /** Original size, bytes (shown on «Скачать оригинал»). */
   size?: number;
+  /** Videos: frame size, once measured. */
+  width?: number;
+  height?: number;
 }
 
 /** The account (площадка) a preview is rendered for. Listing fields are only used by listing cards. */
@@ -350,6 +353,9 @@ export type PreviewMode = "mobile" | "desktop";
 /** Maps a MediaDTO to the preview shape. */
 export function toPreviewMedia(m: MediaDTO): PreviewMedia {
   const kind: MediaKind = m.kind === "image" || m.kind === "video" ? m.kind : "other";
-  const video = kind === "video" ? { playUrl: playUrlOf(m), downloadUrl: downloadUrlOf(m), size: m.size } : {};
+  const video =
+    kind === "video"
+      ? { playUrl: playUrlOf(m), downloadUrl: downloadUrlOf(m), size: m.size, ...(m.av?.width && m.av?.height ? { width: m.av.width, height: m.av.height } : {}) }
+      : {};
   return { id: m.id, url: m.url, kind, previewUrl: m.previewUrl, name: m.name, ...video };
 }

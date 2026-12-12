@@ -1,6 +1,7 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
-import { VIDEO_NOTE_STATUSES } from "../../models/enums.js";
+import { VIDEO_NOTE_STATUSES, type VariantFormat } from "../../models/enums.js";
 import { avMetaOf } from "../../services/video/processor.js";
+import { fieldGuide, normalizeFormat, safeFieldOf } from "../../services/formats.js";
 import { AccountModel } from "../../models/Account.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
@@ -115,13 +116,18 @@ export const videoTools: IMcpTool[] = [
     group: GROUP,
     description:
       "URL of a JPEG frame of a video at `t` seconds (GET it with your `Authorization` header). Use it to check your " +
-      "edit or to see the context of a note. `width` 160 / 320 / 640 / 1280 (nearest is used).",
+      "edit or to see the context of a note. `width` 160 / 320 / 640 / 1280 (nearest is used). " +
+      "`view: \"feed\"` + `variantId`: the frame as the platform's feed shows it — Telegram's vertical video cut to the " +
+      "centre square, a «кружок» cut to its circle. Look at it before submitting: the headline and the main picture must " +
+      "look finished there (captions may stay outside).",
     inputSchema: {
       type: "object",
       properties: {
         mediaId: idSchema("Media (video)"),
         t: { type: "number", minimum: 0, description: "Time, seconds." },
         width: { type: "integer", enum: [160, 320, 640, 1280], default: 640 },
+        view: { type: "string", enum: ["full", "feed"], default: "full", description: "feed needs variantId (its platform and format decide the crop)." },
+        variantId: { ...idSchema("Variant"), description: "For view=feed: the variant the video is for." },
       },
       required: ["mediaId", "t"],
       additionalProperties: false,
@@ -132,7 +138,18 @@ export const videoTools: IMcpTool[] = [
       const t = seconds(p, "t");
       if (t == null) throw invalid("t is required");
       const width = typeof p.width === "number" ? p.width : 640;
-      return { mediaId: media.id, t, url: `/media/${media.id}/frame?t=${t.toFixed(2)}&w=${width}`, method: "GET" };
+      const view = oneOf(p, "view", ["full", "feed"] as const) ?? "full";
+      let crop = "";
+      let note: string | undefined;
+      if (view === "feed") {
+        const variantId = uuid(p, "variantId");
+        if (!variantId) throw invalid("view=feed needs variantId");
+        const { network, format } = await platformOfVariant(actor, variantId);
+        const field = network ? safeFieldOf(network, format) : null;
+        if (field) crop = `&crop=${field.shape}`;
+        else note = `${network ?? "This platform"} does not crop the ${format} format: the frame is shown whole.`;
+      }
+      return { mediaId: media.id, t, view, url: `/media/${media.id}/frame?t=${t.toFixed(2)}&w=${width}${crop}`, method: "GET", ...(note ? { note } : {}) };
     },
   }),
 
@@ -141,7 +158,9 @@ export const videoTools: IMcpTool[] = [
     group: GROUP,
     description:
       "Parameters of a video / audio file found by ffmpeg: durationSec, width, height, fps, hasAudio, codecs, " +
-      "the storyboard layout, and `checks` for the variant's platform when `variantId` is given (duration limit, 9:16). " +
+      "the storyboard layout, and for the variant's platform when `variantId` is given: `checks` (duration limit, 9:16) and " +
+      "`safeField` — the part of the frame the platform shows (Telegram: the centre square; a «кружок»: its circle) in % and " +
+      "in pixels of THIS video, with a `guide` on what goes inside and what may stay outside. " +
       "`status: running` → processing is still going, ask again in a few seconds.",
     inputSchema: {
       type: "object",
@@ -159,25 +178,29 @@ export const videoTools: IMcpTool[] = [
       const av = avMetaOf(row?.metadata);
       const { waveform: _w, ...rest } = av ?? ({} as Record<string, unknown>);
       let checks: Array<{ ok: boolean; message: string }> = [];
+      let safeField: (ReturnType<typeof safeFieldOf> & { guide: string }) | null = null;
       const variantId = uuid(p, "variantId");
       if (variantId && av?.status === "done") {
-        const network = await networkOfVariant(actor, variantId);
+        const { network, format } = await platformOfVariant(actor, variantId);
         checks = platformChecks(network, av.durationSec ?? 0, av.width ?? null, av.height ?? null);
+        const field = network ? safeFieldOf(network, format, { width: av.width, height: av.height }) : null;
+        if (network && field) safeField = { ...field, guide: fieldGuide(network, field) };
       }
-      return { mediaId: media.id, kind: media.kind, mimeType: media.mimeType, size: media.size, av: av ? rest : null, checks };
+      return { mediaId: media.id, kind: media.kind, mimeType: media.mimeType, size: media.size, av: av ? rest : null, checks, safeField };
     },
   }),
 ];
 
-/** The platform of a variant (access-checked through its publication). */
-async function networkOfVariant(actor: Actor, variantId: string): Promise<string | null> {
-  const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId"] });
+/** The platform and format of a variant (access-checked through its publication). */
+async function platformOfVariant(actor: Actor, variantId: string): Promise<{ network: string | null; format: VariantFormat }> {
+  const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId", "format"] });
   if (!row) throw invalid("variantId: no such variant");
+  const format = normalizeFormat(row.format);
   const publication = await service("workflow").getPublication(actor, String(row.publicationId));
   const accountId = publication.variants.find((v) => v.id === variantId)?.accountId;
-  if (accountId == null) return null;
+  if (accountId == null) return { network: null, format };
   const account = await AccountModel.findByPk(accountId, { attributes: ["id", "socialNetwork"] });
-  return account?.socialNetwork ?? null;
+  return { network: account?.socialNetwork ?? null, format };
 }
 
 /** Rough limits of vertical-video platforms; the UI shows the same (web: v2/g2/video/platform.ts). */

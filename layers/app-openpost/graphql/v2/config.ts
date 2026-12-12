@@ -40,7 +40,7 @@ import {
 } from "../../services/audiences.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { MEDIA_MIME_TYPES, maxBytesFor } from "../../services/media/MediaServiceImpl.js";
-import { formatsOf } from "../../services/formats.js";
+import { formatsOf, safeFieldsOf } from "../../services/formats.js";
 import { variantReadiness } from "../../services/readiness.js";
 import {
   assertNothingInFlight,
@@ -672,6 +672,7 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
       return !!row && storiesConfigured(row);
     }),
     formats: (a: { socialNetwork: string }) => formatsOf(a.socialNetwork),
+    safeFields: (a: { socialNetwork: string }) => Object.entries(safeFieldsOf(a.socialNetwork)).map(([format, f]) => ({ format, ...f })),
     audience: authed(async (_actor, _args, a: { projectId: string; audienceId: string | null }) => {
       if (a.audienceId == null) return null;
       const row = await AudienceModel.findOne({ where: { id: a.audienceId, projectId: a.projectId } });

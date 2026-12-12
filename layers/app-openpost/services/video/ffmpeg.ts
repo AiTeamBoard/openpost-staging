@@ -194,11 +194,25 @@ export async function waveform(file: string, durationSec: number): Promise<Wavef
 
 // ---- single frame ----------------------------------------------------------------------------
 
-export async function frame(file: string, atSec: number, out: string, width: number): Promise<void> {
+/**
+ * `crop` = what a platform shows of the frame (see the safe field in services/formats.ts): `square` is the
+ * centre square, `circle` the same with the corners blacked out (a Telegram «кружок»).
+ */
+export type FrameCrop = "square" | "circle";
+
+export function frameFilter(width: number, crop?: FrameCrop): string {
+  if (!crop) return `scale=${width}:-2`;
+  const square = `crop='min(iw,ih)':'min(iw,ih)',scale=${width}:${width}`;
+  if (crop === "square") return square;
+  const inside = "lte(hypot(X-W/2,Y-H/2),min(W,H)/2)";
+  return `${square},format=yuv420p,geq=lum='if(${inside},lum(X,Y),16)':cb='if(${inside},cb(X,Y),128)':cr='if(${inside},cr(X,Y),128)'`;
+}
+
+export async function frame(file: string, atSec: number, out: string, width: number, crop?: FrameCrop): Promise<void> {
   // -ss before -i seeks fast (to the nearest keyframe, then decodes up to the exact time).
   await run(
     FFMPEG(),
-    ["-v", "error", "-y", "-ss", atSec.toFixed(3), "-i", file, "-frames:v", "1", "-vf", `scale=${width}:-2`, "-q:v", "3", out],
+    ["-v", "error", "-y", "-ss", atSec.toFixed(3), "-i", file, "-frames:v", "1", "-vf", frameFilter(width, crop), "-q:v", "3", out],
     { timeoutMs: 60_000 },
   );
 }

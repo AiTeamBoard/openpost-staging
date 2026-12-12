@@ -139,6 +139,51 @@ describe("OpenPost MCP video tools", () => {
     expect(platformChecks("dzen", 30, 1080, 1920)).toEqual([]);
   });
 
+  it("Telegram: the safe field reaches the agent (task context, probe, feed frame)", async () => {
+    const tg = String((await AccountModel.create({ projectId, name: "TG", socialNetwork: "telegram", category: "social", credentials: {} })).id);
+    const v = await video("tg.mp4", { durationSec: 30, width: 1080, height: 1920, hasVideo: true, hasAudio: true });
+    const pub = (await call(server, agent, "openpost.content.publications.create", {
+      projectId,
+      name: "tg",
+      variants: [{ accountId: tg, content: "x", mediaIds: [v], format: "short" }],
+    })) as { variants: VariantDTO[] };
+    const variantId = pub.variants[0].id;
+
+    const probe = (await call(server, agent, "openpost.video.probe", { mediaId: v, variantId })) as {
+      safeField: { shape: string; y: number; h: number; px: { y: number; h: number }; guide: string } | null;
+    };
+    expect(probe.safeField).toMatchObject({ shape: "square", y: 21.88, h: 56.25, px: { y: 420, h: 1080 } });
+    expect(probe.safeField!.guide).toContain("captions");
+
+    // the feed view is the platform's crop of the frame; the full view stays whole
+    expect(await call(server, agent, "openpost.video.frame", { mediaId: v, t: 3, view: "feed", variantId })).toMatchObject({
+      view: "feed",
+      url: `/media/${v}/frame?t=3.00&w=640&crop=square`,
+    });
+    expect(await call(server, agent, "openpost.video.frame", { mediaId: v, t: 3 })).toMatchObject({ view: "full", url: `/media/${v}/frame?t=3.00&w=640` });
+    expect((await callError(server, agent, "openpost.video.frame", { mediaId: v, t: 3, view: "feed" })).message).toMatch(/needs variantId/);
+
+    // a platform that does not crop: the whole frame, with a note
+    const yt = (await call(server, agent, "openpost.content.publications.create", {
+      projectId,
+      name: "yt",
+      variants: [{ accountId, content: "x", mediaIds: [v] }],
+    })) as { variants: VariantDTO[] };
+    const whole = (await call(server, agent, "openpost.video.frame", { mediaId: v, t: 3, view: "feed", variantId: yt.variants[0].id })) as { url: string; note?: string };
+    expect(whole.url).not.toContain("crop=");
+    expect(whole.note).toContain("shown whole");
+    const ytProbe = (await call(server, agent, "openpost.video.probe", { mediaId: v, variantId: yt.variants[0].id })) as { safeField: unknown };
+    expect(ytProbe.safeField).toBeNull();
+
+    // the task context carries the fields next to the formats
+    await getServices().workflow.requestChanges(user, variantId, "Перемонтировать");
+    const ctx = (await call(server, agent, "openpost.tasks.claim", { types: ["revise"] })) as TaskContext;
+    const account = ctx.accounts.find((a) => String(a.id) === tg) as unknown as { safeFields: Record<string, { shape: string; px: { y: number } }> };
+    expect(account.safeFields.short).toMatchObject({ shape: "square", px: { y: 420 } });
+    expect(account.safeFields.video_note.shape).toBe("circle");
+    expect(WORKFLOW_GUIDE).toContain("safe field");
+  });
+
   it("picture review: marks (spot, area, background, text) → revise task → agent redraws, answers, submits", async () => {
     const image = async (name: string) =>
       String(

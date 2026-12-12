@@ -28,7 +28,7 @@ import {
   type VariantStatus,
 } from "../../models/enums.js";
 import { normalizePublishMode, type VariantFormat } from "../../models/enums.js";
-import { formatFor, formatLabel, formatsOf, normalizeFormat, variantFormatsOf } from "../formats.js";
+import { formatFor, formatLabel, formatsOf, normalizeFormat, safeFieldsOf, variantFormatsOf } from "../formats.js";
 import { createProjectAccess } from "./access.js";
 import { normalizeRevisionVideo } from "../video/revisionVideo.js";
 import { notesOfVariant, openNotesBrief, visibleWhere } from "../video/notes.js";
@@ -1156,6 +1156,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         postTime: a.postTime ?? null,
         publishMode: normalizePublishMode(a.publishMode),
         formats: formatsOf(a.socialNetwork),
+        // Formats whose picture the platform crops: {short: {shape, x, y, w, h, px, guide}} — compose the video by it.
+        safeFields: safeFieldsOf(a.socialNetwork),
         format: variantFormatsOf(payload.variantFormats)[String(a.id)] ?? null,
       })),
       variant: variant ? await variantDTO(variant) : null,

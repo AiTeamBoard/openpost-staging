@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contentChecks, defaultFormat, formatFor, formatLabel, formatsOf } from "./formats.js";
+import { contentChecks, defaultFormat, fieldBox, formatFor, formatLabel, formatsOf, safeFieldOf, safeFieldsOf } from "./formats.js";
 
 describe("formats", () => {
   it("per network, first is the default", () => {
@@ -29,6 +29,51 @@ describe("formats", () => {
     expect(errors(contentChecks("telegram", "video_note", { text: "", media: [{ ...vertical, durationSec: 90 }] }))).toHaveLength(1);
     expect(errors(contentChecks("telegram", "story", { text: "", media: [vertical, vertical] }))).toHaveLength(1);
     expect(errors(contentChecks("telegram", "post", { text: "", media: [] }))).toHaveLength(1);
+  });
+});
+
+describe("safe field: what the platform shows of the frame", () => {
+  it("Telegram has no Shorts: a vertical video is the centre square of the 9:16 frame", () => {
+    expect(formatLabel("telegram", "short")).toBe("Вертикальное видео");
+    expect(formatLabel("youtube", "short")).toBe("Shorts");
+    const f = safeFieldOf("telegram", "short", { width: 1080, height: 1920 })!;
+    expect(f).toMatchObject({ shape: "square", x: 0, y: 21.88, w: 100, h: 56.25 });
+    expect(f.px).toEqual({ x: 0, y: 420, w: 1080, h: 1080, frameWidth: 1080, frameHeight: 1920 });
+  });
+
+  it("depends on the real frame; without one — the format's usual frame", () => {
+    expect(safeFieldOf("telegram", "short")!.px).toMatchObject({ y: 420, h: 1080 });
+    expect(safeFieldOf("telegram", "short", { width: 720, height: 1280 })!.px).toMatchObject({ y: 280, h: 720 });
+    // a wide video is cropped on the sides
+    expect(fieldBox("square", 1920, 1080).px).toMatchObject({ x: 420, y: 0, w: 1080, h: 1080 });
+    expect(fieldBox("square", 1000, 1000)).toMatchObject({ x: 0, y: 0, w: 100, h: 100 });
+  });
+
+  it("a «кружок» is a circle in its square; other formats and networks are not cropped", () => {
+    expect(safeFieldOf("telegram", "video_note")).toMatchObject({ shape: "circle", x: 0, y: 0, w: 100, h: 100 });
+    expect(safeFieldOf("telegram", "post")).toBeNull();
+    expect(safeFieldOf("telegram", "story")).toBeNull();
+    expect(safeFieldOf("youtube", "short")).toBeNull();
+  });
+
+  it("task context: fields of the formats a network has, with a brief for the maker", () => {
+    const fields = safeFieldsOf("telegram");
+    expect(Object.keys(fields)).toEqual(["short", "video_note"]);
+    expect(fields.short!.guide).toMatch(/centre 1080×1080 square of the 1080×1920 frame \(y 420–1500 px\)/);
+    expect(fields.short!.guide).toMatch(/captions/);
+    expect(fields.video_note!.guide).toMatch(/circle/);
+    expect(safeFieldsOf("youtube")).toEqual({});
+  });
+
+  it("readiness tells the reviewer what the feed shows", () => {
+    const vertical = { kind: "video", mimeType: "video/mp4", width: 1080, height: 1920, durationSec: 30 };
+    const note = contentChecks("telegram", "short", { text: "x", media: [vertical] }).find((c) => c.text.includes("квадрат"));
+    expect(note).toMatchObject({ ok: true, level: "info" });
+    expect(note!.text).toContain("от 420 до 1500 px по высоте");
+    const circle = contentChecks("telegram", "video_note", { text: "", media: [{ ...vertical, width: 640, height: 640 }] });
+    expect(circle.some((c) => c.text.includes("по кругу"))).toBe(true);
+    // a platform that does not crop says nothing about a field
+    expect(contentChecks("youtube", "short", { text: "x", media: [vertical] }).some((c) => c.text.includes("квадрат"))).toBe(false);
   });
 });
 

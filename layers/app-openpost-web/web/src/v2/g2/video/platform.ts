@@ -12,6 +12,44 @@ export interface SafeZone {
   label: string;
 }
 
+/**
+ * The part of the frame a platform shows (Telegram's feed: the centre square of a tall video, a «кружок»: a circle).
+ * % of the frame. Server twin: services/formats.ts `fieldBox`; the shape comes from `Account.safeFields`.
+ */
+export interface FieldBox {
+  shape: "square" | "circle";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The field for the real frame: centred, as large as the frame's shorter side. */
+export function fieldBox(shape: FieldBox["shape"], frameW: number, frameH: number): FieldBox {
+  const side = Math.min(frameW, frameH);
+  const pct = (n: number, of: number) => Math.round((n / of) * 10000) / 100;
+  return { shape, x: pct((frameW - side) / 2, frameW), y: pct((frameH - side) / 2, frameH), w: pct(side, frameW), h: pct(side, frameH) };
+}
+
+/** The picture outside a square field, as zones (an insert there is not seen in the feed, only when the video is opened). */
+export function fieldZones(f: FieldBox): SafeZone[] {
+  if (f.shape === "circle") return [];
+  const label = "вне ленты";
+  const out: SafeZone[] = [];
+  if (f.y > 0) out.push({ x: 0, y: 0, w: 100, h: f.y, label }, { x: 0, y: f.y + f.h, w: 100, h: 100 - f.y - f.h, label });
+  if (f.x > 0) out.push({ x: 0, y: 0, w: f.x, h: 100, label }, { x: f.x + f.w, y: 0, w: 100 - f.x - f.w, h: 100, label });
+  return out;
+}
+
+/** One line under the player: what the feed shows. */
+export function fieldNote(platform: string, f: FieldBox, frameW: number, frameH: number): string {
+  if (f.shape === "circle") return `${platform}: кружок обрезается по кругу, углы не видны`;
+  const side = Math.round((f.w / 100) * frameW);
+  const tall = frameH > frameW;
+  const from = Math.round(((tall ? f.y : f.x) / 100) * (tall ? frameH : frameW));
+  return `${platform} в ленте: центральный квадрат ${side}×${Math.round((f.h / 100) * frameH)} (${tall ? "высота" : "ширина"} ${from}–${from + side} px), остальное видно на весь экран`;
+}
+
 export interface VideoPlatform {
   label: string;
   maxSec: number | null;

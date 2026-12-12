@@ -20,6 +20,8 @@ export interface GAccount {
   isActive: boolean;
   /** Formats the platform has (first = default): post | short | video | story | video_note. */
   formats?: string[];
+  /** Formats whose picture the platform crops (Telegram: a vertical video → the centre square, «кружок» → circle). */
+  safeFields?: Array<{ format: string; shape: "square" | "circle"; x: number; y: number; w: number; h: number; guide: string }>;
   publishMode?: AccountPublishMode;
   /** Language of the account's posts — its audience's (ru, en, es…); null = not set. */
   language?: string | null;
@@ -246,7 +248,7 @@ const AUDIENCE = `variantId accountId accountName socialNetwork`;
 export const VIDEO_NOTE = `id mediaKind variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
   chunk { id name kind } props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
   authorType authorUserId authorWorkerId frameUrl endFrameUrl createdAt updatedAt`;
-const ACCOUNT = `id name socialNetwork category url isActive formats publishMode language audience { id name language }`;
+const ACCOUNT = `id name socialNetwork category url isActive formats safeFields { format shape x y w h guide } publishMode language audience { id name language }`;
 const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status content mediaIds media { ${MEDIA} }
   scheduledAt effectiveScheduledAt currentRevisionId currentRevisionNumber currentRevision { ${REVISION} }
   approvedRevisionId approvedAt approvedByUserId externalUrl screenshotUrl publishedAt platformScheduledAt publishMode format
