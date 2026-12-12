@@ -43,6 +43,8 @@ export const routes = {
   profile: () => "/profile",
   /** «Подключить приложение»: QR for the mobile app and the connected devices. */
   connectApp: () => "/profile/app",
+  /** «Ассистент»: the in-app assistant; `?c=<conversation id>` opens one of the person's conversations. */
+  assistant: (conversationId?: string) => (conversationId ? `/assistant?c=${encodeURIComponent(conversationId)}` : "/assistant"),
   kit: () => "/v2/kit",
 };
 

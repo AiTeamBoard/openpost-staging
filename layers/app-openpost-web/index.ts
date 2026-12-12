@@ -8,6 +8,8 @@ import {
   getUserFromRequest,
   type AuthUser,
 } from "../app-openpost/services/AuthService.js";
+import { adminizerOf } from "../app-openpost/assistant/group.js";
+import { clearAssistantSession } from "../app-openpost/assistant/session.js";
 import { translateLink } from "./legacyLinks.js";
 import { G1_PAGES } from "./v2pages/g1.js";
 import { G2_PAGES } from "./v2pages/g2.js";
@@ -106,6 +108,8 @@ export default class AppOpenPostFrontend extends AppInertiajs {
 
     this.appManager.app.post("/auth/logout", (_req: Request, res: Response) => {
       res.clearCookie(AUTH_COOKIE_NAME, { path: "/" });
+      // The assistant chat's short adminizer session goes with the web session.
+      clearAssistantSession(res, adminizerOf(this.appManager));
       res.redirect(302, "/login");
     });
   }

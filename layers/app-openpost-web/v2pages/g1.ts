@@ -12,4 +12,5 @@ export const G1_PAGES: V2PageDef[] = [
   v2Page("/agents", "v2/Agents", "Агенты"),
   v2Page("/profile", "v2/Profile", "Профиль"),
   v2Page("/profile/app", "v2/ConnectApp", "Подключить приложение"),
+  v2Page("/assistant", "v2/Assistant", "Ассистент"),
 ];

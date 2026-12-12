@@ -18,6 +18,7 @@ import {
   Puzzle,
   Tags,
   Smartphone,
+  Sparkles,
   User,
   WifiOff,
   Hourglass,
@@ -442,6 +443,9 @@ function UserMenu({ user, onNavigate, onLogout }: { user: ShellUser; onNavigate?
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => go(routes.connectApp())}>
           <Smartphone className="mr-2 h-4 w-4" aria-hidden /> Подключить приложение
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => go(routes.assistant())}>
+          <Sparkles className="mr-2 h-4 w-4" aria-hidden /> Ассистент
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => go(routes.agents())}>
           <Bot className="mr-2 h-4 w-4" aria-hidden /> Агенты
