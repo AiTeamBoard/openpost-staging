@@ -33,6 +33,7 @@ export const workersTools: IMcpTool[] = [
   defineTool({
     name: "openpost.workers.me",
     group: GROUP,
+    workerOnly: true,
     groupDescription: GROUP_DESCRIPTION,
     description:
       "Who am I: the worker behind this key (or the admin key) and the projects it can access. Call this first. " +
@@ -97,6 +98,7 @@ export const workersTools: IMcpTool[] = [
   defineTool({
     name: "openpost.workers.issueKey",
     group: GROUP,
+    workerOnly: true,
     description:
       "Issue a new worker key (e.g. for a helper agent) for your owner. The key is returned ONCE — store it. " +
       "allowedProjectIds must be a subset of your own; if you are restricted and omit it, the new key gets your projects.",

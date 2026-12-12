@@ -10,6 +10,9 @@ import { OPENPOST_V2_GRAPHQL_TYPES, OPENPOST_V2_RESOLVERS } from "./graphql/v2/i
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { OPENPOST_MCP_TOOLS } from "./mcp/index.js";
 import { installMcp } from "./mcp/install.js";
+import { adminizerOf } from "./assistant/group.js";
+import { registerAssistant } from "./assistant/register.js";
+import { createAssistantSessionRouter, SESSION_PATH } from "./assistant/session.js";
 import { migrations } from "./migrations/index.js";
 import { createNotifier, type Notifier } from "./services/notify/index.js";
 import { createPublisher } from "./services/publisher/index.js";
@@ -185,6 +188,18 @@ export default class AppOpenPost extends AbstractApp {
 
     // Agent API at /mcp: header-only keys, worker caller resolver. app-mcp is mounted before this layer.
     installMcp(this.appManager);
+
+    // The person's AI assistant in adminizer's assistant routes (assistant/register.ts); needs `aiAssistant`
+    // in config/adminizer.ts and MCP. Its rights are adminizer's token `ai-assistant-openpost-assistant`.
+    await registerAssistant(this.appManager);
+    // The v2 chat's way in: the web session → a short adminizer session for the assistant's routes only.
+    this.appManager.app.use(
+      SESSION_PATH,
+      createAssistantSessionRouter({
+        adminizer: () => adminizerOf(this.appManager),
+        secureCookie: process.env.NODE_ENV === "production",
+      }),
+    );
 
     if (process.env.PLAN_SCHEDULER !== "off") getServices().scheduler.start();
 

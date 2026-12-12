@@ -45,6 +45,12 @@ export interface UserActor {
   userId: number;
   /** adminizer admin: sees all projects. */
   isAdmin: boolean;
+  /**
+   * Set when the human's AI assistant acts for them (mcp/access.ts `callerOfAssistant`). It reaches what the
+   * human reaches, but it is not "a human" for the review verdicts: `assertHuman` refuses it, so approval stays
+   * a person's click whatever tools the MCP gains later.
+   */
+  via?: "assistant";
 }
 
 export interface AgentActor {

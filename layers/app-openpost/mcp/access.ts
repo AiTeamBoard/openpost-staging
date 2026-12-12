@@ -1,7 +1,7 @@
 import { McpToolError, type IMcpCaller, type IMcpContext } from "@nodeknit/app-mcp";
 import { Op, type WhereOptions } from "sequelize";
 import { getServices } from "../services/registry.js";
-import type { Actor, AgentActor, ProjectAccess } from "../services/workflow/contracts.js";
+import type { Actor, AgentActor, ProjectAccess, UserActor } from "../services/workflow/contracts.js";
 
 /**
  * Who an MCP call acts as, and which projects it reaches.
@@ -14,11 +14,27 @@ import type { Actor, AgentActor, ProjectAccess } from "../services/workflow/cont
  */
 
 export interface WorkerCallerUser {
-  actor: AgentActor;
+  /** A worker's AgentActor, or the person's user actor of their assistant (`via: "assistant"`). */
+  actor: AgentActor | UserActor;
 }
 
 export function callerOfAgent(actor: AgentActor): IMcpCaller {
   return { kind: "user", isAdmin: false, user: { actor } satisfies WorkerCallerUser, label: `worker#${actor.workerId}` };
+}
+
+/**
+ * The signed-in person's AI assistant (assistant/OpenPostAssistantService): calls the tools in-process through
+ * `McpServer.callToolAs`, as that person (projects: ProjectAccess of a user actor) but marked `via: "assistant"`,
+ * so the review verdicts stay a human's (`assertHuman`) and the worker-loop tools are hidden from it (`workerOnly`).
+ */
+export function callerOfAssistant(user: { id?: number | string; login?: string; isAdministrator?: boolean }): IMcpCaller {
+  const actor: UserActor = { type: "user", userId: Number(user.id), isAdmin: Boolean(user.isAdministrator), via: "assistant" };
+  return { kind: "user", isAdmin: false, user: { actor } satisfies WorkerCallerUser, label: `assistant:${user.login ?? user.id}` };
+}
+
+export function isAssistantCaller(caller: IMcpCaller | null | undefined): boolean {
+  const actor = (caller?.user as Partial<WorkerCallerUser> | undefined)?.actor;
+  return caller?.kind === "user" && actor?.type === "user" && actor.via === "assistant";
 }
 
 export const ADMIN_KEY_CALLER: IMcpCaller = Object.freeze({ kind: "admin-key", isAdmin: true, label: "MCP_ADMIN_KEY" }) as IMcpCaller;
@@ -37,6 +53,7 @@ export function actorOf(ctx: Partial<IMcpContext> | undefined): Actor {
   if (caller.kind === "admin-key" && caller.isAdmin) return { type: "system" };
   const actor = (caller.user as Partial<WorkerCallerUser> | undefined)?.actor;
   if (caller.kind === "user" && actor?.type === "agent") return actor;
+  if (caller.kind === "user" && actor?.type === "user" && actor.via === "assistant") return actor;
   throw unauthorized();
 }
 

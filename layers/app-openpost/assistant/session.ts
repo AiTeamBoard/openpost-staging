@@ -1,0 +1,160 @@
+import express, { type Request, type Response, type Router } from "express";
+import jwt from "jsonwebtoken";
+import { AUTH_COOKIE_NAME, getUserFromRequest, type AuthUser } from "../services/AuthService.js";
+import { ASSISTANT_TOKEN, OPENPOST_ASSISTANT_ID } from "./ids.js";
+
+/**
+ * `POST /api/assistant/session` — how the v2 chat gets into adminizer's assistant routes (cloud-panel's
+ * `assistant.session`). The web session (`openpost_token`) is exchanged for a short `adminizer_jwt`, and the
+ * chat then talks to `<routePrefix>/api/ai-assistant/agent/openpost-assistant/…` directly.
+ *
+ * Why not an MCP tool, and why cookie-only: a personal API key or a device token must not mint console
+ * sessions, so this answers a signed-in web session only (never a bearer), JSON bodies only, matching Origin.
+ *
+ * What the cookie is: the same JWT adminizer's own login sets ({id, login, isAdministrator}, adminizer's secret),
+ * but valid one hour instead of two weeks and sent by the browser only under `<routePrefix>/api/ai-assistant` —
+ * so it never reaches the rest of adminizer from the chat. Whoever copies it out by hand can still present it to
+ * other `/admin` routes, where a non-administrator holds no token (the group «OpenPost users» carries only the
+ * assistant's one, group.ts).
+ */
+
+export const SESSION_PATH = "/api/assistant";
+export const SESSION_TTL_SECONDS = 60 * 60;
+export const ADMINIZER_COOKIE = "adminizer_jwt";
+
+export interface SessionDeps {
+  /** The signed-in web user, or null. Defaults to the cookie of the web session. */
+  authenticate?: (req: Request) => Promise<AuthUser | null>;
+  /** The running adminizer; resolved per request (it may be absent when the assistant is off). */
+  adminizer: () => any | undefined;
+  secureCookie?: boolean;
+  now?: () => number;
+}
+
+type ErrorCode = "unauthorized" | "forbidden" | "assistant_off" | "invalid";
+
+const STATUS: Record<ErrorCode, number> = { unauthorized: 401, forbidden: 403, assistant_off: 503, invalid: 400 };
+
+class SessionError extends Error {
+  constructor(readonly code: ErrorCode, message: string) {
+    super(message);
+  }
+}
+
+const say = (req: Request, ru: string, en: string): string =>
+  String(req.query.lang ?? req.headers["accept-language"] ?? "ru").toLowerCase().startsWith("en") ? en : ru;
+
+function send(res: Response, result: unknown): void {
+  res.setHeader("Cache-Control", "no-store");
+  res.status(200).json({ result });
+}
+
+function fail(res: Response, error: unknown): void {
+  res.setHeader("Cache-Control", "no-store");
+  if (error instanceof SessionError) {
+    res.status(STATUS[error.code]).json({ error: { code: error.code, message: error.message } });
+    return;
+  }
+  console.error("[openpost/assistant] session", error);
+  res.status(500).json({ error: { code: "internal", message: "Ошибка сервера" } });
+}
+
+/** Adminizer's `routePrefix` of the running instance (`/admin` unless configured). */
+export function routePrefixOf(adminizer: any): string {
+  return String(adminizer?.config?.routePrefix ?? "/admin").replace(/\/+$/, "");
+}
+
+/** The cookie's path: the assistant's routes only. */
+export function cookiePathOf(routePrefix: string): string {
+  return `${routePrefix.replace(/\/+$/, "")}/api/ai-assistant`;
+}
+
+/** Where the chat talks to: the agent routes of this assistant. */
+export function agentBaseOf(routePrefix: string): string {
+  return `${cookiePathOf(routePrefix)}/agent/${OPENPOST_ASSISTANT_ID}`;
+}
+
+/** A request from another site's page is refused; one with no Origin (same-origin fetch, curl) passes. */
+function sameOrigin(req: Request): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  const host = String(req.headers["x-forwarded-host"] ?? req.headers.host ?? "");
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+export function createAssistantSessionRouter(deps: SessionDeps): Router {
+  const router = express.Router();
+  router.use(express.json({ limit: "1kb" }));
+
+  router.post("/session", async (req: Request, res: Response) => {
+    try {
+      const signIn = say(req, "Войдите в OpenPost в браузере", "Sign in to OpenPost in the browser");
+      const cookies = (req as Request & { cookies?: Record<string, unknown> }).cookies;
+      const cookie = cookies?.[AUTH_COOKIE_NAME];
+      if (typeof cookie !== "string" || !cookie.trim()) throw new SessionError("unauthorized", signIn);
+      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+        throw new SessionError("invalid", "Content-Type: application/json");
+      }
+      if (!sameOrigin(req)) throw new SessionError("forbidden", "Cross-origin request");
+
+      // The cookie wins over any bearer in getUserFromRequest: this is the web session's person.
+      const user = await (deps.authenticate ?? getUserFromRequest)(req);
+      if (!user) throw new SessionError("unauthorized", signIn);
+
+      const adminizer = deps.adminizer();
+      if (!adminizer?.config?.aiAssistant?.enabled || !adminizer.aiAssistantHandler?.getModel?.(OPENPOST_ASSISTANT_ID)) {
+        throw new SessionError("assistant_off", say(req, "На этом сервере ассистент выключен — его включает администратор", "The assistant is switched off on this server — an administrator turns it on"));
+      }
+
+      // The adminizer account with its groups: the same record adminizer's own routes will see.
+      const account = await adminizer.modelHandler.internal("auth").get("User").findOne({ where: { id: Number(user.id) } });
+      const expired = account?.expires && Date.now() > Date.parse(account.expires);
+      if (!account || expired) {
+        throw new SessionError("forbidden", say(req, "Аккаунт недоступен", "The account is not available"));
+      }
+      if (!(await adminizer.accessRightsHelper.checkPermission(ASSISTANT_TOKEN, account))) {
+        throw new SessionError(
+          "forbidden",
+          say(
+            req,
+            "Ассистент вам не выдан — попросите администратора добавить вас в группу «OpenPost users»",
+            "The assistant is not enabled for you — ask an administrator to add you to the «OpenPost users» group",
+          ),
+        );
+      }
+
+      const routePrefix = routePrefixOf(adminizer);
+      const token = jwt.sign(
+        { id: account.id, login: account.login, isAdministrator: Boolean(account.isAdministrator) },
+        String(adminizer.jwtSecret),
+        { expiresIn: SESSION_TTL_SECONDS },
+      );
+      res.cookie(ADMINIZER_COOKIE, token, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: Boolean(deps.secureCookie),
+        path: cookiePathOf(routePrefix),
+        maxAge: SESSION_TTL_SECONDS * 1000,
+      });
+      send(res, {
+        base: agentBaseOf(routePrefix),
+        model: OPENPOST_ASSISTANT_ID,
+        expiresAt: new Date((deps.now?.() ?? Date.now()) + SESSION_TTL_SECONDS * 1000).toISOString(),
+        ttlSeconds: SESSION_TTL_SECONDS,
+      });
+    } catch (error) {
+      fail(res, error);
+    }
+  });
+
+  return router;
+}
+
+/** For `POST /auth/logout`: the chat's session goes with the web session. Safe without a session. */
+export function clearAssistantSession(res: Response, adminizer: any): void {
+  res.clearCookie(ADMINIZER_COOKIE, { path: cookiePathOf(routePrefixOf(adminizer)) });
+}

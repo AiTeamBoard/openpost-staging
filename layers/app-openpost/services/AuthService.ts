@@ -4,6 +4,7 @@ import jwt, { type JwtPayload, type SignOptions } from "jsonwebtoken";
 import passwordHash from "password-hash";
 import { Op } from "sequelize";
 import { requireSecret } from "./secrets.js";
+import { joinUsersGroup } from "../assistant/group.js";
 
 type RequestWithAuth = Request & {
   appManager?: {
@@ -442,6 +443,9 @@ export async function loginWithTelegram(req: Request, initData: string): Promise
       isAdministrator: false,
       isConfirmed: true,
     });
+    // The assistant's access token reaches a new person through adminizer's group «OpenPost users».
+    const appManager = (req as RequestWithAuth).appManager;
+    if (appManager) await joinUsersGroup(appManager as never, Number(userInstance.id));
   }
 
   const user = normalizeUser(toRecord(userInstance));

@@ -29,6 +29,7 @@ export const publishTools: IMcpTool[] = [
   defineTool({
     name: "openpost.publish.done",
     group: GROUP,
+    workerOnly: true,
     groupDescription: GROUP_DESCRIPTION,
     description:
       "The post is live: record the public link, optionally a screenshot (upload it first with " +
@@ -65,6 +66,7 @@ export const publishTools: IMcpTool[] = [
   defineTool({
     name: "openpost.publish.scheduled",
     group: GROUP,
+    workerOnly: true,
     description:
       "Use instead of `publish.done` when you queued the post with the PLATFORM'S OWN delayed posting (VK «отложенная " +
       "запись», YouTube premiere, etc.) for the publish time, rather than posting it now. Tell the time it goes out " +
@@ -107,6 +109,7 @@ export const publishTools: IMcpTool[] = [
   defineTool({
     name: "openpost.publish.failed",
     group: GROUP,
+    workerOnly: true,
     description:
       "Publishing did not work: record the reason (publishing → failed) and close the publish task you hold. For a " +
       "`verify` task: the queued post did not go out (scheduled → failed). " +

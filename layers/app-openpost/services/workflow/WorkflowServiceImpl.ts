@@ -192,6 +192,8 @@ function assertActor(actor: Actor): void {
 function assertHuman(actor: Actor): asserts actor is UserActor {
   assertActor(actor);
   if (actor.type !== "user") throw forbidden("Only a human can do this");
+  // The human's AI assistant is a user actor too, but a verdict is the person's own click.
+  if (actor.via === "assistant") throw forbidden("Only a human can do this: the assistant cannot approve, reject or answer for you");
 }
 
 function assertAgent(actor: Actor): asserts actor is AgentActor {

@@ -39,6 +39,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.claim",
     group: GROUP,
+    workerOnly: true,
     groupDescription: GROUP_DESCRIPTION,
     description:
       "Take the next due task from the queue (a lease; returns null when there is nothing to do — wait and retry later). " +
@@ -100,6 +101,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.heartbeat",
     group: GROUP,
+    workerOnly: true,
     description:
       "Extend the lease of a task you hold; returns the new `lockedUntil`. Call it periodically during long work " +
       "(image/video generation, slow uploads). Error `LEASE_LOST` means the task was returned to the queue or taken " +
@@ -118,6 +120,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.plan",
     group: GROUP,
+    workerOnly: true,
     description:
       "REQUIRED right after claim: declare your plan for the task you hold — the stages you will go through, in " +
       "order, e.g. for a video: brief → script → voice → footage → edit → render → upload → submit (start from " +
@@ -160,6 +163,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.progress",
     group: GROUP,
+    workerOnly: true,
     description:
       "REQUIRED while you work: tell the human what is happening now on the task you hold. Call it at the start of " +
       "every stage ({ stage, message } — the previous active stage is marked done automatically) and every few " +
@@ -200,6 +204,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.ask",
     group: GROUP,
+    workerOnly: true,
     description:
       "Ask the human a question about the task you hold — instead of asking in your own chat / terminal, which " +
       "nobody watches. The question appears at once in the OpenPost UI (task card, publication editor, the bell). Give " +
@@ -247,6 +252,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.question",
     group: GROUP,
+    workerOnly: true,
     description:
       "A question you asked, with the human's answer once given: status open | answered | cancelled (the task was " +
       "closed), answer { selected: [option labels], text }. `waitSeconds` (≤ 55) waits that long for the answer " +
@@ -433,6 +439,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.complete",
     group: GROUP,
+    workerOnly: true,
     description:
       "Mark a task you hold as done, with an optional result object. Call it after a generate task once " +
       "`openpost.content.publications.create` (or variants.add/upsert) has succeeded, and after an `unschedule` task " +
@@ -457,6 +464,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.fail",
     group: GROUP,
+    workerOnly: true,
     description:
       "Give up on a task you hold, with the reason. `retry: true` puts it back in the queue (until maxAttempts, then it " +
       "fails); `retry: false` fails it for good and a human sees the error. For a publish task prefer " +
@@ -481,6 +489,7 @@ export const tasksTools: IMcpTool[] = [
   defineTool({
     name: "openpost.tasks.release",
     group: GROUP,
+    workerOnly: true,
     description:
       "Return a task you hold to the queue untouched (you cannot do it now, e.g. wrong tooling). Does not count as a " +
       "failure. A released publish task puts its post back to `approved`; a released verify task leaves it `scheduled`.",

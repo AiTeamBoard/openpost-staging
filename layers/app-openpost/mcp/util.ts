@@ -2,7 +2,7 @@ import { ID_PATTERN, parseId } from "../models/ids.js";
 import { McpToolError, type IMcpContext, type IMcpTool } from "@nodeknit/app-mcp";
 import { getServices, type OpenPostServices } from "../services/registry.js";
 import { WorkflowError, type Actor } from "../services/workflow/contracts.js";
-import { actorOf } from "./access.js";
+import { actorOf, isAssistantCaller } from "./access.js";
 
 /** Shared plumbing of the OpenPost MCP tools: error mapping, param checks, DTO helpers. */
 
@@ -42,11 +42,19 @@ export function service<K extends keyof OpenPostServices>(name: K): OpenPostServ
  * gets the Actor of the caller (unauthorized without one) and its errors are mapped by toToolError.
  */
 export function defineTool(
-  def: Omit<IMcpTool, "mode" | "handler"> & { handler: (params: Params, actor: Actor, ctx: IMcpContext) => Promise<unknown> },
+  def: Omit<IMcpTool, "mode" | "handler"> & {
+    handler: (params: Params, actor: Actor, ctx: IMcpContext) => Promise<unknown>;
+    /**
+     * Part of the worker loop (claim, progress, complete, publish report…): meaningless for a person's AI assistant,
+     * so it is hidden from it (`access`) — not in its catalogue and not callable by it. Workers and the admin key see it.
+     */
+    workerOnly?: boolean;
+  },
 ): IMcpTool {
-  const { handler, ...rest } = def;
+  const { handler, workerOnly, ...rest } = def;
   return {
     ...rest,
+    ...(workerOnly ? { access: (caller) => !isAssistantCaller(caller) } : {}),
     mode: "user",
     async handler(params, ctx) {
       try {
