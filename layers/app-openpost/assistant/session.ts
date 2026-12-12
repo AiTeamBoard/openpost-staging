@@ -35,14 +35,20 @@ type ErrorCode = "unauthorized" | "forbidden" | "assistant_off" | "invalid";
 
 const STATUS: Record<ErrorCode, number> = { unauthorized: 401, forbidden: 403, assistant_off: 503, invalid: 400 };
 
-class SessionError extends Error {
+export class SessionError extends Error {
   constructor(readonly code: ErrorCode, message: string) {
     super(message);
   }
 }
 
-const say = (req: Request, ru: string, en: string): string =>
-  String(req.query.lang ?? req.headers["accept-language"] ?? "ru").toLowerCase().startsWith("en") ? en : ru;
+export type Lang = "ru" | "en";
+
+/** `?lang=` wins over Accept-Language; Russian unless English is asked for. */
+export function langOf(req: Request): Lang {
+  return String(req.query.lang ?? req.headers["accept-language"] ?? "ru").toLowerCase().startsWith("en") ? "en" : "ru";
+}
+
+const say = (lang: Lang, ru: string, en: string): string => (lang === "en" ? en : ru);
 
 function send(res: Response, result: unknown): void {
   res.setHeader("Cache-Control", "no-store");
@@ -86,13 +92,79 @@ function sameOrigin(req: Request): boolean {
   }
 }
 
+/** The assistant answers on this server: switched on in adminizer's config and its model is registered. */
+export function assistantAvailable(adminizer: any): boolean {
+  return Boolean(adminizer?.config?.aiAssistant?.enabled && adminizer.aiAssistantHandler?.getModel?.(OPENPOST_ASSISTANT_ID));
+}
+
+export interface OpenedSession {
+  /** adminizer's own JWT ({id, login, isAdministrator}, adminizer's secret), valid `ttlSeconds`. */
+  token: string;
+  routePrefix: string;
+  /** The agent routes of this assistant, path only. */
+  base: string;
+  model: string;
+  expiresAt: string;
+  ttlSeconds: number;
+}
+
+/**
+ * Lets a signed-in OpenPost person into adminizer's assistant routes: the assistant must be on, the adminizer
+ * account must exist and not be expired, and its groups must carry the assistant's token (or it is an
+ * administrator). Both front doors — the web cookie and the app's device token — end here, so they cannot
+ * disagree about who is allowed. Throws SessionError (`assistant_off`, `forbidden`).
+ */
+export async function openAssistantSession(
+  adminizer: any,
+  user: { id: unknown },
+  opts: { lang?: Lang; now?: () => number } = {},
+): Promise<OpenedSession> {
+  const lang = opts.lang ?? "ru";
+  if (!assistantAvailable(adminizer)) {
+    throw new SessionError("assistant_off", say(lang, "На этом сервере ассистент выключен — его включает администратор", "The assistant is switched off on this server — an administrator turns it on"));
+  }
+
+  // The adminizer account with its groups: the same record adminizer's own routes will see.
+  const account = await adminizer.modelHandler.internal("auth").get("User").findOne({ where: { id: Number(user.id) } });
+  const expired = account?.expires && Date.now() > Date.parse(account.expires);
+  if (!account || expired) {
+    throw new SessionError("forbidden", say(lang, "Аккаунт недоступен", "The account is not available"));
+  }
+  if (!(await adminizer.accessRightsHelper.checkPermission(ASSISTANT_TOKEN, account))) {
+    throw new SessionError(
+      "forbidden",
+      say(
+        lang,
+        "Ассистент вам не выдан — попросите администратора добавить вас в группу «OpenPost users»",
+        "The assistant is not enabled for you — ask an administrator to add you to the «OpenPost users» group",
+      ),
+    );
+  }
+
+  const routePrefix = routePrefixOf(adminizer);
+  const token = jwt.sign(
+    { id: account.id, login: account.login, isAdministrator: Boolean(account.isAdministrator) },
+    String(adminizer.jwtSecret),
+    { expiresIn: SESSION_TTL_SECONDS },
+  );
+  return {
+    token,
+    routePrefix,
+    base: agentBaseOf(routePrefix),
+    model: OPENPOST_ASSISTANT_ID,
+    expiresAt: new Date((opts.now?.() ?? Date.now()) + SESSION_TTL_SECONDS * 1000).toISOString(),
+    ttlSeconds: SESSION_TTL_SECONDS,
+  };
+}
+
 export function createAssistantSessionRouter(deps: SessionDeps): Router {
   const router = express.Router();
   router.use(express.json({ limit: "1kb" }));
 
   router.post("/session", async (req: Request, res: Response) => {
     try {
-      const signIn = say(req, "Войдите в OpenPost в браузере", "Sign in to OpenPost in the browser");
+      const lang = langOf(req);
+      const signIn = say(lang, "Войдите в OpenPost в браузере", "Sign in to OpenPost in the browser");
       const cookies = (req as Request & { cookies?: Record<string, unknown> }).cookies;
       const cookie = cookies?.[AUTH_COOKIE_NAME];
       if (typeof cookie !== "string" || !cookie.trim()) throw new SessionError("unauthorized", signIn);
@@ -105,47 +177,15 @@ export function createAssistantSessionRouter(deps: SessionDeps): Router {
       const user = await (deps.authenticate ?? getUserFromRequest)(req);
       if (!user) throw new SessionError("unauthorized", signIn);
 
-      const adminizer = deps.adminizer();
-      if (!adminizer?.config?.aiAssistant?.enabled || !adminizer.aiAssistantHandler?.getModel?.(OPENPOST_ASSISTANT_ID)) {
-        throw new SessionError("assistant_off", say(req, "На этом сервере ассистент выключен — его включает администратор", "The assistant is switched off on this server — an administrator turns it on"));
-      }
-
-      // The adminizer account with its groups: the same record adminizer's own routes will see.
-      const account = await adminizer.modelHandler.internal("auth").get("User").findOne({ where: { id: Number(user.id) } });
-      const expired = account?.expires && Date.now() > Date.parse(account.expires);
-      if (!account || expired) {
-        throw new SessionError("forbidden", say(req, "Аккаунт недоступен", "The account is not available"));
-      }
-      if (!(await adminizer.accessRightsHelper.checkPermission(ASSISTANT_TOKEN, account))) {
-        throw new SessionError(
-          "forbidden",
-          say(
-            req,
-            "Ассистент вам не выдан — попросите администратора добавить вас в группу «OpenPost users»",
-            "The assistant is not enabled for you — ask an administrator to add you to the «OpenPost users» group",
-          ),
-        );
-      }
-
-      const routePrefix = routePrefixOf(adminizer);
-      const token = jwt.sign(
-        { id: account.id, login: account.login, isAdministrator: Boolean(account.isAdministrator) },
-        String(adminizer.jwtSecret),
-        { expiresIn: SESSION_TTL_SECONDS },
-      );
-      res.cookie(ADMINIZER_COOKIE, token, {
+      const opened = await openAssistantSession(deps.adminizer(), user, { lang, now: deps.now });
+      res.cookie(ADMINIZER_COOKIE, opened.token, {
         httpOnly: true,
         sameSite: "lax",
         secure: Boolean(deps.secureCookie),
-        path: cookiePathOf(routePrefix),
-        maxAge: SESSION_TTL_SECONDS * 1000,
+        path: cookiePathOf(opened.routePrefix),
+        maxAge: opened.ttlSeconds * 1000,
       });
-      send(res, {
-        base: agentBaseOf(routePrefix),
-        model: OPENPOST_ASSISTANT_ID,
-        expiresAt: new Date((deps.now?.() ?? Date.now()) + SESSION_TTL_SECONDS * 1000).toISOString(),
-        ttlSeconds: SESSION_TTL_SECONDS,
-      });
+      send(res, { base: opened.base, model: opened.model, expiresAt: opened.expiresAt, ttlSeconds: opened.ttlSeconds });
     } catch (error) {
       fail(res, error);
     }

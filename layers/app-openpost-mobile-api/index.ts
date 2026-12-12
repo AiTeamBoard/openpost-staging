@@ -7,6 +7,7 @@ import { DEVICE_TOKEN_PREFIX, resolveDeviceToken } from "./lib/devices.js";
 import { userOfSignedRequest } from "./lib/signedUrl.js";
 import { mobileCors, moveAfterExpressInit } from "./http/cors.js";
 import { graphqlDeviceGuard } from "./http/graphqlGuard.js";
+import { adminizerOf } from "../app-openpost/assistant/group.js";
 import { createMobileApiRouter } from "./http/router.js";
 import { createWebRouter } from "./http/web.js";
 
@@ -48,7 +49,7 @@ export default class AppOpenPostMobileApi extends AbstractApp {
     // Before app-graphql's POST /graphql (mounted after the layers): a dead device token → 401.
     app.use(graphqlDeviceGuard);
     app.use(`${MOBILE_API_PATH}/web`, createWebRouter());
-    app.use(MOBILE_API_PATH, createMobileApiRouter());
+    app.use(MOBILE_API_PATH, createMobileApiRouter({ adminizer: () => adminizerOf(this.appManager) }));
     console.log(`[openpost/mobile-api] app connection API at ${MOBILE_API_PATH}`);
   }
 

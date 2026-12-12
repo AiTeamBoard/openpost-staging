@@ -115,6 +115,7 @@ describe.skipIf(!ENABLED)("mobile API (/api/mobile)", () => {
       MOBILE_SIGNED_URL_TTL_SECONDS: String(SIGNED_TTL),
       MCP_ADMIN_KEY,
       SECRET: "mobile-test-secret",
+      OPENPOST_AI_ENABLED: "false",
     });
     db = new Sequelize({ dialect: "sqlite", storage: path.join(app.tmp, "openpost.sqlite"), logging: false });
     const projects = (await app.gql<{ projects: Array<{ id: string; name: string }> }>("{ projects { id name } }")).projects;
@@ -133,7 +134,23 @@ describe.skipIf(!ENABLED)("mobile API (/api/mobile)", () => {
     expect(res.headers.get("x-mobile-protocol")).toBe("1");
     expect(res.body.result).toMatchObject({ name: "OpenPost", protocolVersion: 1, captcha: true, graphql: "/graphql", live: "/graphql/live" });
     expect(typeof res.body.result.version).toBe("string");
+    // Additive field: the assistant is off on this server.
+    expect(res.body.result.assistant).toBe(false);
   });
+
+  it("the assistant's session: no device token → 401; assistant off → 503 «unavailable», in the asked language", async () => {
+    expect((await api("POST", "/assistant/session")).status).toBe(401);
+    expect((await api("POST", "/assistant/session", { token: "opm_" + "A".repeat(43) })).status).toBe(401);
+    const token = await tokenOf("viewer@openpost.io", "viewer");
+    const off = await api("POST", "/assistant/session", { token });
+    expect(off.status).toBe(503);
+    expect(off.body.error).toMatchObject({ code: "unavailable", retryable: false });
+    expect(off.body.error?.message).toContain("выключен");
+    const en = await api("POST", "/assistant/session?lang=en", { token });
+    expect(en.body.error?.message).toContain("switched off");
+    expect(off.headers.get("x-mobile-protocol")).toBe("1");
+    expect(JSON.stringify(off.body)).not.toMatch(/adminizer_jwt|eyJ/);
+  }, 30_000);
 
   it("login needs the captcha and a device; wrong password → invalid_credentials; too many → 429", async () => {
     const noCaptcha = await api("POST", "/auth/login", {
@@ -412,5 +429,113 @@ describe.skipIf(!ENABLED)("mobile API (/api/mobile)", () => {
     const catalog = await fetch(`${app.base}/mcp/search?q=device`, { headers: { Authorization: `Bearer ${MCP_ADMIN_KEY}` } });
     const text = (await catalog.text()).toLowerCase();
     expect(text).not.toMatch(/pair|mobile|opm_/);
+  });
+});
+
+/**
+ * The app's assistant door with the assistant on (a fake key: no turn is run here — the turn itself is
+ * tested in app-openpost/test/assistant). The credential must be adminizer's own: the real agent routes
+ * accept it, and only for people whose group carries the assistant's token.
+ */
+describe.skipIf(!ENABLED)("mobile API: assistant session (assistant on)", () => {
+  let on: App;
+  let onDb: Sequelize;
+
+  async function call<T = any>(method: string, route: string, opts: { token?: string; body?: unknown } = {}) {
+    const res = await fetch(`${on.base}${route}`, {
+      method,
+      headers: {
+        ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
+      },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    return { status: res.status, body: (await res.json().catch(() => ({}))) as Envelope<T>, headers: res.headers };
+  }
+
+  async function deviceToken(login: string, password: string): Promise<string> {
+    const { body } = await call<{ task: number[] | null }>("GET", "/api/mobile/auth/challenge");
+    const captchaSolution = body.result?.task ? await Puzzle.solve(Uint8Array.from(body.result.task) as never) : "";
+    const res = await call("POST", "/api/mobile/auth/login", { body: { login, password, captchaSolution, device: { name: "Pixel 8", platform: "android" } } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.result.token as string;
+  }
+
+  beforeAll(async () => {
+    process.env.AP_PASSWORD_SALT ||= "FIXTURE";
+    on = await bootApp({
+      PUBLISHER: "off",
+      CAPTCHA_POW_DIFFICULTY: "20",
+      SECRET: "mobile-test-secret",
+      OPENPOST_AI_ENABLED: "true",
+      OPENPOST_AI_API_KEY: "fake-key-not-used",
+    });
+    onDb = new Sequelize({ dialect: "sqlite", storage: path.join(on.tmp, "openpost.sqlite"), logging: false });
+  }, 90_000);
+
+  afterAll(async () => {
+    await onDb?.close();
+    await on?.stop();
+  });
+
+  it("/about says the server has the assistant", async () => {
+    expect((await call("GET", "/api/mobile/about")).body.result.assistant).toBe(true);
+  });
+
+  it("an administrator gets adminizer's session that its agent routes accept; the cookie never leaves the JSON", async () => {
+    const token = await deviceToken("admin@openpost.io", "password");
+    const res = await call("POST", "/api/mobile/assistant/session", { token });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const s = res.body.result;
+    expect(s).toMatchObject({ transport: "adminizer-agent", model: "openpost-assistant", title: "Ассистент OpenPost" });
+    expect(s.base).toBe("/admin/api/ai-assistant/agent/openpost-assistant");
+    expect(s.cookie.name).toBe("adminizer_jwt");
+    expect(s.cookie.value).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
+    const left = Date.parse(s.expiresAt) - Date.now();
+    expect(left).toBeGreaterThan(55 * 60_000);
+    expect(left).toBeLessThanOrEqual(60 * 60_000);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(res.headers.get("cache-control")).toBe("no-store");
+
+    const agent = (cookie?: string) =>
+      fetch(`${on.base}${s.base}/status`, { headers: cookie ? { Cookie: `${s.cookie.name}=${cookie}` } : {} });
+    expect((await agent()).status).toBe(401);
+    expect((await agent(s.cookie.value)).status).toBe(200);
+    expect((await agent(s.cookie.value + "x")).status).toBe(401);
+  }, 60_000);
+
+  it("a person outside the group «OpenPost users» is refused (403) until an administrator adds them", async () => {
+    const token = await deviceToken("viewer@openpost.io", "viewer");
+    const refused = await call("POST", "/api/mobile/assistant/session", { token });
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toMatchObject({ code: "forbidden", retryable: false });
+    expect(refused.body.error?.message).toContain("OpenPost users");
+    expect(refused.body.error?.message).toContain("Ассистент");
+    const en = await call("POST", "/api/mobile/assistant/session?lang=en", { token });
+    expect(en.body.error?.message).toContain("ask an administrator");
+
+    await onDb.query('INSERT INTO groupapuserap ("UserAPId", "GroupAPId", "createdAt", "updatedAt") SELECT u.id, g.id, datetime(), datetime() FROM userap u, groupap g WHERE u.login = ? AND g.name = ?', {
+      replacements: ["viewer", "OpenPost users"],
+    });
+    const allowed = await call("POST", "/api/mobile/assistant/session", { token });
+    expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
+    const s = allowed.body.result;
+    const status = await fetch(`${on.base}${s.base}/status`, { headers: { Cookie: `${s.cookie.name}=${s.cookie.value}` } });
+    expect(status.status).toBe(200);
+
+    // The credential opens the assistant only: adminizer's own pages stay closed to a non-administrator.
+    const admin = await fetch(`${on.base}/admin/model/userap`, { headers: { Cookie: `${s.cookie.name}=${s.cookie.value}` }, redirect: "manual" });
+    expect([301, 302, 303, 307, 401, 403]).toContain(admin.status);
+  }, 60_000);
+
+  it("a signed-out device (revoked token) cannot ask for the session: 401", async () => {
+    const token = await deviceToken("admin@openpost.io", "password");
+    expect((await call("POST", "/api/mobile/auth/logout", { token })).status).toBe(200);
+    expect((await call("POST", "/api/mobile/assistant/session", { token })).status).toBe(401);
+  }, 60_000);
+
+  it("a web cookie alone does not get the app's session (device token only)", async () => {
+    const res = await fetch(`${on.base}/api/mobile/assistant/session`, { method: "POST", headers: { Cookie: on.cookie, "Content-Type": "application/json" }, body: "{}" });
+    expect(res.status).toBe(401);
   });
 });

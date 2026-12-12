@@ -20,6 +20,7 @@ import { ERROR_STATUS, MobileError } from "../lib/errors.js";
 import { consumePairingCode, linkPairingDevice } from "../lib/pairing.js";
 import { signPath } from "../lib/signedUrl.js";
 import { Op } from "sequelize";
+import { ADMINIZER_COOKIE, assistantAvailable, openAssistantSession, SessionError } from "../../app-openpost/assistant/session.js";
 
 /**
  * The connection part of the OpenPost app (protocol 1) at `/api/mobile`. Data itself goes through
@@ -178,7 +179,12 @@ async function tokenAnswer(user: UserRow, device: { token: string; device: { id:
   };
 }
 
-export function createMobileApiRouter(): Router {
+export interface MobileRouterDeps {
+  /** The running adminizer (its AI routes carry the assistant); absent or null → the assistant is off here. */
+  adminizer?: () => any | undefined;
+}
+
+export function createMobileApiRouter(deps: MobileRouterDeps = {}): Router {
   const router = express.Router();
   router.use(express.json({ limit: "64kb" }));
   const captcha = new POWCaptcha();
@@ -199,6 +205,9 @@ export function createMobileApiRouter(): Router {
       captcha: captchaEnabled(),
       graphql: "/graphql",
       live: "/graphql/live",
+      // Additive (protocol stays 1): the server has the assistant on. Whether this person may use it is the
+      // session's answer (403), since rights are adminizer's groups.
+      assistant: assistantAvailable(deps.adminizer?.()),
     });
   });
 
@@ -323,6 +332,39 @@ export function createMobileApiRouter(): Router {
    * `GET /media/:id/url?variant=original|preview|storyboard` → `{url, expiresAt}`: a link the player opens
    * without headers. The file must be visible to the person (404 otherwise).
    */
+  /**
+   * The assistant's door for the app: a device token is exchanged for a one-hour adminizer JWT, which the app
+   * sends as a cookie to `base` (adminizer's agent routes: history, runs, SSE). Not an MCP tool: a device token
+   * is a person, and the answer is a credential. Rights are adminizer's — the group «OpenPost users».
+   * → {transport, model, title, base, cookie: {name, value}, expiresAt}. 401 dead token, 403 not allowed, 503 off.
+   */
+  router.post("/assistant/session", async (req, res) => {
+    const lang = langOf(req);
+    const t = say(lang);
+    try {
+      const { user } = await sessionOf(req, lang);
+      let opened;
+      try {
+        opened = await openAssistantSession(deps.adminizer?.(), user, { lang });
+      } catch (error) {
+        if (error instanceof SessionError) {
+          throw new MobileError(error.code === "assistant_off" ? "unavailable" : "forbidden", error.message, { retryable: false });
+        }
+        throw error;
+      }
+      send(res, {
+        transport: "adminizer-agent",
+        model: opened.model,
+        title: t("Ассистент OpenPost", "OpenPost assistant"),
+        base: opened.base,
+        cookie: { name: ADMINIZER_COOKIE, value: opened.token },
+        expiresAt: opened.expiresAt,
+      });
+    } catch (error) {
+      fail(res, error, lang);
+    }
+  });
+
   router.get("/media/:id/url", async (req, res) => {
     const lang = langOf(req);
     try {

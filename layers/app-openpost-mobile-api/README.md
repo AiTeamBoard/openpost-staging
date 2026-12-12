@@ -40,7 +40,7 @@
 
 | Маршрут | Токен | Что делает |
 |---|---|---|
-| `GET /about` | нет | `{name, product: "openpost", version, protocolVersion, url, captcha, graphql, live}` |
+| `GET /about` | нет | `{name, product: "openpost", version, protocolVersion, url, captcha, graphql, live, assistant}` — `assistant`: на сервере включён ассистент (аддитивное поле, версия протокола прежняя) |
 | `GET /auth/challenge` | нет | `{task: number[] \| null}` — PoW-капча adminizer (`crypto-puzzle`); `null`, если выключена |
 | `POST /auth/login` | нет | `{login, password, captchaSolution?, device}` → ответ входа |
 | `POST /auth/pair` | нет | `{code, device}` → ответ входа (код из QR или введённый руками) |
@@ -48,6 +48,7 @@
 | `GET /me` | да | `{user, rights, device, projects, server}` |
 | `GET /media/:id/url?variant=original\|preview\|storyboard` | да | подписанная ссылка для плеера: `{url, path, expiresAt, mimeType, kind}` |
 | `GET /live/url` | да | подписанная ссылка на `/graphql/live` для `EventSource` браузера |
+| `POST /assistant/session` | да | вход в ассистента: `{transport: "adminizer-agent", model, title, base, cookie: {name, value}, expiresAt}` (см. «Ассистент») |
 
 `device = {name: "Pixel 8", platform: "android" | "ios" | "web" | "desktop", appVersion?: "0.1.0"}`.
 `login` — e-mail или логин adminizer. `captchaSolution` — строка, которую вернул `Puzzle.solve(Uint8Array.from(task))`;
@@ -222,6 +223,34 @@ GET /api/mobile/media/<id>/url   (Authorization: Bearer opm_…)
 - **01, 35 Сводка:** счётчика открытых вопросов в `ProjectCounters` нет — считать по `taskQuestions` (или `Task.openQuestionCount`).
 - **26 Оформление (тема):** только на стороне приложения.
 - **32 Подтверждение подключения:** отдельного «посмотреть код, не тратя его» нет — данные берутся из ответа `/auth/pair`.
+
+
+## Ассистент
+
+Приложение разговаривает с тем же агентом, что и веб-чат (`/assistant`): маршруты ИИ-ассистента adminizer
+`<routePrefix>/api/ai-assistant/agent/openpost-assistant/…` (история, диалоги, запуск, SSE). Они читают пользователя
+только из cookie `adminizer_jwt`, поэтому приложение сначала меняет токен устройства на такую сессию:
+
+```
+POST /api/mobile/assistant/session   (Authorization: Bearer opm_…)   [?lang=ru|en]
+→ { "transport": "adminizer-agent", "model": "openpost-assistant", "title": "Ассистент OpenPost",
+    "base": "/admin/api/ai-assistant/agent/openpost-assistant",
+    "cookie": { "name": "adminizer_jwt", "value": "<jwt>" }, "expiresAt": "<через час>" }
+```
+
+Дальше приложение шлёт `Cookie: adminizer_jwt=<jwt>` на `<сервер><base>/…` и за ~2 минуты до `expiresAt` (или после
+401 от агента) просит новую сессию. Права — группы adminizer: токен ассистента есть у группы «OpenPost users»
+(в неё попадают вошедшие через Telegram; остальных добавляет администратор), администратор проходит всегда.
+
+| Ответ | Когда |
+|---|---|
+| 401 `unauthorized` | токен устройства неизвестен или отозван — приложение разлогинивает подключение |
+| 403 `forbidden` | человека нет в группе с токеном ассистента, или аккаунт adminizer просрочен |
+| 503 `unavailable` | на сервере ассистент выключен (нет `OPENPOST_AI_API_KEY` / `OPENPOST_AI_ENABLED=true`); `retryable: false` |
+
+Это не MCP-инструмент (ответ — учётные данные), и веб-cookie тут не годится: только токен устройства.
+Сам агент ходит в OpenPost через MCP от имени этого человека и не может согласовывать/отклонять (`via: "assistant"`).
+Подробности — `documentation/assistant.md`.
 
 ## Переменные окружения
 
