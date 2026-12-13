@@ -599,6 +599,22 @@ export const contentTypes: Record<string, Record<string, Resolver>> = {
   Task: {
     source: (t: TaskDTO) => (t.planId != null ? "plan" : ["revise", "publish", "verify", "unschedule", "check_feedback"].includes(t.type) ? "auto" : "human"),
     openQuestionCount: authed((_actor, _args, t: TaskDTO) => AgentTaskQuestionModel.count({ where: { taskId: t.id, status: "open" } })),
+    variant: authed(async (actor, _args, t: TaskDTO, context) => {
+      try {
+        let publicationId = t.publicationId;
+        if (t.variantId != null) {
+          if (publicationId == null) {
+            const row = await memo(context, `varpub:${t.variantId}`, () => PostVariantModel.findByPk(t.variantId!, { attributes: ["id", "publicationId"] }));
+            publicationId = row ? idOf(row.publicationId) : null;
+          }
+        }
+        if (publicationId == null) return null;
+        const pub = await memo(context, `pubdto:${publicationId}`, () => wf().getPublication(actor, publicationId!));
+        return (t.variantId != null ? pub.variants.find((v) => v.id === t.variantId) : undefined) ?? pub.variants[0] ?? null;
+      } catch {
+        return null;
+      }
+    }),
     workerName: authed(async (_actor, _args, t: TaskDTO, context) => {
       const workerId = t.workerId ?? t.assignedWorkerId;
       if (workerId == null) return null;

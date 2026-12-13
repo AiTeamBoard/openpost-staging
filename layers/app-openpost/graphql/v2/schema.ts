@@ -474,6 +474,8 @@ type Task {
   lastActivityAt: String
   "Questions of the agent waiting for a human answer."
   openQuestionCount: Int!
+  "What the task is about: its variant (or the first one of its publication) — platform, format, text, media for the list card."
+  variant: Variant
 }
 
 type TaskStage {
