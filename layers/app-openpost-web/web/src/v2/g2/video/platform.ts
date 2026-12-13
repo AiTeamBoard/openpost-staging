@@ -88,9 +88,11 @@ function zonesFromMargins(m: Margins): SafeZone[] {
  * Margins per platform, px at 1080×1920. Sources and confidence: discovery/product/code/notes/2026-12-13-platform-specs/<network>.md.
  *  - youtube: Google's official safe-zone sheet (made for ads; for organic Shorts the same elements overlay the frame);
  *  - pinterest: Pinterest help (official);
- *  - tiktok, instagram, facebook: third-party measurements (Meta/TikTok publish no pixels), cautious;
+ *  - tiktok, instagram: third-party measurements (Meta/TikTok publish no pixels), cautious;
  *  - vk: measured 2026-12-13 on the owner's iPhone screenshots of a VK Клипы playback (nav tabs to ~270 px, author/caption/sound ~330 px,
  *    like/comment/share column ~190 px wide, starting ~1000 px from the top); the video is shown cover-cropped, a few % of the sides are lost;
+ *  - facebook Reels: measured 2026-12-13 on the owner's iPhone screenshot (back/search/menu to ~300 px, author+«Подписаться»+caption+«Посмотреть перевод» ~340 px,
+ *    like/comment/share/save column ~170 px wide from ~1100 px; cover-cropped, ~4% lost per side);
  *  - rutube: no published numbers, an estimate from the YouTube sheet.
  */
 const MARGINS: Record<string, Margins> = {
@@ -98,7 +100,7 @@ const MARGINS: Record<string, Margins> = {
   pinterest: { top: 270, bottom: 790, left: 65, right: 195 },
   tiktok: { top: 240, bottom: 660, left: 120, right: 120 },
   instagram: { top: 270, bottom: 480, left: 65, right: 120 },
-  facebook: { top: 270, bottom: 480, left: 65, right: 120 },
+  facebook: { top: 300, bottom: 340, left: 65, right: 170, rightFrom: 1100 },
   vk: { top: 270, bottom: 330, left: 48, right: 190, rightFrom: 1000 },
   rutube: { top: 288, bottom: 672, left: 48, right: 192 },
 };
