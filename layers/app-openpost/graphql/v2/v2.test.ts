@@ -557,6 +557,21 @@ describe("review", () => {
     });
     expect(added.addVariant).toEqual({ status: "pending_review", account: { name: "TG" } });
 
+    // «+ Площадка»: the plan is read-only; adaptVariant makes the variant and the agent's task.
+    const x = await AccountModel.create({ projectId: w.projectId, name: "X en", socialNetwork: "twitter", category: "social", credentials: {}, language: "en" });
+    const plan = await ok(w.userId, `query($p: ID!, $a: ID!) { adaptPlan(publicationId: $p, accountId: $a) { language source { name approved } items { key include } } }`, {
+      p: created.createPublication.id,
+      a: String(x.id),
+    });
+    expect(plan.adaptPlan.language).toBe("en");
+    expect(plan.adaptPlan.source.approved).toBe(true);
+    const adapted = await ok(w.userId, `mutation($p: ID!, $a: ID!) { adaptVariant(publicationId: $p, accountId: $a, translate: true) { taskId variant { status account { name } } } }`, {
+      p: created.createPublication.id,
+      a: String(x.id),
+    });
+    expect(adapted.adaptVariant.variant).toEqual({ status: "draft", account: { name: "X en" } });
+    expect(adapted.adaptVariant.taskId).toBeTruthy();
+
     const cal = await ok(
       w.userId,
       `query($p: ID!) { calendar(projectId: $p, from: "2031-04-01T00:00:00Z", to: "2031-06-01T00:00:00Z") { id effectiveScheduledAt } }`,

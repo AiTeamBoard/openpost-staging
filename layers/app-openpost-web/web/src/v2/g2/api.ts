@@ -415,6 +415,35 @@ export const mutations = {
       }`,
       { ...input, format: input.format ?? null },
     ).then((d) => d.addVariant),
+  /** What a new platform would carry over from the publication's other platforms (nothing is created). */
+  adaptPlan: (publicationId: string, accountId: string, format: VariantFormat | null) =>
+    graphqlRequest<{ adaptPlan: GAdaptPlan }>(
+      `query G2AdaptPlan($publicationId: ID!, $accountId: ID!, $format: String) {
+        adaptPlan(publicationId: $publicationId, accountId: $accountId, format: $format) {
+          language
+          source { variantId name language status format approved }
+          items { key kind title detail from fromLanguage translate include reason }
+        }
+      }`,
+      { publicationId, accountId, format },
+    ).then((d) => d.adaptPlan),
+  /** Add the platform from the closest approved variant and queue the agent's rework with what stays on. */
+  adaptVariant: (input: {
+    publicationId: string;
+    accountId: string;
+    format: VariantFormat | null;
+    translate: boolean | null;
+    frame: string | null;
+    note: string | null;
+    include: string[];
+    exclude: string[];
+  }) =>
+    graphqlRequest<{ adaptVariant: { taskId: string; variant: { id: string } } }>(
+      `mutation G2AdaptVariant($publicationId: ID!, $accountId: ID!, $format: String, $translate: Boolean, $frame: String, $note: String, $include: [String!], $exclude: [String!]) {
+        adaptVariant(publicationId: $publicationId, accountId: $accountId, format: $format, translate: $translate, frame: $frame, note: $note, include: $include, exclude: $exclude) { taskId variant { id } }
+      }`,
+      input,
+    ).then((d) => d.adaptVariant),
   setFormat: (variantId: string, format: VariantFormat) =>
     graphqlRequest<{ setVariantFormat: { id: string; format: VariantFormat } }>(
       `mutation G2SetFormat($variantId: ID!, $format: String!) { setVariantFormat(variantId: $variantId, format: $format) { id format } }`,
@@ -513,4 +542,22 @@ export function continuePrototype(publicationId: string, accountIds: string[]) {
     }`,
     { publicationId, accountIds },
   );
+}
+
+export interface GAdaptItem {
+  key: string;
+  kind: "chunk" | "edit";
+  title: string;
+  detail: string;
+  from: string[];
+  fromLanguage: string | null;
+  translate: boolean;
+  include: boolean;
+  reason: string | null;
+}
+
+export interface GAdaptPlan {
+  language: string | null;
+  source: { variantId: string; name: string; language: string | null; status: string; format: string; approved: boolean } | null;
+  items: GAdaptItem[];
 }

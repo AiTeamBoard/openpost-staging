@@ -1,4 +1,5 @@
-import { REFRAMES, adaptInstructions, type Reframe } from "../../services/adapt.js";
+import { REFRAMES, type Reframe } from "../../services/adapt.js";
+import { adaptPublication, buildAdaptPlan } from "../../services/adaptPlan.js";
 import { AccountModel } from "../../models/Account.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import type { IMcpTool } from "@nodeknit/app-mcp";
@@ -534,67 +535,86 @@ export const contentTools: IMcpTool[] = [
   }),
 
   defineTool({
-    name: "openpost.content.variants.adapt",
+    name: "openpost.content.variants.adaptPreview",
     group: GROUP,
     description:
-      "Add another platform to a publication from an existing variant and queue the rework: copies text and media into a new " +
-      "draft variant for `accountId` and creates its `revise` task (translate into the account's language, reframe video and " +
-      "pictures, follow `note`). Also the way to launch a reformat. The task is then claimed like any other; its result goes " +
-      "to human review. For a reframe on a platform the publication already has, use openpost.tasks.create (type revise, variantId).",
+      "What `openpost.content.variants.adapt` would carry into a new platform: the base variant (the closest approved one by language and " +
+      "format) and a list of items — closed edits and chunks from ALL the publication's other platforms and the project's auto chunks. " +
+      "Each item: key (`chunk:<id>` | `edit:<id>`), title, detail, from (platforms), include (default), reason (why skipped, or a remark), " +
+      "translate (written for another language: its text goes into the target's language). Nothing is created.",
     inputSchema: {
       type: "object",
       properties: {
-        variantId: { ...idSchema("Variant"), description: "Source variant to copy from." },
+        publicationId: idSchema("Publication"),
+        accountId: idSchema("Account"),
+        format: { type: "string", enum: [...VARIANT_FORMATS], description: "Format on the target platform (default: its first)." },
+        variantId: { ...idSchema("Variant"), description: "Base variant (default: the closest approved)." },
+      },
+      required: ["publicationId", "accountId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const publicationId = uuid(p, "publicationId", { required: true });
+      await service("workflow").getPublication(actor, publicationId);
+      return buildAdaptPlan({ publicationId, accountId: uuid(p, "accountId", { required: true }), format: oneOf(p, "format", VARIANT_FORMATS) ?? null, sourceVariantId: uuid(p, "variantId") ?? null });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.content.variants.adapt",
+    group: GROUP,
+    description:
+      "Add another platform to a publication and queue the rework: a new draft variant for `accountId` from the base variant's approved " +
+      "version, and its `revise` task (translate into the account's language, reframe video and pictures, follow `note`). The task also " +
+      "carries what the publication's other platforms already agreed: their closed edits (translated to the language) and chunks, " +
+      "see openpost.content.variants.adaptPreview; turn items off with `exclude`, on with `include`. Also the way to launch a reformat. " +
+      "For a reframe on a platform the publication already has, use openpost.tasks.create (type revise, variantId).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        publicationId: { ...idSchema("Publication"), description: "Optional when `variantId` is given." },
+        variantId: { ...idSchema("Variant"), description: "Base variant (default: the closest approved one)." },
         accountId: idSchema("Account"),
         format: { type: "string", enum: [...VARIANT_FORMATS], description: "Format on the target platform (default: its first)." },
         translate: { type: "boolean", description: "Adapt into the account's language. Default: true when it differs from the source's." },
         frame: { type: "string", enum: Object.keys(REFRAMES), description: "Remake video and pictures into this aspect ratio." },
         note: { type: "string", maxLength: 4000, description: "Extra wishes for the rework." },
+        include: { type: "array", items: { type: "string" }, description: "Item keys from adaptPreview to turn on though skipped by default." },
+        exclude: { type: "array", items: { type: "string" }, description: "Item keys from adaptPreview to leave out of the task." },
         assignedWorkerId: { ...idSchema("Worker"), description: "Only this worker may claim the task." },
       },
-      required: ["variantId", "accountId"],
+      required: ["accountId"],
       additionalProperties: false,
     },
     async handler(p, actor) {
-      const variantId = uuid(p, "variantId", { required: true });
       const accountId = uuid(p, "accountId", { required: true });
-      const workflow = service("workflow");
-      const source = await currentRevisionOf(actor, variantId);
-      const row = await PostVariantModel.findByPk(variantId, { attributes: ["id", "publicationId", "accountId"] });
-      const publication = await workflow.getPublication(actor, String(row!.publicationId));
-      const attributes = ["id", "name", "language"];
-      const from = row!.accountId == null ? null : await AccountModel.findByPk(row!.accountId, { attributes });
-      const target = await AccountModel.findOne({ where: { id: accountId, projectId: publication.projectId }, attributes });
-      if (!target) throw invalid("Unknown account for this project");
-      const translate = bool(p, "translate") ?? (!!target.language && target.language !== from?.language);
-      if (translate && !target.language) throw invalid("The account has no language: give it an audience, or pass translate: false");
-      const frame = oneOf(p, "frame", Object.keys(REFRAMES) as Reframe[]) ?? null;
-      if (frame && !source.mediaIds.length) throw invalid("frame: the source variant has no media to remake");
-      const instructions = adaptInstructions(from?.name ?? "исходный", translate ? target.language : null, frame, str(p, "note") || null);
-      if (!instructions) throw invalid("Nothing to adapt: give translate, frame or note (a plain copy is openpost.content.variants.add)");
-
-      const variant = await workflow.addVariant(
-        actor,
-        publication.id,
-        accountId,
-        { content: source.content, title: source.title, mediaIds: source.mediaIds },
-        { submit: false, format: oneOf(p, "format", VARIANT_FORMATS) ?? null },
-      );
+      let publicationId = uuid(p, "publicationId");
+      const variantId = uuid(p, "variantId");
+      if (!publicationId) {
+        if (!variantId) throw invalid("Give publicationId or variantId");
+        const row = await PostVariantModel.findByPk(variantId, { attributes: ["publicationId"] });
+        if (!row) throw invalid("Unknown variant");
+        publicationId = String(row.publicationId);
+      }
+      const keys = (key: string): string[] => (Array.isArray(p[key]) ? (p[key] as unknown[]).filter((x): x is string => typeof x === "string") : []);
       try {
-        const task = await workflow.createTask(actor, {
-          projectId: publication.projectId,
-          type: "revise",
-          title: `Адаптация: ${publication.name} — ${target.name}`,
-          instructions,
-          accountIds: [accountId],
-          publicationId: publication.id,
-          variantId: variant.id,
+        const { variant, task } = await adaptPublication(service("workflow"), actor, {
+          publicationId,
+          accountId,
+          format: oneOf(p, "format", VARIANT_FORMATS) ?? null,
+          sourceVariantId: variantId ?? null,
+          translate: bool(p, "translate") ?? null,
+          frame: oneOf(p, "frame", Object.keys(REFRAMES) as Reframe[]) ?? null,
+          note: str(p, "note") || null,
+          include: keys("include"),
+          exclude: keys("exclude"),
           assignedWorkerId: uuid(p, "assignedWorkerId") ?? null,
-          payload: { adaptFromVariantId: variantId },
         });
         return { variant, task };
       } catch (error) {
-        await workflow.cancelVariant(actor, variant.id, "adaptation task could not be created");
+        if (error instanceof Error && error.message === "NOTHING_TO_ADAPT") {
+          throw invalid("Nothing to adapt: give translate, frame, note or leave some edits/chunks on (a plain copy is openpost.content.variants.add)");
+        }
         throw error;
       }
     },

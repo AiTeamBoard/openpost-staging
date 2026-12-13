@@ -1034,6 +1034,54 @@ type Notification {
   actorType: String!
 }
 
+# ---- add a platform: what is carried over -----------------------------------------------------
+
+"The variant a new platform is made from."
+type AdaptSource {
+  variantId: ID!
+  name: String!
+  language: String
+  status: String!
+  format: String!
+  approved: Boolean!
+}
+
+"One edit or chunk of the publication's other platforms that could go into the new one."
+type AdaptItem {
+  "chunk:<id> | edit:<id> — what include / exclude name."
+  key: String!
+  kind: String!
+  title: String!
+  detail: String!
+  from: [String!]!
+  fromLanguage: String
+  "Its text is put into the new platform's language."
+  translate: Boolean!
+  "The default: carried over."
+  include: Boolean!
+  "Why it is skipped, or a remark on an included one."
+  reason: String
+  chunkId: ID
+  noteId: ID
+}
+
+type AdaptPlan {
+  publicationId: ID!
+  accountId: ID!
+  accountName: String!
+  format: String!
+  language: String
+  source: AdaptSource
+  items: [AdaptItem!]!
+}
+
+type AdaptResult {
+  variant: Variant!
+  taskId: ID!
+  "Keys of the items that went into the agent's task."
+  carried: [String!]!
+}
+
 extend type Query {
   "Accessible projects with counters (admin: all)."
   projects: [Project!]!
@@ -1065,6 +1113,8 @@ extend type Query {
   "Variants waiting for a decision, grouped by publication."
   reviewQueue(projectId: ID!, filter: ReviewQueueFilterInput): ReviewQueue!
   publication(id: ID!): Publication!
+  "What a new platform would carry over from the publication's other platforms (nothing is created)."
+  adaptPlan(publicationId: ID!, accountId: ID!, format: String, variantId: ID): AdaptPlan!
   "Publications of a project, newest first (content board)."
   publications(projectId: ID!, limit: Int, offset: Int): PublicationPage!
   variant(id: ID!): Variant!
@@ -1158,6 +1208,8 @@ extend type Mutation {
   addVariantComment(variantId: ID!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
   addVariant(publicationId: ID!, accountId: ID!, content: String!, title: String, mediaIds: [ID!], submit: Boolean, format: String): Variant!
+  "Add a platform from the closest approved variant and give the agent the rework: language, frame, note, and the edits and chunks left on (exclude turns off, include turns on by key)."
+  adaptVariant(publicationId: ID!, accountId: ID!, format: String, variantId: ID, translate: Boolean, frame: String, note: String, include: [String!], exclude: [String!]): AdaptResult!
   "post | short | video | story | video_note. Only before approval (draft, generating, pending_review, changes_requested); else CONFLICT."
   setVariantFormat(variantId: ID!, format: String!): Variant!
   setVariantSchedule(variantId: ID!, scheduledAt: String): Variant!

@@ -19,6 +19,8 @@ import {
   type ReviewAction,
   type VariantFormat,
 } from "../../models/enums.js";
+import { adaptPublication, buildAdaptPlan } from "../../services/adaptPlan.js";
+import { REFRAMES, type Reframe } from "../../services/adapt.js";
 import { isVariantFormat } from "../../services/formats.js";
 import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
 import { findPostType, postTypeSnapshot } from "../../services/postTypes.js";
@@ -183,6 +185,12 @@ export const contentQueries: Record<string, Resolver> = {
   }),
 
   publication: authed((actor, args) => wf().getPublication(actor, id(args.id))),
+
+  adaptPlan: authed(async (actor, args) => {
+    const publicationId = id(args.publicationId, "publicationId");
+    await wf().getPublication(actor, publicationId);
+    return buildAdaptPlan({ publicationId, accountId: id(args.accountId, "accountId"), format: formatArg(args.format) ?? null, sourceVariantId: idOrNull(args.variantId) });
+  }),
 
   publications: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
@@ -503,6 +511,29 @@ export const contentMutations: Record<string, Resolver> = {
       format: formatArg(args.format),
     }),
   ),
+
+  adaptVariant: authed(async (actor, args) => {
+    const keys = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    const frame = typeof args.frame === "string" && args.frame ? args.frame : null;
+    if (frame && !(frame in REFRAMES)) throw invalid("frame must be one of: " + Object.keys(REFRAMES).join(", "), { field: "frame" });
+    try {
+      const done = await adaptPublication(wf(), actor, {
+        publicationId: id(args.publicationId, "publicationId"),
+        accountId: id(args.accountId, "accountId"),
+        format: formatArg(args.format) ?? null,
+        sourceVariantId: idOrNull(args.variantId),
+        translate: typeof args.translate === "boolean" ? args.translate : null,
+        frame: frame as Reframe | null,
+        note: typeof args.note === "string" && args.note.trim() ? args.note.trim() : null,
+        include: keys(args.include),
+        exclude: keys(args.exclude),
+      });
+      return { variant: done.variant, taskId: done.task.id, carried: done.carried };
+    } catch (error) {
+      if (error instanceof Error && error.message === "NOTHING_TO_ADAPT") throw invalid("Nothing to adapt: choose a language, a frame, a note or leave some edits / chunks on");
+      throw error;
+    }
+  }),
 
   setVariantFormat: authed((actor, args) => {
     const format = formatArg(args.format);

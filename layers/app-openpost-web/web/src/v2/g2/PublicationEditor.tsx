@@ -42,6 +42,7 @@ import {
   type GPublication,
   type GRevision,
   type GVariantFull,
+  type GAdaptPlan,
 } from "./api";
 import { ContentEditor, type DraftContent } from "./ContentEditor";
 import { G2Page, useReloadShell } from "./G2Page";
@@ -401,6 +402,18 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         initialFormat={variant?.format ?? "post"}
         sourceName={variant ? label(variant) : ""}
         sourceLanguage={variant?.account?.language ?? null}
+        publicationId={pub.id}
+        onAdapt={async (input) => {
+          let newId = "";
+          await act(
+            async () => {
+              const r = await mutations.adaptVariant({ publicationId: pub.id, ...input });
+              newId = r.variant.id;
+            },
+            { success: "Площадка добавлена, адаптация отправлена агенту" },
+          );
+          if (newId) setActiveId(newId);
+        }}
         onAdd={async ({ adaptComment, ...input }) => {
           let newId = "";
           await act(
@@ -937,6 +950,8 @@ function AddVariantDialog({
   initialFormat,
   sourceName,
   sourceLanguage,
+  publicationId,
+  onAdapt,
   onAdd,
 }: {
   open: boolean;
@@ -948,6 +963,9 @@ function AddVariantDialog({
   /** The open tab: what an adaptation starts from. */
   sourceName: string;
   sourceLanguage: string | null;
+  publicationId: string;
+  /** Add from the closest approved variant with the agent's task and the edits / chunks left on. */
+  onAdapt: (input: { accountId: string; format: VariantFormat; translate: boolean | null; frame: string | null; note: string | null; include: string[]; exclude: string[] }) => Promise<void>;
   onAdd: (input: { accountId: string; content: string; title: string | null; mediaIds: string[]; submit: boolean; format: VariantFormat; adaptComment: string | null }) => Promise<void>;
 }) {
   const [accountId, setAccountId] = React.useState<string | null>(null);
@@ -973,6 +991,34 @@ function AddVariantDialog({
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
+  // What the new platform would carry over from the publication's other platforms; every item can be switched.
+  const [plan, setPlan] = React.useState<GAdaptPlan | null>(null);
+  const [planError, setPlanError] = React.useState<string | null>(null);
+  const [picked, setPicked] = React.useState<Record<string, boolean>>({});
+  React.useEffect(() => {
+    if (!open || !accountId) {
+      setPlan(null);
+      return;
+    }
+    let live = true;
+    setPlan(null);
+    setPlanError(null);
+    mutations
+      .adaptPlan(publicationId, accountId, format)
+      .then((p) => {
+        if (!live) return;
+        setPlan(p);
+        setPicked(Object.fromEntries(p.items.map((i) => [i.key, i.include])));
+      })
+      .catch((e) => live && setPlanError(errorMessage(e)));
+    return () => {
+      live = false;
+    };
+  }, [open, accountId, format, publicationId]);
+  const planItems = plan?.items ?? [];
+  const onItems = planItems.filter((i) => picked[i.key]);
+  const useAdaptFlow = !!plan?.source && (hasTask || onItems.length > 0);
+
   React.useEffect(() => {
     if (open) {
       setAccountId((audienceGroups(accounts)?.[0].accounts[0] ?? accounts[0])?.id ?? null);
@@ -995,6 +1041,19 @@ function AddVariantDialog({
             setBusy(true);
             setError(null);
             try {
+              if (useAdaptFlow) {
+                await onAdapt({
+                  accountId,
+                  format,
+                  translate: adapt,
+                  frame: hasMedia && frame ? frame : null,
+                  note: note.trim() || null,
+                  include: planItems.filter((i) => !i.include && picked[i.key]).map((i) => i.key),
+                  exclude: planItems.filter((i) => i.include && !picked[i.key]).map((i) => i.key),
+                });
+                onOpenChange(false);
+                return;
+              }
               const task = adaptTask(sourceName, adapt ? language : null, hasMedia ? frame : "", note.trim());
               const copied = copy || !!task;
               await onAdd({
@@ -1103,6 +1162,39 @@ function AddVariantDialog({
                 </p>
               )}
               {frame && <p className="text-xs text-muted-foreground">Агент получит задание переделать медиа и вернёт вариант на согласование.</p>}
+            </div>
+          )}
+          {account && (
+            <div className="grid gap-2" data-testid="add-variant-plan">
+              <Label>Что попадёт в задание агенту</Label>
+              {planError && <p className="text-xs text-red-700 dark:text-red-300">{planError}</p>}
+              {!plan && !planError && <p className="text-xs text-muted-foreground">Смотрю остальные площадки публикации…</p>}
+              {plan?.source && (
+                <p className="text-xs text-muted-foreground" data-testid="add-variant-source">
+                  Основа: вариант «{plan.source.name}»{plan.source.approved ? ", утверждённая версия" : " (утверждённых вариантов нет)"}
+                </p>
+              )}
+              {plan && planItems.length === 0 && <p className="text-xs text-muted-foreground">Правок и чанков на других площадках нет.</p>}
+              {planItems.map((i) => {
+                const on = !!picked[i.key];
+                return (
+                  <div key={i.key} className={`flex items-start gap-2 ${i.include || on ? "" : "text-muted-foreground"}`} data-testid={`add-variant-item:${i.key}`}>
+                    <Checkbox id={`add-item-${i.key}`} checked={on} onCheckedChange={(v) => setPicked((p) => ({ ...p, [i.key]: v === true }))} />
+                    <Label htmlFor={`add-item-${i.key}`} className="grid gap-0.5 font-normal">
+                      <span>
+                        <span className="font-medium">{i.kind === "chunk" ? "Чанк" : "Правка"} «{i.title}»</span>
+                        {i.translate && on ? " · перевести" : ""}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{i.detail}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {i.from.length ? `Для: ${i.from.join(", ")}` : ""}
+                        {i.reason ? `${i.from.length ? " · " : ""}${i.include ? "" : "не включено: "}${i.reason}` : ""}
+                      </span>
+                    </Label>
+                  </div>
+                );
+              })}
+              {useAdaptFlow && <p className="text-xs text-muted-foreground">Агент получит задание и вернёт вариант на согласование.</p>}
             </div>
           )}
           {account && (
