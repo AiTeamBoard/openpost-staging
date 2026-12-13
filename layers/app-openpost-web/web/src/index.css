@@ -76,6 +76,35 @@
   .theme-light {
     color: hsl(var(--foreground));
   }
+
+  /*
+   * Adminizer's assistant chat reads the colour tokens as whole colours, this site keeps them as «H S% L%» for Tailwind's
+   * hsl(var(--x)). The chat's module is loaded with its `var(--x)` renamed to `var(--ai-x)` (v2/assistant/agentSource.ts);
+   * these are the whole colours it gets. Defined wherever the tokens are, so light, dark and .theme-light all follow.
+   */
+  :root,
+  .theme-light,
+  .dark {
+    --ai-background: hsl(var(--background));
+    --ai-foreground: hsl(var(--foreground));
+    --ai-card: hsl(var(--card));
+    --ai-card-foreground: hsl(var(--card-foreground));
+    --ai-popover: hsl(var(--popover));
+    --ai-popover-foreground: hsl(var(--popover-foreground));
+    --ai-primary: hsl(var(--primary));
+    --ai-primary-foreground: hsl(var(--primary-foreground));
+    --ai-secondary: hsl(var(--secondary));
+    --ai-secondary-foreground: hsl(var(--secondary-foreground));
+    --ai-muted: hsl(var(--muted));
+    --ai-muted-foreground: hsl(var(--muted-foreground));
+    --ai-accent: hsl(var(--accent));
+    --ai-accent-foreground: hsl(var(--accent-foreground));
+    --ai-destructive: hsl(var(--destructive));
+    --ai-destructive-foreground: hsl(var(--destructive-foreground));
+    --ai-border: hsl(var(--border));
+    --ai-input: hsl(var(--input));
+    --ai-ring: hsl(var(--ring));
+  }
 }
 
 @layer base {

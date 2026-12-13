@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { routes, sectionHref, type ShellSection } from "@/v2/routes";
+import { AssistantProvider, AssistantToggle, AssistantViewport, useAssistantPanel } from "@/v2/assistant/AssistantPanel";
 import { AppSettings } from "./AppSettings";
 import { colorFromString, formatAgo, formatBuildDate, initials } from "@/v2/format";
 
@@ -109,6 +110,8 @@ export interface AppShellV2Props {
   onLogout?: () => void;
   /** Main area padding; set false for full-bleed screens (editor, boards). */
   padded?: boolean;
+  /** The assistant panel on the right and its button in the header (default on). The «Ассистент» page is the chat itself, so it turns this off. */
+  assistant?: boolean;
   children: React.ReactNode;
 }
 
@@ -406,22 +409,6 @@ export function NotificationBell({ notifications, now, onNotificationClick, onMa
   );
 }
 
-// ---- assistant link ----------------------------------------------------------------------
-
-/** The in-app assistant is one click from any screen: it used to live only inside the user menu. */
-function AssistantLink({ onNavigate }: { onNavigate?: (href: string) => void }) {
-  const go = useNav(onNavigate);
-  const href = routes.assistant();
-  return (
-    <Button asChild variant="ghost" size="sm" className="h-9 shrink-0 gap-1.5 px-2 sm:px-3">
-      <a href={href} aria-label="Ассистент" onClick={(e) => go(e, href)}>
-        <Sparkles className="h-4 w-4" aria-hidden />
-        <span className="hidden sm:inline">Ассистент</span>
-      </a>
-    </Button>
-  );
-}
-
 // ---- user menu ---------------------------------------------------------------------------
 
 function defaultLogout() {
@@ -435,6 +422,7 @@ function defaultLogout() {
 
 function UserMenu({ user, onNavigate, onLogout }: { user: ShellUser; onNavigate?: (href: string) => void; onLogout?: () => void }) {
   const go = onNavigate ?? navigate;
+  const assistant = useAssistantPanel();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -460,7 +448,7 @@ function UserMenu({ user, onNavigate, onLogout }: { user: ShellUser; onNavigate?
         <DropdownMenuItem onSelect={() => go(routes.connectApp())}>
           <Smartphone className="mr-2 h-4 w-4" aria-hidden /> Подключить приложение
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => go(routes.assistant())}>
+        <DropdownMenuItem onSelect={() => (assistant ? assistant.openPanel() : go(routes.assistant()))}>
           <Sparkles className="mr-2 h-4 w-4" aria-hidden /> Ассистент
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => go(routes.agents())}>
@@ -498,6 +486,7 @@ export function AppShellV2({
   onMarkAllNotificationsRead,
   onLogout,
   padded = true,
+  assistant = true,
   children,
 }: AppShellV2Props) {
   const current = projects.find((p) => String(p.id) === String(currentProjectId));
@@ -515,8 +504,9 @@ export function AppShellV2({
     </>
   );
 
-  return (
-    <div className="flex h-screen min-h-0 bg-background">
+  const Frame = assistant ? AssistantViewport : "div";
+  const frame = (
+    <Frame className="flex h-screen min-h-0 bg-background">
       <a
         href="#v2-main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-card focus:px-3 focus:py-2 focus:shadow"
@@ -539,7 +529,7 @@ export function AppShellV2({
           </Sheet>
           <div className="min-w-0 flex-1 truncate text-base font-semibold">{title}</div>
           {headerActions && <div className="flex shrink-0 items-center gap-2">{headerActions}</div>}
-          <AssistantLink onNavigate={onNavigate} />
+          {assistant && <AssistantToggle />}
           <NotificationBell
             notifications={notifications}
             now={now}
@@ -553,6 +543,7 @@ export function AppShellV2({
           {children}
         </main>
       </div>
-    </div>
+    </Frame>
   );
+  return assistant ? <AssistantProvider>{frame}</AssistantProvider> : frame;
 }

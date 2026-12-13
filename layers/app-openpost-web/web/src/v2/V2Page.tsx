@@ -67,12 +67,14 @@ export interface V2PageProps extends React.PropsWithChildren {
   title?: React.ReactNode;
   headerActions?: React.ReactNode;
   padded?: boolean;
+  /** Turn off the assistant panel and its header button (the «Ассистент» page is the chat itself). */
+  assistant?: boolean;
   /** «+ проект» on the rail (shown only when set). */
   onCreateProject?: () => void;
 }
 
 /** Every v2 screen renders inside this: AppShellV2 + live counters/notifications. */
-export function V2Page({ server, section, title, headerActions, padded, onCreateProject, children }: V2PageProps) {
+export function V2Page({ server, section, title, headerActions, padded, assistant, onCreateProject, children }: V2PageProps) {
   const { data, reload } = useShellData();
   const ctx = React.useMemo(() => ({ reloadShell: reload }), [reload]);
   const projects: ShellProject[] = (data?.projects ?? []).map((p) => ({
@@ -117,6 +119,7 @@ export function V2Page({ server, section, title, headerActions, padded, onCreate
       now={server.now}
       build={server.build}
       padded={padded}
+      assistant={assistant}
       onCreateProject={onCreateProject}
     >
       <V2ShellContext.Provider value={ctx}>{children}</V2ShellContext.Provider>
