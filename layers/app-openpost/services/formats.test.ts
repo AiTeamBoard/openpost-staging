@@ -6,7 +6,11 @@ describe("formats", () => {
     expect(formatsOf("telegram")).toEqual(["post", "short", "video_note", "story"]);
     expect(defaultFormat("youtube")).toBe("short");
     expect(defaultFormat("tiktok")).toBe("short");
-    expect(formatsOf("pikabu")).toEqual(["post"]);
+    expect(formatsOf("pikabu")).toEqual(["article", "post"]);
+    expect(defaultFormat("devto")).toBe("article");
+    expect(defaultFormat("hackernews")).toBe("link");
+    expect(formatsOf("bluesky")).toEqual(["post", "thread"]);
+    expect(formatLabel("devto", "article")).toBe("Статья");
     expect(formatLabel("instagram", "short")).toBe("Reels");
     expect(formatLabel("telegram", "video_note")).toBe("Кружок");
   });
@@ -98,6 +102,15 @@ describe("media specs (Postmypost «Требования»)", () => {
     expect(failing(contentChecks("viber", "post", { text: "x", media: [img(), img()] }))[0]).toMatch(/Не больше 1 фото/);
     expect(failing(contentChecks("vk", "story", { text: "", media: [v(20)] }))[0]).toMatch(/дольше 15 с/);
     expect(failing(contentChecks("instagram", "post", { text: "x", media: Array.from({ length: 21 }, () => img()) }))[0]).toMatch(/Не больше 20 фото/);
+  });
+
+  it("article, link and thread checks", () => {
+    expect(failing(contentChecks("devto", "article", { text: "body", title: "", media: [] }))).toEqual(["error: Статья: нужен заголовок"]);
+    expect(failing(contentChecks("devto", "article", { text: "body", title: "T", media: [img()] }))).toEqual([]);
+    expect(failing(contentChecks("hackernews", "link", { text: "no address", title: "Show HN: x", media: [] }))[0]).toMatch(/нет адреса/);
+    expect(failing(contentChecks("hackernews", "link", { text: "https://restoapp.org", title: "Show HN: x", media: [] }))).toEqual([]);
+    expect(failing(contentChecks("bluesky", "thread", { text: "one", media: [] }))[0]).toMatch(/меньше двух частей/);
+    expect(failing(contentChecks("bluesky", "thread", { text: "one\n\ntwo", media: [] }))).toEqual([]);
   });
 
   it("new networks have formats", () => {

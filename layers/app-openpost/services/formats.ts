@@ -18,22 +18,33 @@ export const NETWORK_FORMATS: Partial<Record<SocialNetwork, readonly VariantForm
   facebook: ["post", "short", "story"],
   tiktok: ["short", "post"],
   youtube: ["short", "video"],
-  dzen: ["post", "short", "video"],
-  threads: ["post"],
+  dzen: ["post", "article", "short", "video"],
+  threads: ["post", "thread"],
   linkedin: ["post", "video"],
-  twitter: ["post", "video"],
+  twitter: ["post", "thread", "video"],
   rutube: ["video", "short"],
   pinterest: ["post", "video"],
+  // Articles: `post` stays valid for variants written before the article format existed.
+  devto: ["article", "post"],
+  medium: ["article", "post"],
+  vc: ["article", "post"],
+  sostav: ["article", "post"],
+  tenchat: ["article", "post"],
+  workspace: ["article", "post"],
+  tbank: ["article", "post"],
+  teletype: ["article", "post"],
+  pikabu: ["article", "post"],
+  // Link submissions: Hacker News has only a link (or a text post), Reddit a text post or a link.
+  hackernews: ["link", "post"],
   // Post only everywhere: Postmypost's own channel pages (help.postmypost.io/docs/channels/<network>,
   // checked 2026-12-03) show no Story/Short/Video post type for these, just a regular post.
-  bluesky: ["post"],
+  bluesky: ["post", "thread"],
   mastodon: ["post"],
   discord: ["post"],
   tumblr: ["post"],
   viber: ["post"],
   bitrix24: ["post"],
-  reddit: ["post"],
-  medium: ["post"],
+  reddit: ["post", "link"],
 };
 
 /** Russian names; `short` and `story` are called differently on each platform. */
@@ -56,6 +67,9 @@ const BASE_NAMES: Record<VariantFormat, string> = {
   video: "Видео",
   story: "Сторис",
   video_note: "Кружок",
+  article: "Статья",
+  link: "Ссылка",
+  thread: "Цепочка",
 };
 
 export function formatsOf(network: string): VariantFormat[] {
@@ -111,7 +125,10 @@ export const FORMAT_GUIDE =
   "Variant `format`: post = a regular feed post; short = one vertical 9:16 video with a short caption " +
   "(YouTube Shorts, Reels, VK/OK Клипы, TikTok, a vertical video in Telegram/MAX); video = one regular video; " +
   "story = one photo or vertical video, lives 24 h; video_note = Telegram «кружок»: one square video ≤ 60 s, " +
-  "no caption (any text goes as a separate message). Omit to use the account's default (its first format). " +
+  "no caption (any text goes as a separate message); article = a long text with a title, an optional cover and " +
+  "sections (dev.to, Medium, vc.ru, Sostav, Дзен, TenChat; the video, if any, only embedded in the body); " +
+  "link = a submission of one link with a title (Hacker News, Reddit); thread = a chain of short posts split by " +
+  "empty lines (Bluesky, Threads, X). Omit to use the account's default (its first format). " +
   "Some platforms show only part of the frame — the format's `safeField` (task `accounts[].safeFields`, " +
   "`openpost.video.probe`): Telegram has no Shorts, its vertical video shows in the channel feed as the centre " +
   "square of the 9:16 frame (autoplay, no sound) and as a whole only after a tap — compose for both views.";
@@ -312,7 +329,9 @@ const MB = 1024 * 1024;
 
 /** Sizes, durations, counts and hashtags against MEDIA_SPECS. */
 export function specChecks(network: string, format: VariantFormat, input: { text: string; media: FormatMedia[] }): ReadinessCheck[] {
-  const spec = MEDIA_SPECS[network as SocialNetwork]?.[format];
+  // thread and article are posts as far as files go
+  const specs = MEDIA_SPECS[network as SocialNetwork];
+  const spec = specs?.[format] ?? (format === "thread" || format === "article" ? specs?.post : undefined);
   if (!spec) return [];
   const level: ReadinessCheck["level"] = spec.soft ? "warning" : "error";
   const out: ReadinessCheck[] = [];
@@ -366,10 +385,36 @@ export function contentChecks(
   const text = [input.title?.trim(), input.text.trim()].filter(Boolean).join("\n\n");
   const { media } = input;
   const videos = media.filter(isVideo);
+  const images = media.filter(isImage);
 
   if (format === "post") {
     if (!text && media.length === 0) out.push({ ok: false, level: "error", text: "Пустой пост: нет ни текста, ни медиа" });
     else out.push({ ok: true, level: "info", text: media.length ? `Пост: текст и ${media.length} медиа` : "Пост: только текст" });
+    out.push(...specChecks(network, format, { text, media }));
+    return out;
+  }
+
+  if (format === "article") {
+    if (!input.title?.trim()) out.push({ ok: false, level: "error", text: "Статья: нужен заголовок" });
+    if (!input.text.trim()) out.push({ ok: false, level: "error", text: "Статья: нет текста" });
+    if (videos.length > 0 && images.length === 0) out.push({ ok: false, level: "warning", text: "Обложка статьи — картинка: видео в обложку не ставят, его вставляют в текст ссылкой" });
+    if (media.length === 0) out.push({ ok: true, level: "info", text: "У статьи нет обложки — в ленте она выйдет без картинки" });
+    else out.push({ ok: true, level: "info", text: `Статья: ${media.length} медиа, первая картинка — обложка` });
+    out.push(...specChecks(network, format, { text, media }));
+    return out;
+  }
+
+  if (format === "link") {
+    if (!input.title?.trim()) out.push({ ok: false, level: "error", text: "Ссылка: нужен заголовок" });
+    if (!/https?:\/\/\S+/.test(input.text)) out.push({ ok: false, level: "error", text: "Ссылка: в тексте нет адреса (https://…)" });
+    if (media.length > 0) out.push({ ok: false, level: "warning", text: "У поста-ссылки нет картинок: платформа покажет только заголовок и адрес" });
+    return out;
+  }
+
+  if (format === "thread") {
+    const parts = input.text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+    if (parts.length < 2) out.push({ ok: false, level: "warning", text: "Цепочка: меньше двух частей — разделите текст пустой строкой" });
+    else out.push({ ok: true, level: "info", text: `Цепочка из ${parts.length} постов` });
     out.push(...specChecks(network, format, { text, media }));
     return out;
   }

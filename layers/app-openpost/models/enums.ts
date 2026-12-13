@@ -188,10 +188,13 @@ export type ContentFormat = (typeof CONTENT_FORMATS)[number];
  *  - short — vertical video 9:16 (YouTube Shorts, Reels, VK/OK Клипы, TikTok, Telegram vertical video);
  *  - video — a regular (horizontal) video (YouTube, VK Видео, Дзен);
  *  - story — 24h story (Instagram, VK, Facebook; Telegram via a business-connected bot);
- *  - video_note — Telegram «кружок» (square video ≤ 60 s, no caption).
+ *  - video_note — Telegram «кружок» (square video ≤ 60 s, no caption);
+ *  - article — an article with a title, a cover and sections (dev.to, Medium, vc.ru, Sostav, Дзен, TenChat…);
+ *  - link — a submission of a link with a title (Hacker News, Reddit);
+ *  - thread — a chain of short posts (Bluesky, Threads, X); the text is split by empty lines.
  * Which formats a network has: services/formats.ts NETWORK_FORMATS.
  */
-export const VARIANT_FORMATS = ["post", "short", "video", "story", "video_note"] as const;
+export const VARIANT_FORMATS = ["post", "short", "video", "story", "video_note", "article", "link", "thread"] as const;
 export type VariantFormat = (typeof VARIANT_FORMATS)[number];
 
 /**

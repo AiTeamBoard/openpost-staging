@@ -85,6 +85,19 @@ export async function variantReadiness(variantId: string, opts: { senders?: Plat
     checks.push({ group: "content", ...c });
   }
 
+  // Platform rules that forbid an agent to send (research 2026-12-13): the post is prepared, a person sends it.
+  if (publishMode === "agent" && (network === "hackernews" || network === "github")) {
+    checks.push({
+      group: "delivery",
+      ok: false,
+      level: "warning",
+      text:
+        network === "hackernews"
+          ? "Hacker News запрещает автоматическую отправку и текст, написанный ИИ: переключите площадку на «человек», он отправит сам"
+          : "У awesome-selfhosted вклад от языковых моделей запрещён: готовьте только чек-лист, запись и PR оформляет человек",
+    });
+  }
+
   let sender: string | null = null;
   if (publishMode === "human") {
     sender = "Человек вручную";
