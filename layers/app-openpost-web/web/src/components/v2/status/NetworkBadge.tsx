@@ -3,6 +3,7 @@ import { Building2, MessagesSquare, Newspaper, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AccountCategory, SocialNetwork, VariantStatus } from "@/v2/types";
 import { CATEGORY_SHORT_LABELS, CATEGORY_LABELS, NETWORK_META, networkMeta } from "@/v2/networks";
+import { NETWORK_GLYPHS } from "@/v2/networkIcons";
 import { VARIANT_STATUS_META } from "@/v2/statuses";
 import { TONE_DOT_CLASSES } from "./tones";
 
@@ -41,12 +42,31 @@ export function faviconUrl(url: string | null | undefined): string | null {
   }
 }
 
-/** Lettermark square in the network's colour; for generic networks with a site address — its favicon, the lettermark on load error. */
+/** Brand glyph on the brand colour; else, for generic networks with a site address, its favicon; else the lettermark. */
 export function NetworkIcon({ network, size = "md", decorative, url, className, style, ...rest }: NetworkIconProps) {
   const meta = networkMeta(network);
   const [broken, setBroken] = React.useState(false);
-  const favicon = !broken && (GENERIC_NETWORKS.has(network) || !(network in NETWORK_KEYS)) ? faviconUrl(url) : null;
+  const glyph = NETWORK_GLYPHS[network];
+  const favicon = !glyph && !broken && (GENERIC_NETWORKS.has(network) || !(network in NETWORK_KEYS)) ? faviconUrl(url) : null;
   React.useEffect(() => setBroken(false), [url]);
+  if (glyph) {
+    // Brand glyph on the brand colour; a light brand colour gets a dark glyph.
+    const r = parseInt(glyph.color.slice(1, 3), 16), g = parseInt(glyph.color.slice(3, 5), 16), b = parseInt(glyph.color.slice(5, 7), 16);
+    const light = (r * 299 + g * 587 + b * 114) / 1000 > 190;
+    return (
+      <span
+        role={decorative ? undefined : "img"}
+        aria-hidden={decorative || undefined}
+        aria-label={decorative ? undefined : meta.label}
+        title={decorative ? undefined : meta.label}
+        className={cn("inline-flex shrink-0 select-none items-center justify-center", ICON_SIZES[size], className)}
+        style={{ backgroundColor: glyph.color, color: light ? "#111" : "#fff", ...style }}
+        {...rest}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden className="h-[68%] w-[68%] fill-current"><path d={glyph.path} /></svg>
+      </span>
+    );
+  }
   if (favicon) {
     return (
       <span
