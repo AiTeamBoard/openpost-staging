@@ -406,6 +406,22 @@ export function NotificationBell({ notifications, now, onNotificationClick, onMa
   );
 }
 
+// ---- assistant link ----------------------------------------------------------------------
+
+/** The in-app assistant is one click from any screen: it used to live only inside the user menu. */
+function AssistantLink({ onNavigate }: { onNavigate?: (href: string) => void }) {
+  const go = useNav(onNavigate);
+  const href = routes.assistant();
+  return (
+    <Button asChild variant="ghost" size="sm" className="h-9 shrink-0 gap-1.5 px-2 sm:px-3">
+      <a href={href} aria-label="Ассистент" onClick={(e) => go(e, href)}>
+        <Sparkles className="h-4 w-4" aria-hidden />
+        <span className="hidden sm:inline">Ассистент</span>
+      </a>
+    </Button>
+  );
+}
+
 // ---- user menu ---------------------------------------------------------------------------
 
 function defaultLogout() {
@@ -509,7 +525,7 @@ export function AppShellV2({
       </a>
       <div className="hidden md:flex">{sidebar}</div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card px-3 md:px-4">
+        <header className="flex h-14 shrink-0 items-center gap-1.5 border-b bg-card px-3 sm:gap-3 md:px-4">
           <Sheet>
             <SheetTrigger asChild>
               <Button variant="ghost" size="icon" className="h-9 w-9 md:hidden" aria-label="Открыть меню">
@@ -523,6 +539,7 @@ export function AppShellV2({
           </Sheet>
           <div className="min-w-0 flex-1 truncate text-base font-semibold">{title}</div>
           {headerActions && <div className="flex shrink-0 items-center gap-2">{headerActions}</div>}
+          <AssistantLink onNavigate={onNavigate} />
           <NotificationBell
             notifications={notifications}
             now={now}

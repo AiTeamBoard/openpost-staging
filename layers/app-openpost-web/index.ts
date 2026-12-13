@@ -11,6 +11,7 @@ import {
 import { adminizerOf } from "../app-openpost/assistant/group.js";
 import { clearAssistantSession } from "../app-openpost/assistant/session.js";
 import { translateLink } from "./legacyLinks.js";
+import { isProtectedPath } from "./protectedPaths.js";
 import { G1_PAGES } from "./v2pages/g1.js";
 import { G2_PAGES } from "./v2pages/g2.js";
 import { G3_PAGES } from "./v2pages/g3.js";
@@ -196,16 +197,13 @@ function loginUrl(next: string | null, error = false): string {
 // resolves props without access to `res`, so redirects for unauthenticated
 // visitors are handled here, before the page routes run.
 function createAuthGuard() {
-  const protectedExact = new Set(["/", "/agents", "/profile", "/profile/app"]);
-  const protectedPrefixes = ["/projects/", "/project/", "/p/"];
   return function authGuard(req: Request, res: Response, next: express.NextFunction): void {
     if (req.method !== "GET") {
       next();
       return;
     }
 
-    const isProtected = protectedExact.has(req.path) || protectedPrefixes.some((p) => req.path.startsWith(p));
-    if (!isProtected) {
+    if (!isProtectedPath(req.path)) {
       next();
       return;
     }
