@@ -291,6 +291,8 @@ export interface TaskQuestionDTO {
   answeredByUserId: number | null;
   answeredAt: string | null;
   createdAt: string;
+  /** Only in the reply to `askQuestion`: the asker's hold on the task was let go. */
+  released?: boolean;
 }
 
 export interface AskQuestionInput {
@@ -299,6 +301,12 @@ export interface AskQuestionInput {
   options?: Array<{ label: string; description?: string | null }>;
   multiSelect?: boolean;
   allowOther?: boolean;
+  /**
+   * Default true: asking lets go of the task (back to the queue, nobody else gets it until the human
+   * answers; the answer comes in `questions` on the next claim). false: the agent keeps the task and
+   * waits with `getQuestion { waitSeconds }`.
+   */
+  release?: boolean;
 }
 
 /** One line of the task's work log (agent_task_logs). */

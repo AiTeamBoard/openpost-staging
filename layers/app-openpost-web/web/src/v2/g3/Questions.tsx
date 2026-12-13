@@ -1,7 +1,7 @@
 /*
  * Questions the agent asks a human while working on a task (openpost.tasks.ask): shown on the task
  * card, the project home, the publication editor and in the bell; answered here with the options
- * and / or free text. The agent waits for the answer (openpost.tasks.question).
+ * and / or free text. The agent lets go of the task and gets the answer with the next claim (or waits with release:false via openpost.tasks.question).
  */
 import * as React from "react";
 import { CheckCircle2, HelpCircle, Loader2, Send } from "lucide-react";

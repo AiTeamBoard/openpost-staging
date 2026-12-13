@@ -134,8 +134,9 @@ describe("task progress: the agent plans its stages and reports them", () => {
         { label: "Галочки к карточке" },
         { label: "Сам опишу" },
       ],
+      release: false,
     })) as TaskQuestionDTO;
-    expect(q).toMatchObject({ status: "open", header: "Слайд 6", multiSelect: false, allowOther: true });
+    expect(q).toMatchObject({ status: "open", released: false, header: "Слайд 6", multiSelect: false, allowOther: true });
     expect(q.options[0]).toEqual({ label: "Чек-лист", description: "3–4 пункта с галочками" });
 
     // nothing yet: a short wait returns the open question
@@ -163,11 +164,39 @@ describe("task progress: the agent plans its stages and reports them", () => {
     expect(kinds).toContain("answer");
 
     // an open question is cancelled when the task closes; only the holder may ask
-    const open = (await call(server, agent, "openpost.tasks.ask", { taskId: task.id, question: "Цвет фона?" })) as TaskQuestionDTO;
+    const open = (await call(server, agent, "openpost.tasks.ask", { taskId: task.id, question: "Цвет фона?", release: false })) as TaskQuestionDTO;
     expect(open.allowOther).toBe(true);
     expect((await callError(server, other, "openpost.tasks.ask", { taskId: task.id, question: "?" })).message).toMatch(/^LEASE_LOST:/);
     await call(server, agent, "openpost.tasks.complete", { taskId: task.id });
     expect((await workflow.getQuestion(user, open.id)).status).toBe("cancelled");
+  });
+
+  it("ask lets go of the task: nobody claims it until the human answers, then the answer comes with the claim", async () => {
+    const task = await workflow.createTask(user, { projectId, type: "generate", title: "Баннер", accountIds: [accountId] });
+    const ctx = (await call(server, agent, "openpost.tasks.claim")) as TaskContext;
+    expect(ctx.task.id).toBe(task.id);
+    const attempt = ctx.task.attempt;
+
+    const q = (await call(server, agent, "openpost.tasks.ask", {
+      taskId: task.id,
+      question: "Какой цвет?",
+      options: [{ label: "Тёплый" }, { label: "Холодный" }],
+    })) as TaskQuestionDTO;
+    expect(q).toMatchObject({ status: "open", released: true });
+
+    // the agent is free; the task is back in the queue but nobody (not even the same agent) can claim it
+    const waiting = await workflow.getTask(user, task.id);
+    expect(waiting.task).toMatchObject({ status: "pending", workerId: null, attempt: attempt - 1 });
+    expect(await call(server, agent, "openpost.tasks.claim")).toBeNull();
+    expect(await call(server, other, "openpost.tasks.claim")).toBeNull();
+    expect((await callError(server, agent, "openpost.tasks.progress", { taskId: task.id, message: "hi" })).message).toMatch(/^LEASE_LOST:/);
+
+    // answered: claimable again, the answer is in the context
+    await workflow.answerQuestion(user, q.id, { selected: ["Тёплый"], text: "закат" });
+    const again = (await call(server, agent, "openpost.tasks.claim")) as TaskContext;
+    expect(again.task.id).toBe(task.id);
+    expect(again.questions[0]).toMatchObject({ status: "answered", answer: { selected: ["Тёплый"], text: "закат" } });
+    await call(server, agent, "openpost.tasks.complete", { taskId: task.id });
   });
 
   it("finishing logs the lifecycle; a new claim starts with an empty plan", async () => {

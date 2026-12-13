@@ -68,9 +68,12 @@ project templates (zip). Each is pinned to a `version`; follow `chunkRules`.
 Do not ask questions in your own chat, terminal or question dialog. Nobody watches it, and the task hangs.
 1. `openpost.tasks.ask { taskId, question, header?, options: [{ label, description }], multiSelect?, allowOther? }`.
    Write a self-contained question. Give 2–4 options with the recommended one first. The human may also write their own answer.
-2. Call `openpost.tasks.question { questionId, waitSeconds: 55 }` in a loop until `status` is `answered`.
-   Read `answer.selected` (option labels) and `answer.text`. Waiting keeps your lease. `cancelled` means the task was closed.
-3. You may work on other stages meanwhile. If you lost the task, the answer comes back in `questions` when you claim it again.
+2. Asking **lets go of the task**: it returns to the queue and nobody claims it until the human answers. Do not wait in a loop.
+   Save what you have (plan, notes, drafts), finish your turn or take another task with `openpost.tasks.claim`.
+3. When the human has answered, the task can be claimed again. The answer is in `questions` of its context
+   (`answer.selected` = option labels, `answer.text`). `cancelled` means the task was closed.
+4. Only for a short question you must have answered right now: `release: false` keeps the task, then call
+   `openpost.tasks.question { questionId, waitSeconds: 55 }` until `status` is `answered`. Do not do this for anything that may take long.
 Ask only what the brief, the prompts and the review notes don't decide.
 
 ## Picture and cover edits

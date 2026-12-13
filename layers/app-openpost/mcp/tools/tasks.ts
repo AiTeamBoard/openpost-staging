@@ -209,10 +209,13 @@ export const tasksTools: IMcpTool[] = [
       "Ask the human a question about the task you hold — instead of asking in your own chat / terminal, which " +
       "nobody watches. The question appears at once in the OpenPost UI (task card, publication editor, the bell). Give " +
       "2–4 `options` (label + description, recommended one first) when there are clear choices; the human may also " +
-      "write their own answer (allowOther, default true). Returns the question { id, status: \"open\" }. Then wait " +
-      "for the answer with `openpost.tasks.question { questionId, waitSeconds }` (repeat while status is open; it keeps " +
-      "your lease), or go on with other parts of the work and check later. Released / lost the task? The answer comes " +
-      "in the task context (`questions`) when the task is claimed again. Ask only what you can't decide yourself.",
+      "write their own answer (allowOther, default true). Returns the question { id, status: \"open\", released }. " +
+      "By default (`release` true) asking LETS GO of the task: it goes back to the queue, nobody claims it until the human " +
+      "answers, and you are free — save what you have (plan, notes, drafts), finish your turn or take other work. Do NOT " +
+      "wait in a loop. When the human has answered, claim the task again (`openpost.tasks.claim`): the answer is in `questions` " +
+      "of its context. Only a short question you must have answered right now: `release: false` keeps the task and you wait " +
+      "with `openpost.tasks.question { questionId, waitSeconds }` (≤ 55 s per call, keeps your lease). Ask only what you " +
+      "can't decide yourself.",
     inputSchema: {
       type: "object",
       properties: {
@@ -234,6 +237,7 @@ export const tasksTools: IMcpTool[] = [
         },
         multiSelect: { type: "boolean", default: false, description: "Several options may be chosen." },
         allowOther: { type: "boolean", default: true, description: "The human may write their own answer." },
+        release: { type: "boolean", default: true, description: "Let go of the task until answered (default). false: keep it and wait with tasks.question." },
       },
       required: ["taskId", "question"],
       additionalProperties: false,
@@ -245,6 +249,7 @@ export const tasksTools: IMcpTool[] = [
         options: Array.isArray(p.options) ? (p.options as Array<{ label: string; description?: string | null }>) : undefined,
         multiSelect: bool(p, "multiSelect"),
         allowOther: bool(p, "allowOther"),
+        release: bool(p, "release"),
       });
     },
   }),

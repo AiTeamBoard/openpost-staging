@@ -632,7 +632,7 @@ describe("registry and notifications", () => {
     const user = { type: "user" as const, userId: w.userId, isAdmin: false };
     const task = await wf.createTask(user, { projectId: w.projectId, type: "generate", title: "Обложка к акции", accountIds: [w.vkId] });
     await wf.claimTask(w.agent, { projectId: w.projectId });
-    const q = await wf.askQuestion(w.agent, task.id, { question: "Какой цвет фона?", options: [{ label: "Тёплый" }, { label: "Холодный" }] });
+    const q = await wf.askQuestion(w.agent, task.id, { question: "Какой цвет фона?", options: [{ label: "Тёплый" }, { label: "Холодный" }], release: false });
     const asked = await ok(w.userId, `query($p: ID!) { notifications(projectId: $p, kinds: ["task_question"]) { kind taskId comment } taskQuestions(projectId: $p) { id question options { label } task { title } } }`, { p: w.projectId });
     expect(asked.notifications).toEqual([{ kind: "task_question", taskId: task.id, comment: "Какой цвет фона?" }]);
     expect(asked.taskQuestions).toEqual([{ id: q.id, question: "Какой цвет фона?", options: [{ label: "Тёплый" }, { label: "Холодный" }], task: { title: "Обложка к акции" } }]);

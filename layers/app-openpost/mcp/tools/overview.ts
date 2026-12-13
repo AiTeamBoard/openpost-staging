@@ -113,8 +113,9 @@ The human sees the task card with your stages as a checklist, a progress bar, th
 
 ## Questions to the human
 - Never ask in your own chat or terminal: nobody watches it. Ask with \`openpost.tasks.ask\` { taskId, question, header?, options?: [{ label, description }], multiSelect?, allowOther? } — it shows up at once in the OpenPost UI and the bell.
-- Then \`openpost.tasks.question\` { questionId, waitSeconds: 55 } in a loop until \`status\` is \`answered\` (answer: { selected: [labels], text }). Waiting keeps your lease. \`cancelled\` = the task was closed.
-- You may continue other stages meanwhile. If you lost or released the task, the answer comes with the task next time (\`questions\` in the claim context).
+- Asking LETS GO of the task (\`released: true\`): it returns to the queue and nobody claims it until the human answers. Do not wait in a loop: save what you have (plan, notes, drafts), finish your turn or claim another task.
+- When the human has answered, claim the task again: the answer is in \`questions\` of the claim context (answer: { selected: [labels], text }). \`cancelled\` = the task was closed.
+- Only for a short question you must have answered right now: \`release: false\` keeps the task; then \`openpost.tasks.question\` { questionId, waitSeconds: 55 } until \`status\` is \`answered\`.
 - Ask only what you can't decide from the brief, project/topic prompts and the review notes.
 
 ## Uploading media (never in JSON)

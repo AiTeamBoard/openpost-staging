@@ -1369,6 +1369,9 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         [Op.or]: [{ assignedWorkerId: null }, { assignedWorkerId: actor.workerId }],
       };
       if (scope) where.projectId = { [Op.in]: scope };
+      // A task with an unanswered question waits for the human: nobody claims it until it is answered.
+      const asked = await AgentTaskQuestionModel.findAll({ where: { status: "open" }, attributes: ["taskId"], group: ["taskId"], raw: true });
+      if (asked.length) where.id = { [Op.notIn]: asked.map((r) => String((r as unknown as { taskId: string }).taskId)) };
       // `manual` tasks are a human's to-do: never handed to an agent.
       const types = (opts.types?.length ? opts.types : TASK_TYPES).filter((type) => !HUMAN_TASKS.includes(type));
       if (types.length === 0) return null;
@@ -1383,6 +1386,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             if (candidate.variantId != null) {
               await PostVariantModel.findByPk(candidate.variantId, { transaction: t, lock: t.LOCK.UPDATE });
             }
+            if ((await AgentTaskQuestionModel.count({ where: { taskId: candidate.id, status: "open" }, transaction: t })) > 0) return null;
             if (!(await tryClaimTask(idOf(candidate.id), actor.workerId, now, lockedUntil, t))) return null;
             const task = (await AgentTaskModel.findByPk(candidate.id, { transaction: t }))!;
             if (!(await onClaimed(t, task, actor))) return null;
@@ -1438,6 +1442,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     async askQuestion(actor, taskId, input) {
       assertAgent(actor);
       const q = cleanQuestion(input);
+      const release = input.release !== false;
       const row = await runTx(async (t) => {
         const task = await loadTask(actor, taskId, t);
         assertHolder(actor, task);
@@ -1454,11 +1459,17 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           kind: "question",
           level: "warn",
           message: `Вопрос: ${q.question}`,
-          data: { questionId: idOf(row.id), options: q.options.map((o) => o.label) },
+          data: { questionId: idOf(row.id), options: q.options.map((o) => o.label), released: release },
         });
+        if (release) {
+          // The agent lets go and is free for other work; the answer reaches whoever claims the task next.
+          await finishTask(t, actor, task, { status: "pending", workerId: null, claimedAt: null, lockedUntil: null, attempt: literal("CASE WHEN attempt > 0 THEN attempt - 1 ELSE 0 END") }, {});
+          await returnPublishingVariant(t, task, actor, "question asked");
+          await returnGeneratingVariant(t, task, "question asked", false);
+        }
         return row;
       });
-      return toQuestionDTO(row);
+      return { ...toQuestionDTO(row), released: release };
     },
 
     async getQuestion(actor, questionId, opts = {}) {
