@@ -2,7 +2,7 @@ import type { AccountCategory, PreviewMedia, SocialNetwork } from "./types";
 import { formatLabel, formatLimits, type VariantFormat } from "./formats";
 
 /** Which preview mockup renders a network. */
-export type PreviewKind = "telegram" | "vk" | "ok" | "article" | "shorts" | "listing" | "generic" | "story" | "video_note" | "video";
+export type PreviewKind = "bluesky" | "threads" | "instagram" | "facebook" | "hackernews" | "devto" | "telegram" | "vk" | "ok" | "article" | "shorts" | "listing" | "generic" | "story" | "video_note" | "video";
 
 export interface NetworkLimits {
   /** Hard text limit (characters). null = no practical limit. */
@@ -85,7 +85,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     mark: "FB",
     color: "#3B5998",
     category: "social",
-    preview: "generic",
+    preview: "facebook",
     limits: { text: 63206, media: 10, foldAt: 400 },
   },
   instagram: {
@@ -93,7 +93,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     mark: "IG",
     color: "#C13584",
     category: "social",
-    preview: "generic",
+    preview: "instagram",
     limits: { text: 2200, media: 20, mediaRequired: true, foldAt: 125 },
   },
   tiktok: {
@@ -198,7 +198,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     mark: "Th",
     color: "#101010",
     category: "social",
-    preview: "generic",
+    preview: "threads",
     limits: { text: 500, media: 20, foldAt: 500 },
   },
   bluesky: {
@@ -206,7 +206,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     mark: "Bs",
     color: "#1185FE",
     category: "social",
-    preview: "generic",
+    preview: "bluesky",
     limits: { text: 300, media: 4 },
   },
   linkedin: {
@@ -230,7 +230,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     mark: "HN",
     color: "#FF6600",
     category: "social",
-    preview: "generic",
+    preview: "hackernews",
     limits: { text: 4000, title: 80, titleRequired: true },
   },
   medium: {
@@ -246,7 +246,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     mark: "dev",
     color: "#0A0A0A",
     category: "blog",
-    preview: "article",
+    preview: "devto",
     limits: { text: 100000, title: 128, titleRequired: true, media: 50 },
   },
   sostav: {

@@ -17,6 +17,7 @@ import {
   VkPreview,
   type NetworkPreviewProps,
 } from "./networks";
+import { BlueskyPreview, DevtoPreview, FacebookPreview, HackerNewsPreview, InstagramPreview, ThreadsPreview } from "./platforms";
 import { CharCounter, LimitWarnings, PreviewFrame } from "./parts";
 
 const RENDERERS: Record<PreviewKind, React.ComponentType<NetworkPreviewProps>> = {
@@ -30,6 +31,12 @@ const RENDERERS: Record<PreviewKind, React.ComponentType<NetworkPreviewProps>> =
   story: StoryPreview,
   video_note: VideoNotePreview,
   video: VideoPreview,
+  bluesky: BlueskyPreview,
+  threads: ThreadsPreview,
+  instagram: InstagramPreview,
+  facebook: FacebookPreview,
+  hackernews: HackerNewsPreview,
+  devto: DevtoPreview,
 };
 
 const SURFACES: Record<PreviewKind, string> = {
@@ -43,6 +50,12 @@ const SURFACES: Record<PreviewKind, string> = {
   story: "bg-slate-950",
   video_note: "bg-gradient-to-b from-sky-100 to-emerald-50",
   video: "bg-slate-100",
+  bluesky: "bg-slate-100",
+  threads: "bg-slate-100",
+  instagram: "bg-slate-100",
+  facebook: "bg-[#f0f2f5]",
+  hackernews: "bg-[#f6f6ef]",
+  devto: "bg-[#f5f5f5]",
 };
 
 export interface PostPreviewProps {
