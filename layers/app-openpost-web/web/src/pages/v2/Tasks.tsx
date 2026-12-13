@@ -27,6 +27,7 @@ import {
   useAccountsMap,
   WorkerLabel,
 } from "@/v2/g3/tasks";
+import { UnsentEdits } from "@/v2/g3/UnsentEdits";
 import { TaskProgressLine, taskAlert, useNow } from "@/v2/g3/TaskProgress";
 
 const PAGE = 50;
@@ -102,6 +103,7 @@ export default function TasksPage(props: V2ServerProps) {
         </Button>
       }
     >
+      <UnsentEdits projectId={projectId} />
       <FilterBar>
         <ToggleGroup
           type="single"

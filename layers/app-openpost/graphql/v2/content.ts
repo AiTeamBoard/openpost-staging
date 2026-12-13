@@ -449,8 +449,22 @@ export const contentMutations: Record<string, Resolver> = {
     // Empty comment: allowed when the variant has open video notes (the service checks).
     wf().requestChanges(actor, id(args.variantId, "variantId"), str(args.comment, "comment", { nullable: true })?.trim() ?? "", {
       chunks: args.chunks ?? undefined,
+      allPlatforms: args.allPlatforms === true,
     }),
   ),
+  // «Отправить правки» from the task list: several variants at once, each its own revise task.
+  sendEdits: authed(async (actor, args) => {
+    const ids = Array.isArray(args.variantIds) ? (args.variantIds as unknown[]).map((v) => id(v, "variantId")) : [];
+    if (!ids.length) throw invalid("variantIds is required", { field: "variantIds" });
+    const out = [];
+    for (const variantId of [...new Set(ids)]) {
+      // A variant a previous send already moved (shared edits with allPlatforms) is skipped, not an error.
+      const current = await PostVariantModel.findByPk(variantId, { attributes: ["id", "status"] });
+      if (current && current.status !== "pending_review") continue;
+      out.push(await wf().requestChanges(actor, variantId, str(args.comment, "comment", { nullable: true })?.trim() ?? "", { allPlatforms: args.allPlatforms === true }));
+    }
+    return out;
+  }),
   rejectVariant: authed((actor, args) =>
     wf().reject(actor, id(args.variantId, "variantId"), {
       comment: str(args.comment, "comment", { nullable: true }) ?? undefined,

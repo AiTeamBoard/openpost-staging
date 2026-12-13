@@ -536,8 +536,8 @@ export interface WorkflowService {
    * Human only. Creates a revise task for this variant only. The comment is required unless the
    * variant has open video notes: they go into the task (instructions + payload.videoNoteIds).
    */
-  /** `chunks`: chunks to use in the rework, each with what to do with it (services/chunks.ts ChunkRequest). */
-  requestChanges(actor: UserActor, variantId: string, comment: string, opts?: { chunks?: unknown }): Promise<VariantDTO>;
+  /** `chunks`: chunks to use in the rework (services/chunks.ts ChunkRequest). `allPlatforms`: shared edits also go to the other platforms with the same video (default: this variant only). */
+  requestChanges(actor: UserActor, variantId: string, comment: string, opts?: { chunks?: unknown; allPlatforms?: boolean }): Promise<VariantDTO>;
   /** Human only. redo=true → new generate task for this platform. */
   reject(actor: UserActor, variantId: string, opts?: { comment?: string; redo?: boolean }): Promise<VariantDTO>;
   /** Human only, before publish: approved → pending_review, cancels the open publish task. */

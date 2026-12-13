@@ -79,6 +79,10 @@ export class VideoNoteModel extends Model {
   @Column({ type: DataType.STRING(16), allowNull: false })
   declare status: VideoNoteStatus;
 
+  /** When the human sent the edit to the agent («Отправить правки»); null = still a draft. */
+  @Column({ type: DataType.DATE, allowNull: true, field: "sent_at" })
+  declare sentAt: Date | null;
+
   /** Revision in which the agent (or a human) closed the note. */
   @Column({ type: DataType.UUID, allowNull: true, field: "resolved_revision_id" })
   declare resolvedRevisionId: string | null;

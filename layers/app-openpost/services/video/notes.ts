@@ -101,6 +101,8 @@ export interface VideoNoteDTO {
   chunk: NoteChunkRef | null;
   props: VideoNoteProps;
   status: VideoNoteStatus;
+  /** When the human sent it to the agent; null = a draft (open and not yet sent). */
+  sentAt: string | null;
   /** Latest agent message (its answer). */
   reply: string | null;
   resolvedRevisionId: string | null;
@@ -139,7 +141,21 @@ export interface ResolveInput {
   newEndSec?: number | null;
 }
 
+/** A variant with edits placed but not yet sent to the agent. */
+export interface UnsentEditsItem {
+  variantId: string;
+  publicationId: string;
+  publicationName: string;
+  accountName: string;
+  socialNetwork: string | null;
+  /** Open edits not sent yet, placed on this variant. */
+  count: number;
+  noteIds: string[];
+}
+
 export interface VideoNotesService {
+  /** Variants of the project waiting for review with edits not sent yet (the «Правки к отправке» list). */
+  unsent(actor: Actor, projectId: string): Promise<UnsentEditsItem[]>;
   list(actor: Actor, variantId: string, opts?: { status?: VideoNoteStatus[] }): Promise<VideoNoteDTO[]>;
   get(actor: Actor, noteId: string): Promise<VideoNoteDTO>;
   /** Human only. */
@@ -445,6 +461,7 @@ function baseDTO(r: VideoNoteModel) {
     assetMediaId: idOrNull(r.assetMediaId),
     props: propsOf(r.props),
     status: r.status,
+    sentAt: iso(r.sentAt),
     reply: lastAgent?.text ?? null,
     resolvedRevisionId: idOrNull(r.resolvedRevisionId),
     newStartSec: r.newStartSec == null ? null : Number(r.newStartSec),
@@ -638,6 +655,40 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
   }
 
   return {
+    async unsent(actor, projectId) {
+      await deps.access.assertProject(actor, projectId);
+      const publications = await PublicationModel.findAll({ attributes: ["id", "name"], where: { projectId } });
+      if (!publications.length) return [];
+      const rows = await VideoNoteModel.findAll({
+        where: { publicationId: { [Op.in]: publications.map((p) => p.id) }, status: "open", sentAt: null },
+        order: [["createdAt", "ASC"], ["id", "ASC"]],
+      });
+      if (!rows.length) return [];
+      const variants = await PostVariantModel.findAll({
+        attributes: ["id", "accountId", "publicationId", "status"],
+        where: { id: { [Op.in]: [...new Set(rows.map((r) => r.variantId))] }, status: "pending_review" },
+      });
+      const accountIds = [...new Set(variants.map((v) => idOrNull(v.accountId)).filter((x): x is string => x != null))];
+      const accounts = accountIds.length ? await AccountModel.findAll({ attributes: ["id", "name", "socialNetwork"], where: { id: { [Op.in]: accountIds } } }) : [];
+      const accountOf = new Map(accounts.map((a) => [idOf(a.id), a]));
+      const nameOf = new Map(publications.map((p) => [idOf(p.id), p.name]));
+      const out: UnsentEditsItem[] = [];
+      for (const v of variants) {
+        const ids = rows.filter((r) => idOf(r.variantId) === idOf(v.id)).map((r) => idOf(r.id));
+        const a = v.accountId != null ? accountOf.get(idOf(v.accountId)) : undefined;
+        out.push({
+          variantId: idOf(v.id),
+          publicationId: idOf(v.publicationId),
+          publicationName: nameOf.get(idOf(v.publicationId)) ?? "",
+          accountName: a?.name ?? `Вариант #${v.id}`,
+          socialNetwork: a?.socialNetwork ?? null,
+          count: ids.length,
+          noteIds: ids,
+        });
+      }
+      return out.sort((x, y) => x.publicationName.localeCompare(y.publicationName) || x.accountName.localeCompare(y.accountName));
+    },
+
     async list(actor, variantId, opts = {}) {
       await loadVariant(actor, variantId);
       return notesOfVariant(variantId, opts.status?.length ? opts.status : undefined);
@@ -781,6 +832,7 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
         if (note.status === "open") throw new WorkflowError("CONFLICT", "The note is already open");
         note.set({
           status: "open",
+          sentAt: null,
           resolvedRevisionId: null,
           thread: [...threadOf(note.thread), message(actor, text ?? "Переоткрыто", { status: "reopened" })],
         });

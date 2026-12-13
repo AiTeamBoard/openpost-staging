@@ -538,7 +538,7 @@ function QuickReview({
             header={tabs}
             compact
             focusMediaId={focusMediaId}
-            onSendEdits={(comment) => decide(() => mutations.requestChanges(v.id, comment), `${name}: правки отправлены агенту`)}
+            onSendEdits={(comment, allPlatforms) => decide(() => mutations.requestChanges(v.id, comment, undefined, allPlatforms), `${name}: правки отправлены агенту`)}
             sendDisabledReason={v.status === "pending_review" ? null : "Отправить правки можно, когда вариант на согласовании."}
           />
         ) : fullError ? (
@@ -589,6 +589,7 @@ function QuickReview({
         networkLabel={name}
         hotkeys
         openNotes={openNotes}
+        peerPlatforms={new Set([...(full?.videoPeers ?? []), ...(full?.imagePeers ?? [])].map((p) => p.variantId)).size}
         onApprove={async ({ variantId, expectedRevisionId }) => {
           await decide(() => mutations.approve(variantId, expectedRevisionId), `${name}: утверждено`);
           // A prototype: go and choose which platforms come next.
@@ -596,7 +597,7 @@ function QuickReview({
           if (prototype?.approved && prototype.waitingAccountIds.length) window.location.assign(editorHref(projectId, v));
         }}
         projectId={projectId}
-        onRequestChanges={({ variantId, comment, chunks }) => decide(() => mutations.requestChanges(variantId, comment, chunks), `${name}: отправлено на доработку`)}
+        onRequestChanges={({ variantId, comment, chunks, allPlatforms }) => decide(() => mutations.requestChanges(variantId, comment, chunks, allPlatforms), `${name}: отправлено на доработку`)}
         onReject={({ variantId, comment, redo }) =>
           decide(() => mutations.reject(variantId, comment, redo), redo ? `${name}: отклонено, агент сделает заново` : `${name}: отклонено`)
         }

@@ -38,7 +38,15 @@ export interface ApprovalBarProps {
   /** Approve the CURRENT revision; `expectedRevisionId` = variant.currentRevisionId at render time. */
   onApprove?: (p: { variantId: string; expectedRevisionId: string }) => MaybePromise;
   /** Comment is required (non-empty, trimmed) unless there are open video notes (then it may be ""). */
-  onRequestChanges?: (p: { variantId: string; comment: string; chunks?: Array<{ chunkId: string; note: string | null }> }) => MaybePromise;
+  onRequestChanges?: (p: {
+    variantId: string;
+    comment: string;
+    chunks?: Array<{ chunkId: string; note: string | null }>;
+    /** Shared edits also go to the other platforms with the same video (default: this variant only). */
+    allPlatforms?: boolean;
+  }) => MaybePromise;
+  /** Other platforms of the publication that share this variant's edits: offers «и на другие площадки». */
+  peerPlatforms?: number;
   /** With it, «На доработку» can attach the project's chunks with what to do with each. */
   projectId?: string;
   /** Video review: open timecoded notes. They go to the agent with «На доработку»; approving asks first. */
@@ -93,9 +101,11 @@ export function ApprovalBar({
   onSaveAndApprove,
   onSubmitForReview,
   openNotes = 0,
+  peerPlatforms = 0,
   projectId,
   className,
 }: ApprovalBarProps) {
+  const [allPlatforms, setAllPlatforms] = React.useState(false);
   const [chunks, setChunks] = React.useState<ChunkRequestDraft[]>([]);
   const [pending, setPending] = React.useState<Action | null>(null);
   const [dialog, setDialog] = React.useState<DialogKind>(null);
@@ -276,8 +286,8 @@ export function ApprovalBar({
               onClick={() => openDialog("changes")}
               aria-keyshortcuts={hotkeys ? "R" : undefined}
             >
-              <RotateCcw aria-hidden />
-              На доработку{openNotes > 0 ? ` (${openNotes} ${notesWord})` : ""}
+              {openNotes > 0 ? <Send aria-hidden /> : <RotateCcw aria-hidden />}
+              {openNotes > 0 ? `Отправить правки (${openNotes})` : "На доработку"}
             </Button>
           )}
           {onReject && (
@@ -326,12 +336,17 @@ export function ApprovalBar({
               setCommentTouched(true);
               if (commentMissing || !onRequestChanges) return;
               void run("changes", () =>
-                onRequestChanges({ variantId: variant.id, comment: comment.trim(), ...(chunks.length ? { chunks: chunkRequestsInput(chunks) } : {}) }),
+                onRequestChanges({
+                  variantId: variant.id,
+                  comment: comment.trim(),
+                  ...(chunks.length ? { chunks: chunkRequestsInput(chunks) } : {}),
+                  ...(allPlatforms && peerPlatforms > 0 ? { allPlatforms: true } : {}),
+                }),
               );
             }}
           >
             <DialogHeader>
-              <DialogTitle>На доработку{networkLabel ? ` · ${networkLabel}` : ""}</DialogTitle>
+              <DialogTitle>{openNotes > 0 ? "Отправить правки" : "На доработку"}{networkLabel ? ` · ${networkLabel}` : ""}</DialogTitle>
               <DialogDescription>
                 {openNotes > 0
                   ? `Агент получит задание доработать только этот вариант и ${openNotes} ${notesWord} на видео. Общий комментарий — по желанию.`
@@ -358,6 +373,17 @@ export function ApprovalBar({
                 </p>
               )}
             </div>
+            {openNotes > 0 && peerPlatforms > 0 && (
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox checked={allPlatforms} onCheckedChange={(v) => setAllPlatforms(v === true)} className="mt-0.5" />
+                <span>
+                  И на другие площадки с этим видео ({peerPlatforms})
+                  <span className="block text-xs text-muted-foreground">
+                    Без галочки правки уходят только с этой площадкой; общие правки остаются у остальных, их можно отправить отдельно.
+                  </span>
+                </span>
+              </label>
+            )}
             {projectId != null && <ChunkRequestEditor projectId={projectId} value={chunks} onChange={setChunks} />}
             {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
             <DialogFooter className="gap-2">

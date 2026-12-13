@@ -40,6 +40,7 @@ function noteInput(raw: unknown): VideoNoteInput {
 
 export const videoQueries: Record<string, Resolver> = {
   videoNotes: authed((actor, args) => notes().list(actor, id(args.variantId, "variantId"))),
+  unsentEdits: authed((actor, args) => notes().unsent(actor, id(args.projectId, "projectId"))),
 };
 
 export const videoMutations: Record<string, Resolver> = {

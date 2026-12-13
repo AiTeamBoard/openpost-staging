@@ -105,7 +105,7 @@ export interface NotesPanelProps {
   /** Other platforms of the publication with the same video. */
   peers: GNoteAudience[];
   /** «Отправить правки агенту»: the open edits go to the agent as one revise task. */
-  onSendEdits?: (comment: string) => Promise<void>;
+  onSendEdits?: (comment: string, allPlatforms?: boolean) => Promise<void>;
   sendDisabledReason?: string | null;
   /** video (default): timecoded; image: marks on a picture, no time. */
   mode?: "video" | "image";
@@ -187,7 +187,7 @@ export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps)
         ))}
       </ul>
 
-      {props.onSendEdits && <SendEdits open={open} total={notes.length} onSend={props.onSendEdits} disabledReason={props.sendDisabledReason ?? null} drafting={!!draft} />}
+      {props.onSendEdits && <SendEdits open={notes.filter((n) => n.status === "open" && !n.sentAt).length} total={notes.length} peers={new Set(props.peers.map((p) => p.variantId)).size} onSend={props.onSendEdits} disabledReason={props.sendDisabledReason ?? null} drafting={!!draft} />}
     </div>
   );
 });
@@ -196,17 +196,21 @@ export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps)
 function SendEdits({
   open,
   total,
+  peers,
   onSend,
   disabledReason,
   drafting,
 }: {
   open: number;
   total: number;
-  onSend: (comment: string) => Promise<void>;
+  /** Other platforms that share these edits. */
+  peers: number;
+  onSend: (comment: string, allPlatforms?: boolean) => Promise<void>;
   disabledReason: string | null;
   drafting: boolean;
 }) {
   const [comment, setComment] = React.useState("");
+  const [allPlatforms, setAllPlatforms] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const blocked = open === 0 || !!disabledReason || drafting;
@@ -214,13 +218,19 @@ function SendEdits({
     <div className="space-y-1.5 border-t bg-muted/30 px-3 py-2">
       <p className="text-xs text-muted-foreground">
         {open > 0
-          ? `Правок к отправке: ${open}. Каждая уже сохранена — агент получит их все одним заданием.`
+          ? `Не отправлено: ${open}. Каждая уже сохранена — агент получит их одним заданием только для этой площадки.`
           : total > 0
             ? "Новых правок нет: все отправленные агент уже разобрал."
             : "Добавьте правки — они сохраняются сразу, потом отправьте их агенту."}
       </p>
       {open > 0 && !disabledReason && (
         <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Общий комментарий (необязательно)" className="h-8 text-xs" />
+      )}
+      {open > 0 && !disabledReason && peers > 0 && (
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={allPlatforms} onChange={(e) => setAllPlatforms(e.target.checked)} />
+          И на другие площадки с этим видео ({peers})
+        </label>
       )}
       {disabledReason && open > 0 && <p className="text-xs text-amber-800 dark:text-amber-200">{disabledReason}</p>}
       {drafting && open > 0 && <p className="text-xs text-muted-foreground">Сначала сохраните или отмените правку, которую редактируете.</p>}
@@ -234,7 +244,7 @@ function SendEdits({
           setBusy(true);
           setError(null);
           try {
-            await onSend(comment.trim());
+            await onSend(comment.trim(), allPlatforms && peers > 0);
             setComment("");
           } catch (e) {
             setError(e instanceof Error ? e.message : "Не удалось отправить");

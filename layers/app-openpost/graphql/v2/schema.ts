@@ -930,6 +930,8 @@ type VideoNote {
   props: JSON!
   "open | done | declined"
   status: String!
+  "When the human sent the edit to the agent; null = a draft (open, not sent yet)."
+  sentAt: String
   "The agent's latest answer."
   reply: String
   resolvedRevisionId: ID
@@ -944,6 +946,17 @@ type VideoNote {
   endFrameUrl: String
   createdAt: String!
   updatedAt: String!
+}
+
+type UnsentEdits {
+  variantId: ID!
+  publicationId: ID!
+  publicationName: String!
+  accountName: String!
+  socialNetwork: String
+  "Open edits not sent yet, placed on this variant."
+  count: Int!
+  noteIds: [ID!]!
 }
 
 type NoteChunk {
@@ -1128,6 +1141,8 @@ extend type Query {
   mediaItem(id: ID!): Media!
   mediaUploadInfo(projectId: ID!): MediaUploadInfo!
   videoNotes(variantId: ID!): [VideoNote!]!
+  "Variants waiting for review with edits placed but not sent to the agent yet."
+  unsentEdits(projectId: ID!): [UnsentEdits!]!
 
   "The user's workers (admin: all)."
   workers: [Worker!]!
@@ -1197,7 +1212,9 @@ extend type Mutation {
 
   approveVariant(variantId: ID!, expectedRevisionId: ID!, comment: String): Variant!
   "comment is optional when the variant has open video notes or chunks: they go to the agent with the task. chunks: chunks to use in the rework, each with what to do with it."
-  requestChanges(variantId: ID!, comment: String, chunks: [ChunkRequestInput!]): Variant!
+  requestChanges(variantId: ID!, comment: String, chunks: [ChunkRequestInput!], "Shared edits also go to the other platforms with the same video. Default: this variant only." allPlatforms: Boolean): Variant!
+  "«Отправить правки» for several variants (the task list): each variant's open edits become its revise task. Variants no longer waiting for review are skipped."
+  sendEdits(variantIds: [ID!]!, comment: String, allPlatforms: Boolean): [Variant!]!
   "redo=true → a new generate task for this platform («Сделать заново»)."
   rejectVariant(variantId: ID!, comment: String, redo: Boolean): Variant!
   revokeApproval(variantId: ID!, comment: String): Variant!

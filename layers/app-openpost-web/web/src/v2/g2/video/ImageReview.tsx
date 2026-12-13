@@ -33,7 +33,7 @@ export interface ImageReviewProps {
   workerNames: Record<string, string>;
   reload: () => Promise<void>;
   header?: React.ReactNode;
-  onSendEdits?: (comment: string) => Promise<void>;
+  onSendEdits?: (comment: string, allPlatforms?: boolean) => Promise<void>;
   sendDisabledReason?: string | null;
 }
 

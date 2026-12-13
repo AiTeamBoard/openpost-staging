@@ -599,8 +599,8 @@ function VariantWorkspace({
               {variant.openTaskId != null && <AgentWorkBanner key={variant.openTaskId} taskId={variant.openTaskId} projectId={projectId} compact />}
             </>
           }
-          onSendEdits={(comment) =>
-            act(() => mutations.requestChanges(variant.id, comment), { success: `${name}: правки отправлены агенту`, decided: variant.id })
+          onSendEdits={(comment, allPlatforms) =>
+            act(() => mutations.requestChanges(variant.id, comment, undefined, allPlatforms), { success: `${name}: правки отправлены агенту`, decided: variant.id })
           }
           sendDisabledReason={variant.status === "pending_review" ? null : "Отправить правки можно, когда вариант на согласовании."}
         />
@@ -620,8 +620,8 @@ function VariantWorkspace({
             </>
           }
           focusMediaId={focusMediaId}
-          onSendEdits={(comment) =>
-            act(() => mutations.requestChanges(variant.id, comment), { success: `${name}: правки отправлены агенту`, decided: variant.id })
+          onSendEdits={(comment, allPlatforms) =>
+            act(() => mutations.requestChanges(variant.id, comment, undefined, allPlatforms), { success: `${name}: правки отправлены агенту`, decided: variant.id })
           }
           sendDisabledReason={variant.status === "pending_review" ? null : "Отправить правки можно, когда вариант на согласовании."}
         />
@@ -796,12 +796,13 @@ function VariantWorkspace({
         now={now}
         hotkeys={fromReview}
         openNotes={openNotes}
+        peerPlatforms={new Set([...(variant.videoPeers ?? []), ...(variant.imagePeers ?? [])].map((p) => p.variantId)).size}
         onApprove={({ variantId, expectedRevisionId }) =>
           act(() => mutations.approve(variantId, expectedRevisionId), { success: `${name}: утверждено`, decided: variantId })
         }
         projectId={projectId}
-        onRequestChanges={({ variantId, comment, chunks }) =>
-          act(() => mutations.requestChanges(variantId, comment, chunks), { success: `${name}: отправлено на доработку`, decided: variantId })
+        onRequestChanges={({ variantId, comment, chunks, allPlatforms }) =>
+          act(() => mutations.requestChanges(variantId, comment, chunks, allPlatforms), { success: `${name}: отправлено на доработку`, decided: variantId })
         }
         onReject={({ variantId, comment, redo }) =>
           act(() => mutations.reject(variantId, comment, redo), {

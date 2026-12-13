@@ -147,6 +147,8 @@ export interface GVideoNote {
   chunk: { id: string; name: string; kind: string } | null;
   props: VideoNoteProps;
   status: VideoNoteStatus;
+  /** When the human sent it to the agent; null = a draft. */
+  sentAt: string | null;
   reply: string | null;
   resolvedRevisionId: string | null;
   newStartSec: number | null;
@@ -246,7 +248,7 @@ const MEDIA = `id projectId variantId name kind source mimeType size status url 
 const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId note video createdAt media { ${MEDIA} }`;
 const AUDIENCE = `variantId accountId accountName socialNetwork`;
 export const VIDEO_NOTE = `id mediaKind variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
-  chunk { id name kind } props status reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
+  chunk { id name kind } props status sentAt reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }
   authorType authorUserId authorWorkerId frameUrl endFrameUrl createdAt updatedAt`;
 const ACCOUNT = `id name socialNetwork category url isActive formats safeFields { format shape x y w h guide } publishMode language audience { id name language }`;
 const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status content mediaIds media { ${MEDIA} }
@@ -356,10 +358,10 @@ export const mutations = {
       variantId,
       rev: expectedRevisionId,
     }),
-  requestChanges: (variantId: string, comment: string, chunks?: Array<{ chunkId: string; note: string | null }>) =>
+  requestChanges: (variantId: string, comment: string, chunks?: Array<{ chunkId: string; note: string | null }>, allPlatforms?: boolean) =>
     graphqlRequest(
-      `mutation G2Changes($variantId: ID!, $comment: String, $chunks: [ChunkRequestInput!]) { requestChanges(variantId: $variantId, comment: $comment, chunks: $chunks) { id status } }`,
-      { variantId, comment, chunks: chunks?.length ? chunks : null },
+      `mutation G2Changes($variantId: ID!, $comment: String, $chunks: [ChunkRequestInput!], $allPlatforms: Boolean) { requestChanges(variantId: $variantId, comment: $comment, chunks: $chunks, allPlatforms: $allPlatforms) { id status } }`,
+      { variantId, comment, chunks: chunks?.length ? chunks : null, allPlatforms: allPlatforms === true },
     ),
   reject: (variantId: string, comment: string | undefined, redo: boolean) =>
     graphqlRequest(

@@ -2111,6 +2111,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         /** One variant → revise task with its open video edits (they are optional when there is a comment). */
         const sendTo = async (target: PostVariantModel, extra: { sharedFrom?: string } = {}) => {
           const notes = await openNotesBrief(idOf(target.id), t);
+          if (notes.ids.length) await VideoNoteModel.update({ sentAt: clock() }, { where: { id: { [Op.in]: notes.ids }, sentAt: null }, transaction: t });
           const chunks = chunkBlock(notes.chunks);
           const chunkText = chunks.text;
           const text = given || (notes.ids.length || chunkText ? null : nonEmpty(comment, "comment"));
@@ -2147,7 +2148,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         const notes = await sendTo(variant);
         // Edits shared between platforms with the same video go to those variants too (only the ones
         // waiting for review; a variant already being reworked keeps its task and sees the edits anyway).
-        const peers = notes.peerVariantIds.length
+        // Only on request («на все площадки»): by default the edits go with this variant alone.
+        const peers = opts.allPlatforms && notes.peerVariantIds.length
           ? await PostVariantModel.findAll({
               where: { id: { [Op.in]: notes.peerVariantIds }, publicationId: publication.id, status: "pending_review" },
               order: [["id", "ASC"]],

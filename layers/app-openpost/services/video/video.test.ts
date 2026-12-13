@@ -147,6 +147,12 @@ describe("video notes: review → revise → answers", () => {
     await notes.remove(w.user, extra.id);
     expect((await notes.list(w.user, variantId)).map((n) => n.id)).toEqual([aud.id, c.id, t.id, img.id]);
 
+    // placed but not sent: drafts, listed for the project
+    expect([c, t, img, aud].every((n) => n.sentAt === null)).toBe(true);
+    const unsent = await notes.unsent(w.user, w.projectId);
+    expect(unsent).toHaveLength(1);
+    expect(unsent[0]).toMatchObject({ variantId, publicationName: "Летнее меню", count: 4 });
+
     // «На доработку» without a comment: allowed because notes are open
     const changed = await workflow.requestChanges(w.user, variantId, "");
     const task = await AgentTaskModel.findByPk(changed.openTaskId!);
@@ -155,6 +161,10 @@ describe("video notes: review → revise → answers", () => {
     expect(task!.instructions).toContain(`#${c.id} 0:03–0:05 · замечание: Убрать логотип в углу`);
     expect(task!.instructions).toContain("вставить текст «−20% до 31.12»");
     expect((task!.payload as { videoNoteIds: string[] }).videoNoteIds).toHaveLength(4);
+
+    // sent: no longer drafts
+    expect((await notes.list(w.user, variantId)).every((n) => n.sentAt !== null)).toBe(true);
+    expect(await notes.unsent(w.user, w.projectId)).toEqual([]);
 
     // the agent may not answer before it claims the task
     await expectCode(notes.resolve(w.agent, c.id, { status: "done" }), "FORBIDDEN");
@@ -181,6 +191,8 @@ describe("video notes: review → revise → answers", () => {
     await expectCode(notes.remove(w.user, c.id), "CONFLICT");
     const reopened = await notes.reopen(w.user, img.id, "Тогда в правый нижний угол");
     expect(reopened.status).toBe("open");
+    expect(reopened.sentAt).toBeNull(); // a reopened edit is a draft again
+    expect((await notes.unsent(w.user, w.projectId))[0]).toMatchObject({ variantId, count: 1, noteIds: [img.id] });
     expect(reopened.thread.map((m) => m.status)).toEqual(["declined", "reopened"]);
     await expectCode(notes.reopen(w.user, img.id), "CONFLICT");
 
@@ -196,6 +208,30 @@ describe("video notes: review → revise → answers", () => {
     // requestChanges without comment and without open notes is still rejected
     await notes.resolve(w.user, img.id, { status: "done", reply: "сам поправлю" });
     await expectCode(workflow.requestChanges(w.user, variantId, " "), "VALIDATION");
+  });
+
+  it("sending without «все площадки» goes to this variant only", async () => {
+    const w = await world();
+    const access = createProjectAccess();
+    const workflow = createWorkflowService({ access });
+    const notes = createVideoNotesService({ access });
+    const clip = await w.media("video", "same.mp4");
+    const vk = String((await AccountModel.create({ projectId: w.projectId, name: "VK", socialNetwork: "vk", category: "social", credentials: {} })).id);
+    const pub = await workflow.createPublication(w.user, {
+      projectId: w.projectId,
+      name: "Двое",
+      variants: [
+        { accountId: w.shortsId, revision: { content: "s", mediaIds: [clip] } },
+        { accountId: vk, revision: { content: "v", mediaIds: [clip] } },
+      ],
+      submit: true,
+    });
+    const [shorts, vkV] = [w.shortsId, vk].map((a) => pub.variants.find((v) => v.accountId === a)!.id);
+    await notes.add(w.user, shorts, { kind: "comment", startSec: 1, text: "Осветлить" });
+    await workflow.requestChanges(w.user, shorts, "");
+    const tasks = await AgentTaskModel.findAll({ where: { publicationId: pub.id, type: "revise" } });
+    expect(tasks.map((x) => String(x.variantId))).toEqual([shorts]);
+    expect((await PostVariantModel.findByPk(vkV))!.status).toBe("pending_review");
   });
 
   it("an edit applies to every platform with the same video, unless marked for one platform", async () => {
@@ -235,8 +271,9 @@ describe("video notes: review → revise → answers", () => {
     expect(narrowed.audience.map((a) => a.variantId)).toEqual([vkV]);
     await notes.update(w.user, fromVk.id, { shared: true });
 
-    // sending from Shorts → revise tasks for Shorts and VK (same shared edits), Telegram untouched
-    await workflow.requestChanges(w.user, shorts, "");
+    // by default sending from Shorts is for Shorts alone; the shared edits stay drafts on VK's side
+    // ... unless «все площадки» is asked: revise tasks for Shorts and VK (same shared edits), Telegram untouched
+    await workflow.requestChanges(w.user, shorts, "", { allPlatforms: true });
     const tasks = await AgentTaskModel.findAll({ where: { publicationId: pub.id, type: "revise" }, order: [["id", "ASC"]] });
     expect(tasks.map((x) => String(x.variantId))).toEqual([shorts, vkV]);
     expect(tasks[0].instructions).toContain("[только для этой площадки]");

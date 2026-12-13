@@ -50,7 +50,7 @@ export interface VideoReviewProps {
   /** Open this video (its revision) — the «Правки» button on a preview. */
   focusMediaId?: string | null;
   /** «Отправить правки агенту» (= На доработку with the open edits); absent → the button is hidden. */
-  onSendEdits?: (comment: string) => Promise<void>;
+  onSendEdits?: (comment: string, allPlatforms?: boolean) => Promise<void>;
   /** Why the edits can't be sent now (variant not waiting for review). */
   sendDisabledReason?: string | null;
 }
