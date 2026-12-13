@@ -9,7 +9,7 @@ describe("formats", () => {
     expect(formatsOf("pikabu")).toEqual(["article", "post"]);
     expect(defaultFormat("devto")).toBe("article");
     expect(defaultFormat("hackernews")).toBe("link");
-    expect(formatsOf("bluesky")).toEqual(["post", "thread"]);
+    expect(formatsOf("bluesky")).toEqual(["post", "thread", "video"]);
     expect(formatLabel("devto", "article")).toBe("Статья");
     expect(formatLabel("instagram", "short")).toBe("Reels");
     expect(formatLabel("telegram", "video_note")).toBe("Кружок");

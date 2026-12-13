@@ -1110,7 +1110,7 @@ function AddVariantDialog({
               </NativeSelect>
             </div>
           )}
-          {account && formats.length > 1 && (
+          {account && (
             <div className="grid gap-1.5">
               <Label htmlFor="add-variant-format">Формат</Label>
               <NativeSelect id="add-variant-format" value={format} onChange={(e) => setFormat(e.target.value as VariantFormat)}>

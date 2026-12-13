@@ -38,7 +38,8 @@ export const NETWORK_FORMATS: Partial<Record<SocialNetwork, readonly VariantForm
   hackernews: ["link", "post"],
   // Post only everywhere: Postmypost's own channel pages (help.postmypost.io/docs/channels/<network>,
   // checked 2026-12-03) show no Story/Short/Video post type for these, just a regular post.
-  bluesky: ["post", "thread"],
+  // Bluesky: a post (text, ≤ 4 photos, a link card), a chain of posts, and a video post (≤ 10 min).
+  bluesky: ["post", "thread", "video"],
   mastodon: ["post"],
   discord: ["post"],
   tumblr: ["post"],
@@ -315,7 +316,7 @@ export const MEDIA_SPECS: Partial<Record<SocialNetwork, Partial<Record<VariantFo
   // Pinterest help: organic video ≤ 5 min (15 min is for ads).
   pinterest: { post: { videoMinSec: 4, videoMaxSec: 300, videoMaxMB: 1024 }, video: { videoMinSec: 4, videoMaxSec: 300, videoMaxMB: 1024 } },
   // Bluesky lexicon / app source (2026-12-13): image blob ≤ 2 MB, video ≤ 10 min / 300 MB, ≤ 4 images.
-  bluesky: { post: { maxImages: 4, imageMaxMB: 2, videoMinSec: 1, videoMaxSec: 600, videoMaxMB: 300 } },
+  bluesky: { post: { maxImages: 4, imageMaxMB: 2, videoMinSec: 1, videoMaxSec: 600, videoMaxMB: 300 }, video: { videoMinSec: 1, videoMaxSec: 600, videoMaxMB: 300 } },
   mastodon: { post: { maxImages: 4, imageMaxMB: 8, videoMaxMB: 40, soft: true } },
   // Free Discord accounts: 20 MB per file since August 2026.
   discord: { post: { fileMaxMB: 20, soft: true } },

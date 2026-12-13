@@ -36,7 +36,7 @@ export const FALLBACK_FORMATS: Record<string, VariantFormat[]> = {
   hackernews: ["link", "post"],
   threads: ["post", "thread"],
   // Post only everywhere: Postmypost's own channel pages show no Story/Short/Video post type for these.
-  bluesky: ["post", "thread"],
+  bluesky: ["post", "thread", "video"],
   mastodon: ["post"],
   discord: ["post"],
   tumblr: ["post"],
