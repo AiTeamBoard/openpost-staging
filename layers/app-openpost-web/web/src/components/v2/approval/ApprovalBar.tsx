@@ -238,13 +238,28 @@ export function ApprovalBar({
             <Button
               size="sm"
               className="bg-emerald-700 text-white hover:bg-emerald-800"
-              disabled={busy || !canApprove}
+              disabled={busy || !canApprove || openNotes > 0}
+              title={openNotes > 0 ? `Есть необработанные правки (${openNotes}): отправьте на доработку` : undefined}
               onClick={startApprove}
               aria-keyshortcuts={hotkeys ? "A" : undefined}
               aria-describedby={approveHint ? `approve-hint-${variant.id}` : undefined}
             >
               {spinner("approve") ?? <Check aria-hidden />}
               Утвердить
+            </Button>
+          )}
+          {onApprove && !canRevoke && canApprove && openNotes > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-amber-800 dark:text-amber-200"
+              disabled={busy}
+              onClick={() => openDialog("confirmNotes")}
+              data-testid="approve-anyway"
+            >
+              <AlertTriangle aria-hidden />
+              {openNotes} {notesWord} не обработано — утвердить всё равно
             </Button>
           )}
           {onRevokeApproval && canRevoke && (

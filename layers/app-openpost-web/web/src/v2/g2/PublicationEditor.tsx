@@ -242,7 +242,8 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   if (!pub) return <LoadingState label="Загружаем публикацию…" />;
 
   const variant = pub.variants.find((v) => v.id === activeId) ?? pub.variants[0] ?? null;
-  const usedAccountIds = new Set(pub.variants.map((v) => v.accountId));
+  // A cancelled platform is free again: it can be added anew.
+  const usedAccountIds = new Set(pub.variants.filter((v) => v.status !== "cancelled").map((v) => v.accountId));
   const freeAccounts = accounts.filter((a) => !usedAccountIds.has(a.id));
 
   /** After a decision from the queue, open the next waiting variant (UI-v2 §7). */
@@ -643,6 +644,12 @@ function VariantWorkspace({
           </div>
 
           <FormatPicker variant={variant} act={act} />
+          {!["published", "publishing", "cancelled"].includes(variant.status) && (
+            <CancelPlatform
+              name={name}
+              onCancel={() => act(() => mutations.cancel(variant.id), { success: `${name}: площадка отменена, её можно добавить заново («Добавить площадку»)` })}
+            />
+          )}
           <ReadinessPanel variant={variant} projectId={projectId} dirty={dirty} />
 
           {variant.openTaskId != null && <AgentWorkBanner key={variant.openTaskId} taskId={variant.openTaskId} projectId={projectId} />}
@@ -1227,5 +1234,51 @@ function AddVariantDialog({
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** «Отменить площадку»: the variant is taken off; the platform can be added again with «Добавить площадку». */
+function CancelPlatform({ name, onCancel }: { name: string; onCancel: () => Promise<unknown> | unknown }) {
+  const [open, setOpen] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  return (
+    <>
+      <div>
+        <Button type="button" variant="ghost" size="sm" className="text-red-700 dark:text-red-300" onClick={() => setOpen(true)} data-testid="cancel-platform">
+          Отменить площадку
+        </Button>
+      </div>
+      <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Отменить площадку: {name}?</DialogTitle>
+            <DialogDescription>
+              Вариант не выйдет, задания агента по нему остановятся, а если он стоял в расписании, его снимут. История версий останется, площадку можно добавить заново.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+              Не отменять
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onCancel();
+                  setOpen(false);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Отменить площадку
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
