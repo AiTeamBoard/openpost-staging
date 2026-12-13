@@ -63,6 +63,8 @@ interface Margins {
   bottom: number;
   left: number;
   right: number;
+  /** Right column starts this many px from the top (when the buttons only occupy the lower part). */
+  rightFrom?: number;
 }
 
 /** Overlay zones (% of the frame) from margins of a 1080×1920 frame. */
@@ -74,7 +76,10 @@ function zonesFromMargins(m: Margins): SafeZone[] {
   const out: SafeZone[] = [];
   if (m.top > 0) out.push({ x: 0, y: 0, w: 100, h: ph(m.top), label: "шапка" });
   if (m.bottom > 0) out.push({ x: 0, y: 100 - ph(m.bottom), w: 100, h: ph(m.bottom), label: "подпись и автор" });
-  if (m.right > 0) out.push({ x: 100 - pw(m.right), y: ph(m.top), w: pw(m.right), h: 100 - ph(m.top) - ph(m.bottom), label: "кнопки" });
+  if (m.right > 0) {
+    const y0 = ph(Math.max(m.top, m.rightFrom ?? 0));
+    out.push({ x: 100 - pw(m.right), y: y0, w: pw(m.right), h: 100 - y0 - ph(m.bottom), label: "кнопки" });
+  }
   if (m.left > 0) out.push({ x: 0, y: ph(m.top), w: pw(m.left), h: 100 - ph(m.top) - ph(m.bottom), label: "край" });
   return out;
 }
@@ -84,7 +89,9 @@ function zonesFromMargins(m: Margins): SafeZone[] {
  *  - youtube: Google's official safe-zone sheet (made for ads; for organic Shorts the same elements overlay the frame);
  *  - pinterest: Pinterest help (official);
  *  - tiktok, instagram, facebook: third-party measurements (Meta/TikTok publish no pixels), cautious;
- *  - vk, rutube: no published numbers, an estimate from the YouTube sheet.
+ *  - vk: measured 2026-12-13 on the owner's iPhone screenshots of a VK Клипы playback (nav tabs to ~270 px, author/caption/sound ~330 px,
+ *    like/comment/share column ~190 px wide, starting ~1000 px from the top); the video is shown cover-cropped, a few % of the sides are lost;
+ *  - rutube: no published numbers, an estimate from the YouTube sheet.
  */
 const MARGINS: Record<string, Margins> = {
   youtube: { top: 288, bottom: 672, left: 48, right: 192 },
@@ -92,7 +99,7 @@ const MARGINS: Record<string, Margins> = {
   tiktok: { top: 240, bottom: 660, left: 120, right: 120 },
   instagram: { top: 270, bottom: 480, left: 65, right: 120 },
   facebook: { top: 270, bottom: 480, left: 65, right: 120 },
-  vk: { top: 150, bottom: 380, left: 48, right: 160 },
+  vk: { top: 270, bottom: 330, left: 48, right: 190, rightFrom: 1000 },
   rutube: { top: 288, bottom: 672, left: 48, right: 192 },
 };
 
