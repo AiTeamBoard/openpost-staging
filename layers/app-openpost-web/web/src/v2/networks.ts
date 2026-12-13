@@ -54,7 +54,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#7B4DFF",
     category: "social",
     preview: "telegram",
-    limits: { text: 4000, media: 10, foldAt: 700 },
+    limits: { text: 4000, media: 12, foldAt: 700 },
   },
   vk: {
     label: "ВКонтакте",
@@ -94,7 +94,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#C13584",
     category: "social",
     preview: "generic",
-    limits: { text: 2200, media: 10, mediaRequired: true, foldAt: 125 },
+    limits: { text: 2200, media: 20, mediaRequired: true, foldAt: 125 },
   },
   tiktok: {
     label: "TikTok",
@@ -102,7 +102,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#111111",
     category: "social",
     preview: "shorts",
-    limits: { text: 2200, media: 1, videoRequired: true, foldAt: 80 },
+    limits: { text: 2200, media: 35, foldAt: 80 },
   },
   youtube: {
     label: "YouTube",
@@ -118,7 +118,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#1F1F1F",
     category: "blog",
     preview: "article",
-    limits: { text: 100000, title: 120, titleRequired: true, media: 50 },
+    limits: { text: 100000, title: 140, titleRequired: true, media: 100 },
   },
   vc: {
     label: "VC.ru",
@@ -215,7 +215,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#0A66C2",
     category: "social",
     preview: "generic",
-    limits: { text: 3000, media: 9, foldAt: 210 },
+    limits: { text: 3000, media: 20, foldAt: 210 },
   },
   reddit: {
     label: "Reddit",
@@ -231,7 +231,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#FF6600",
     category: "social",
     preview: "generic",
-    limits: { text: 4000 },
+    limits: { text: 4000, title: 80, titleRequired: true },
   },
   medium: {
     label: "Medium",
@@ -408,7 +408,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#C8232C",
     category: "social",
     preview: "generic",
-    limits: { text: 500, title: 100, media: 5, mediaRequired: true, foldAt: 120 },
+    limits: { text: 800, title: 100, media: 5, mediaRequired: true, foldAt: 120 },
   },
   mastodon: {
     label: "Mastodon",
@@ -432,7 +432,7 @@ export const NETWORK_META: Record<SocialNetwork, NetworkMeta> = {
     color: "#7360F2",
     category: "social",
     preview: "telegram",
-    limits: { text: 7000, media: 10, foldAt: 700 },
+    limits: { text: 7000, textWithMedia: 768, media: 1, foldAt: 700 },
   },
   tumblr: {
     label: "Tumblr",

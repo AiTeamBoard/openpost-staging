@@ -57,23 +57,61 @@ export interface VideoPlatform {
   zones: SafeZone[];
 }
 
-const verticalZones = (bottom: number, right: number, top: number): SafeZone[] => [
-  { x: 0, y: 0, w: 100, h: top, label: "шапка" },
-  { x: 0, y: 100 - bottom, w: 100, h: bottom, label: "подпись и автор" },
-  { x: 100 - right, y: 35, w: right, h: 65 - bottom, label: "кнопки" },
-];
+/** Margins in px of a 1080×1920 frame that the platform's own interface covers. */
+interface Margins {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+/** Overlay zones (% of the frame) from margins of a 1080×1920 frame. */
+function zonesFromMargins(m: Margins): SafeZone[] {
+  const W = 1080;
+  const H = 1920;
+  const pw = (n: number) => Math.round((n / W) * 10000) / 100;
+  const ph = (n: number) => Math.round((n / H) * 10000) / 100;
+  const out: SafeZone[] = [];
+  if (m.top > 0) out.push({ x: 0, y: 0, w: 100, h: ph(m.top), label: "шапка" });
+  if (m.bottom > 0) out.push({ x: 0, y: 100 - ph(m.bottom), w: 100, h: ph(m.bottom), label: "подпись и автор" });
+  if (m.right > 0) out.push({ x: 100 - pw(m.right), y: ph(m.top), w: pw(m.right), h: 100 - ph(m.top) - ph(m.bottom), label: "кнопки" });
+  if (m.left > 0) out.push({ x: 0, y: ph(m.top), w: pw(m.left), h: 100 - ph(m.top) - ph(m.bottom), label: "край" });
+  return out;
+}
+
+/*
+ * Margins per platform, px at 1080×1920. Sources and confidence: discovery/product/code/notes/2026-12-13-platform-specs/<network>.md.
+ *  - youtube: Google's official safe-zone sheet (made for ads; for organic Shorts the same elements overlay the frame);
+ *  - pinterest: Pinterest help (official);
+ *  - tiktok, instagram, facebook: third-party measurements (Meta/TikTok publish no pixels), cautious;
+ *  - vk, rutube: no published numbers, an estimate from the YouTube sheet.
+ */
+const MARGINS: Record<string, Margins> = {
+  youtube: { top: 288, bottom: 672, left: 48, right: 192 },
+  pinterest: { top: 270, bottom: 790, left: 65, right: 195 },
+  tiktok: { top: 240, bottom: 660, left: 120, right: 120 },
+  instagram: { top: 270, bottom: 480, left: 65, right: 120 },
+  facebook: { top: 270, bottom: 480, left: 65, right: 120 },
+  vk: { top: 150, bottom: 380, left: 48, right: 160 },
+  rutube: { top: 288, bottom: 672, left: 48, right: 192 },
+};
+
+const verticalZones = (network: string): SafeZone[] => zonesFromMargins(MARGINS[network]);
 
 export const VIDEO_PLATFORMS: Record<string, VideoPlatform> = {
-  youtube: { label: "YouTube Shorts", maxSec: 180, vertical: true, zones: verticalZones(20, 15, 8) },
-  tiktok: { label: "TikTok", maxSec: 600, vertical: true, zones: verticalZones(20, 15, 10) },
-  instagram: { label: "Reels", maxSec: 180, vertical: true, zones: verticalZones(20, 13, 8) },
-  vk: { label: "VK Клипы", maxSec: 180, vertical: true, zones: verticalZones(20, 15, 8) },
+  youtube: { label: "YouTube Shorts", maxSec: 180, vertical: true, zones: verticalZones("youtube") },
+  tiktok: { label: "TikTok", maxSec: 600, vertical: true, zones: verticalZones("tiktok") },
+  instagram: { label: "Reels", maxSec: 15 * 60, vertical: true, zones: verticalZones("instagram") },
+  facebook: { label: "Facebook Reels", maxSec: 90, vertical: true, zones: verticalZones("facebook") },
+  vk: { label: "VK Клипы", maxSec: 180, vertical: true, zones: verticalZones("vk") },
+  rutube: { label: "Rutube Shorts", maxSec: 180, vertical: true, zones: verticalZones("rutube") },
+  pinterest: { label: "Pinterest", maxSec: 300, vertical: true, zones: verticalZones("pinterest") },
   max: { label: "MAX", maxSec: null, vertical: false, zones: [] },
   telegram: { label: "Telegram", maxSec: null, vertical: false, zones: [] },
 };
 
 /** Networks where the video screen opens first (the post is the video). */
-export const VIDEO_FIRST = new Set(["youtube", "tiktok", "instagram"]);
+export const VIDEO_FIRST = new Set(["youtube", "tiktok", "instagram", "facebook", "rutube"]);
 
 export interface PlatformCheck {
   ok: boolean;

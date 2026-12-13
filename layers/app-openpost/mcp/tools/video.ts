@@ -207,8 +207,11 @@ async function platformOfVariant(actor: Actor, variantId: string): Promise<{ net
 export const VIDEO_LIMITS: Record<string, { maxSec: number; vertical: boolean; label: string }> = {
   youtube: { maxSec: 180, vertical: true, label: "YouTube Shorts" },
   tiktok: { maxSec: 600, vertical: true, label: "TikTok" },
-  instagram: { maxSec: 180, vertical: true, label: "Reels" },
+  instagram: { maxSec: 15 * 60, vertical: true, label: "Reels" },
+  facebook: { maxSec: 90, vertical: true, label: "Facebook Reels" },
   vk: { maxSec: 180, vertical: true, label: "VK Клипы" },
+  rutube: { maxSec: 180, vertical: true, label: "Rutube Shorts" },
+  pinterest: { maxSec: 300, vertical: true, label: "Pinterest" },
   telegram: { maxSec: 60, vertical: false, label: "Telegram (кружок до 60 с)" },
 };
 

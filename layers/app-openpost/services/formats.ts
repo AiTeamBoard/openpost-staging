@@ -268,17 +268,20 @@ export interface MediaSpec {
 }
 
 export const MEDIA_SPECS: Partial<Record<SocialNetwork, Partial<Record<VariantFormat, MediaSpec>>>> = {
-  telegram: { story: { videoMaxSec: 60 } }, // video note ≤ 60 s: checked in contentChecks
-  // VK clips: Postmypost says ≤ 60 s; VK itself has allowed longer clips — soft.
-  vk: { short: { videoMaxSec: 60, soft: true }, story: { videoMaxSec: 60, soft: true } },
+  // Telegram Bot API (core.telegram.org/bots/api, 2026-12-13): photo ≤ 10 MB, other files ≤ 50 MB. Video note ≤ 60 s: contentChecks.
+  telegram: { post: { imageMaxMB: 10, videoMaxMB: 50 }, short: { videoMaxMB: 50 }, story: { videoMaxSec: 60 } },
+  // VK (dev.vk.com, 2026-12-13): clip 3 s – 3 min, ≤ 1 GB; story ≤ 15 s, ≤ 10 MB, 720×1280.
+  vk: { short: { videoMinSec: 3, videoMaxSec: 180, videoMaxMB: 1024 }, story: { videoMaxSec: 15, imageMaxMB: 10 } },
   ok: { story: { videoMaxSec: 60, soft: true } },
-  max: { post: { videoMaxSec: 300, videoMaxMB: 50, maxImages: 10 } },
+  max: { post: { videoMaxSec: 300, videoMaxMB: 50, maxImages: 12 } },
   // YouTube Shorts: Postmypost says ≤ 60 s; YouTube allows up to 3 min since Oct 2024 (support.google.com/youtube/answer/15424877).
   youtube: { short: { videoMaxSec: 180 } },
-  rutube: { video: { videoMaxSec: 5 * 3600, videoMaxMB: 25 * 1024 } },
+  // Rutube Shorts: vertical, 2 s – 3 min (research notes 2026-12-13, soft: no official help page).
+  rutube: { video: { videoMaxSec: 5 * 3600, videoMaxMB: 25 * 1024 }, short: { videoMinSec: 2, videoMaxSec: 180, soft: true } },
   tiktok: { short: { videoMaxSec: 600 } },
   instagram: {
-    post: { videoMinSec: 3, videoMaxSec: 15 * 60, videoMaxMB: 300, imageMaxMB: 8, maxHashtags: 30 },
+    // Content Publishing API (developers.facebook.com, 2026-12-13): carousel ≤ 20, JPEG only for photos, caption 2200.
+    post: { videoMinSec: 3, videoMaxSec: 15 * 60, videoMaxMB: 300, imageMaxMB: 8, maxImages: 20, maxHashtags: 30 },
     short: { videoMinSec: 3, videoMaxSec: 15 * 60, videoMaxMB: 300, maxHashtags: 30 },
     story: { imageMaxMB: 8 },
   },
@@ -287,13 +290,20 @@ export const MEDIA_SPECS: Partial<Record<SocialNetwork, Partial<Record<VariantFo
     short: { videoMaxSec: 90 },
     story: { videoMaxSec: 120 },
   },
-  threads: { post: { maxImages: 20 } },
-  twitter: { post: { maxImages: 4, imageMaxMB: 15, videoMaxSec: 140, videoMaxMB: 15, noMix: true, soft: true }, video: { videoMaxSec: 140, videoMaxMB: 15, soft: true } },
-  linkedin: { post: { maxImages: 9, videoMinSec: 3, videoMaxSec: 600 }, video: { videoMinSec: 3, videoMaxSec: 600 } },
-  pinterest: { post: { videoMinSec: 4, videoMaxSec: 15 * 60, videoMaxMB: 1024 }, video: { videoMinSec: 4, videoMaxSec: 15 * 60, videoMaxMB: 1024 } },
-  bluesky: { post: { maxImages: 4, videoMinSec: 1, videoMaxSec: 240, videoMaxMB: 1024 } },
+  threads: { post: { maxImages: 20, imageMaxMB: 8, videoMaxSec: 300, videoMaxMB: 1024 } },
+  // X API docs (2026-12-13): photo ≤ 5 MB, video ≤ 20 min / 512 MB. 140 s was the direct-message limit.
+  twitter: { post: { maxImages: 4, imageMaxMB: 5, videoMaxSec: 20 * 60, videoMaxMB: 512, noMix: true, soft: true }, video: { videoMaxSec: 20 * 60, videoMaxMB: 512, soft: true } },
+  // LinkedIn: up to 20 images in a post; video 30 min by Videos API (the numbers come from search results — soft).
+  linkedin: { post: { maxImages: 20, videoMinSec: 3, videoMaxSec: 1800, soft: true }, video: { videoMinSec: 3, videoMaxSec: 1800, soft: true } },
+  // Pinterest help: organic video ≤ 5 min (15 min is for ads).
+  pinterest: { post: { videoMinSec: 4, videoMaxSec: 300, videoMaxMB: 1024 }, video: { videoMinSec: 4, videoMaxSec: 300, videoMaxMB: 1024 } },
+  // Bluesky lexicon / app source (2026-12-13): image blob ≤ 2 MB, video ≤ 10 min / 300 MB, ≤ 4 images.
+  bluesky: { post: { maxImages: 4, imageMaxMB: 2, videoMinSec: 1, videoMaxSec: 600, videoMaxMB: 300 } },
   mastodon: { post: { maxImages: 4, imageMaxMB: 8, videoMaxMB: 40, soft: true } },
-  discord: { post: { fileMaxMB: 25 } },
+  // Free Discord accounts: 20 MB per file since August 2026.
+  discord: { post: { fileMaxMB: 20, soft: true } },
+  // Viber (developers.viber.com): one media per message, picture JPEG ≤ 1 MB, video ≤ 50 MB / 180 s.
+  viber: { post: { maxImages: 1, imageMaxMB: 1, videoMaxSec: 180, videoMaxMB: 50 } },
   tumblr: { post: { imageMaxMB: 20, videoMaxSec: 600, videoMaxMB: 500 } },
   reddit: { post: { imageMaxMB: 20, videoMaxSec: 15 * 60, videoMaxMB: 1024 } },
 };

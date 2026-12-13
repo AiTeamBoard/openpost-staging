@@ -86,13 +86,18 @@ describe("media specs (Postmypost «Требования»)", () => {
     expect(failing(contentChecks("instagram", "short", { text: "x", media: [v(2)] }))).toEqual(["error: «v.mp4»: короче 3 с"]);
     expect(failing(contentChecks("instagram", "short", { text: "x", media: [v(30, 400)] }))[0]).toMatch(/больше 300 МБ/);
     expect(failing(contentChecks("facebook", "short", { text: "x", media: [v(100)] }))[0]).toMatch(/дольше 90 с/);
-    expect(failing(contentChecks("vk", "short", { text: "x", media: [v(90)] }))[0]).toMatch(/^warning: .*дольше 60 с/);
+    expect(failing(contentChecks("vk", "short", { text: "x", media: [v(200)] }))[0]).toMatch(/^error: .*дольше 3 мин/);
     expect(failing(contentChecks("mastodon", "post", { text: "x", media: [img(), img(), img(), img(), img()] }))[0]).toMatch(/Не больше 4 фото/);
     expect(failing(contentChecks("twitter", "post", { text: "x", media: [img(), v(10)] }))).toContain("warning: Фото и видео нельзя смешивать в одном посте");
-    expect(failing(contentChecks("discord", "post", { text: "x", media: [img(30)] }))[0]).toMatch(/больше 25 МБ/);
+    expect(failing(contentChecks("discord", "post", { text: "x", media: [img(30)] }))[0]).toMatch(/больше 20 МБ/);
     const tags = Array.from({ length: 31 }, (_, i) => `#t${i}`).join(" ");
     expect(failing(contentChecks("instagram", "post", { text: tags, media: [img()] }))[0]).toMatch(/31/);
     expect(failing(contentChecks("youtube", "short", { text: "x", media: [v(170)] }))).toEqual([]);
+    // Bluesky: image ≤ 2 MB; Viber: one JPEG ≤ 1 MB; VK story ≤ 15 s; Instagram carousel ≤ 20
+    expect(failing(contentChecks("bluesky", "post", { text: "x", media: [img(3)] }))[0]).toMatch(/больше 2 МБ/);
+    expect(failing(contentChecks("viber", "post", { text: "x", media: [img(), img()] }))[0]).toMatch(/Не больше 1 фото/);
+    expect(failing(contentChecks("vk", "story", { text: "", media: [v(20)] }))[0]).toMatch(/дольше 15 с/);
+    expect(failing(contentChecks("instagram", "post", { text: "x", media: Array.from({ length: 21 }, () => img()) }))[0]).toMatch(/Не больше 20 фото/);
   });
 
   it("new networks have formats", () => {
