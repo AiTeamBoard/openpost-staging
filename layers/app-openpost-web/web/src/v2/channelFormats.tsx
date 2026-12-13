@@ -13,6 +13,7 @@ export interface FormatAccount {
   id: string;
   name: string;
   socialNetwork: string;
+  url?: string | null;
   formats?: string[] | null;
 }
 
@@ -61,7 +62,7 @@ export function ChannelFormats({
       {rows.map((a) => (
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1" role="group" aria-label={`Формат: ${a.name}`}>
           <span className="inline-flex w-56 max-w-full items-center gap-1.5 text-sm">
-            <NetworkIcon network={a.socialNetwork} size="sm" decorative className="rounded-full" />
+            <NetworkIcon network={a.socialNetwork} url={a.url} size="sm" decorative className="rounded-full" />
             <span className="truncate" title={a.name}>
               {a.name}
             </span>

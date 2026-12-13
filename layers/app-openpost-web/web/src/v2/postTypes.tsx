@@ -42,6 +42,7 @@ export interface ChoiceAccount {
   id: string;
   name: string;
   socialNetwork: string;
+  url?: string | null;
   category: string;
   isActive?: boolean | null;
   language?: string | null;
@@ -52,7 +53,7 @@ export interface ChoiceAccount {
 
 const CHOICES_QUERY = `query PostTypeChoices($projectId: ID!) {
   postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
-  accounts(projectId: $projectId) { id name socialNetwork category isActive language publishMode formats audience { id name language } }
+  accounts(projectId: $projectId) { id name socialNetwork category url isActive language publishMode formats audience { id name language } }
 }`;
 
 /** Post types + the project's accounts for PlatformChooser. */
@@ -631,7 +632,7 @@ export function PostTypesSection({ projectId, version }: { projectId: string; ve
                         className={cn("inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs", a.isActive === false && "opacity-60")}
                         title={a.isActive === false ? `${a.name} (выключена)` : a.name}
                       >
-                        <NetworkIcon network={a.socialNetwork} size="xs" decorative />
+                        <NetworkIcon network={a.socialNetwork} url={a.url} size="xs" decorative />
                         <span className="max-w-[9rem] truncate">{a.name}</span>
                       </li>
                     ))}

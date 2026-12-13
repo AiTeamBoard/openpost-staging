@@ -346,7 +346,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
                 active ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",
               )}
             >
-              <NetworkIcon network={networkOf(v)} size="xs" decorative className="rounded-full" />
+              <NetworkIcon network={networkOf(v)} url={v.account?.url} size="xs" decorative className="rounded-full" />
               <span className="max-w-[160px] truncate">{label(v)}</span>
               <FormatBadge network={networkOf(v)} format={v.format} size="xs" />
               <VariantStatusBadge status={v.status} publishMode={v.publishMode} size="sm" iconOnly />

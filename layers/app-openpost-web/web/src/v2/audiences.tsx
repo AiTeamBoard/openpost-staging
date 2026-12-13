@@ -36,6 +36,7 @@ export interface AudienceAccount {
   id: string;
   name: string;
   socialNetwork: string;
+  url?: string | null;
   isActive?: boolean | null;
   audienceId?: string | null;
 }
@@ -246,7 +247,7 @@ function AudienceDialog({
                         a.isActive === false && "opacity-60",
                       )}
                     >
-                      <NetworkIcon network={a.socialNetwork} size="sm" decorative className="rounded-full" />
+                      <NetworkIcon network={a.socialNetwork} url={a.url} size="sm" decorative className="rounded-full" />
                       <span className="max-w-[12rem] truncate">{a.name}</span>
                       {elsewhere && <span className="max-w-[8rem] truncate text-xs text-muted-foreground">· {elsewhere}</span>}
                     </button>
@@ -344,7 +345,7 @@ export function AudiencesSection({
                         className={cn("inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs", a.isActive === false && "opacity-60")}
                         title={a.isActive === false ? `${a.name} (выключена)` : a.name}
                       >
-                        <NetworkIcon network={a.socialNetwork} size="xs" decorative />
+                        <NetworkIcon network={a.socialNetwork} url={a.url} size="xs" decorative />
                         <span className="max-w-[9rem] truncate">{a.name}</span>
                       </li>
                     ))}

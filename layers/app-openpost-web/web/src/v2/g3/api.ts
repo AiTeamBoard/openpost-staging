@@ -195,7 +195,7 @@ export const TASK_FIELDS = `id projectId type status title instructions planId p
   lastActivityAt openQuestionCount progress { current percent message updatedAt stages { key title status startedAt finishedAt note } }`;
 
 export const VARIANT_FIELDS = `id publicationId publication { id name scheduledAt topicId } accountId
-  account { id name socialNetwork category } status content mediaIds scheduledAt effectiveScheduledAt currentRevisionNumber
+  account { id name socialNetwork category url } status content mediaIds scheduledAt effectiveScheduledAt currentRevisionNumber
   externalUrl screenshotMediaId screenshotUrl publishedAt platformScheduledAt publishMode format errorReason needsHuman openTaskId waitingSince`;
 
 export const MEDIA_FIELDS = `id projectId variantId name kind source mimeType size status url previewUrl generationPrompt createdAt`;

@@ -60,7 +60,7 @@ export function PrototypeNext({
                       on ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",
                     )}
                   >
-                    <NetworkIcon network={a.socialNetwork} size="sm" decorative className="rounded-full" />
+                    <NetworkIcon network={a.socialNetwork} url={a.url} size="sm" decorative className="rounded-full" />
                     {a.name}
                   </button>
                 );

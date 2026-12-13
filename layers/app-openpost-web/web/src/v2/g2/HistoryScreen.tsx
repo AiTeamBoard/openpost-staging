@@ -120,7 +120,7 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
               v.id === variant.id ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-accent",
             )}
           >
-            <NetworkIcon network={networkOf(v)} size="xs" decorative className="rounded-full" />
+            <NetworkIcon network={networkOf(v)} url={v.account?.url} size="xs" decorative className="rounded-full" />
             {v.account?.name ?? networkMeta(networkOf(v)).label}
             <VariantStatusBadge status={v.status} size="sm" iconOnly />
           </button>

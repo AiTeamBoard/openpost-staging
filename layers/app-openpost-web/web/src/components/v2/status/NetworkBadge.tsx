@@ -2,7 +2,7 @@ import * as React from "react";
 import { Building2, MessagesSquare, Newspaper, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AccountCategory, SocialNetwork, VariantStatus } from "@/v2/types";
-import { CATEGORY_SHORT_LABELS, CATEGORY_LABELS, networkMeta } from "@/v2/networks";
+import { CATEGORY_SHORT_LABELS, CATEGORY_LABELS, NETWORK_META, networkMeta } from "@/v2/networks";
 import { VARIANT_STATUS_META } from "@/v2/statuses";
 import { TONE_DOT_CLASSES } from "./tones";
 
@@ -21,11 +21,47 @@ export interface NetworkIconProps extends Omit<React.HTMLAttributes<HTMLSpanElem
   size?: NetworkIconSize;
   /** Decorative when a text label sits next to it. */
   decorative?: boolean;
+  /** Account (or platform) site address: when the network has no icon of its own, its favicon is shown. */
+  url?: string | null;
 }
 
-/** Lettermark square in the network's colour. Deliberately not a logo. */
-export function NetworkIcon({ network, size = "md", decorative, className, style, ...rest }: NetworkIconProps) {
+/** Networks without an icon of their own: the lettermark is generic, so the site's favicon fits better. */
+const NETWORK_KEYS = NETWORK_META as Record<string, unknown>;
+const GENERIC_NETWORKS = new Set(["other", "website"]);
+
+/** `https://host/favicon.ico` of the site, or null when the address is not a usable http(s) URL. */
+export function faviconUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return `${u.origin}/favicon.ico`;
+  } catch {
+    return null;
+  }
+}
+
+/** Lettermark square in the network's colour; for generic networks with a site address — its favicon, the lettermark on load error. */
+export function NetworkIcon({ network, size = "md", decorative, url, className, style, ...rest }: NetworkIconProps) {
   const meta = networkMeta(network);
+  const [broken, setBroken] = React.useState(false);
+  const favicon = !broken && (GENERIC_NETWORKS.has(network) || !(network in NETWORK_KEYS)) ? faviconUrl(url) : null;
+  React.useEffect(() => setBroken(false), [url]);
+  if (favicon) {
+    return (
+      <span
+        role={decorative ? undefined : "img"}
+        aria-hidden={decorative || undefined}
+        aria-label={decorative ? undefined : meta.label}
+        title={decorative ? undefined : meta.label}
+        className={cn("inline-flex shrink-0 select-none items-center justify-center overflow-hidden bg-white ring-1 ring-border", ICON_SIZES[size], className)}
+        style={style}
+        {...rest}
+      >
+        <img src={favicon} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-contain" onError={() => setBroken(true)} />
+      </span>
+    );
+  }
   return (
     <span
       role={decorative ? undefined : "img"}
@@ -49,6 +85,8 @@ export interface NetworkBadgeProps extends Omit<React.HTMLAttributes<HTMLSpanEle
   network: SocialNetwork | string;
   /** Overrides the network label (e.g. the account name «RestoApp VK»). */
   label?: string;
+  /** Site address for the favicon of generic networks. */
+  url?: string | null;
   /** Adds a status dot + glyph (chips on publication cards / editor tabs). */
   status?: VariantStatus;
   size?: "sm" | "md";
@@ -57,7 +95,7 @@ export interface NetworkBadgeProps extends Omit<React.HTMLAttributes<HTMLSpanEle
 }
 
 /** Network chip: icon + label, optional variant status dot. */
-export function NetworkBadge({ network, label, status, size = "md", selected, className, ...rest }: NetworkBadgeProps) {
+export function NetworkBadge({ network, label, url, status, size = "md", selected, className, ...rest }: NetworkBadgeProps) {
   const meta = networkMeta(network);
   const statusMeta = status ? VARIANT_STATUS_META[status] : null;
   const text = label ?? meta.label;
@@ -72,7 +110,7 @@ export function NetworkBadge({ network, label, status, size = "md", selected, cl
       )}
       {...rest}
     >
-      <NetworkIcon network={network} size={size === "sm" ? "xs" : "sm"} decorative className="rounded-full" />
+      <NetworkIcon network={network} url={url} size={size === "sm" ? "xs" : "sm"} decorative className="rounded-full" />
       <span className="truncate">{text}</span>
       {statusMeta && (
         <>

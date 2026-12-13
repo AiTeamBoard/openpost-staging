@@ -48,7 +48,7 @@ const PUBLICATIONS = `query G3Publications($projectId: ID!, $limit: Int, $offset
   publications(projectId: $projectId, limit: $limit, offset: $offset) {
     total
     items { id name topicId scheduledAt rollup
-      variants { id status content accountId account { id name socialNetwork category } effectiveScheduledAt platformScheduledAt publishMode format publishedAt errorReason } }
+      variants { id status content accountId account { id name socialNetwork category url } effectiveScheduledAt platformScheduledAt publishMode format publishedAt errorReason } }
   }
 }`;
 

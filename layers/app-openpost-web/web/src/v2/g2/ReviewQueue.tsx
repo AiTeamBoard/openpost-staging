@@ -388,7 +388,7 @@ function QueueRow({
           ) : (
             <p className="line-clamp-4 p-1 text-[8px] leading-tight text-muted-foreground">{text}</p>
           )}
-          <NetworkIcon network={network} size="xs" className="absolute bottom-0.5 right-0.5 rounded-full ring-1 ring-white" />
+          <NetworkIcon network={network} url={variant.account?.url} size="xs" className="absolute bottom-0.5 right-0.5 rounded-full ring-1 ring-white" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 text-sm">
@@ -516,7 +516,7 @@ function QuickReview({
   return (
     <section aria-label={`Предпросмотр: ${name}`} className="overflow-clip rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
-        <NetworkIcon network={network} size="sm" decorative />
+        <NetworkIcon network={network} url={v.account?.url} size="sm" decorative />
         <span className="font-medium">{name}</span>
         <FormatBadge network={network} format={v.format} />
         <span className="truncate text-muted-foreground">· {row.group.publication.name}</span>
