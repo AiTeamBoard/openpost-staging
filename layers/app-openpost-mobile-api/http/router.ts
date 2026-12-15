@@ -13,10 +13,13 @@ import {
   deviceInfoOf,
   issueDeviceToken,
   loadUserRow,
+  PUSH_TOKEN_MAX,
+  setPushToken,
   type RequestWithDevice,
   type UserRow,
 } from "../lib/devices.js";
 import { ERROR_STATUS, MobileError } from "../lib/errors.js";
+import { pushConfigured } from "../lib/push/index.js";
 import { consumePairingCode, linkPairingDevice } from "../lib/pairing.js";
 import { signPath } from "../lib/signedUrl.js";
 import { Op } from "sequelize";
@@ -209,6 +212,9 @@ export function createMobileApiRouter(deps: MobileRouterDeps = {}): Router {
       // Additive (protocol stays 1): the server has the assistant on. Whether this person may use it is the
       // session's answer (403), since rights are adminizer's groups.
       assistant: assistantAvailable(deps.adminizer?.()),
+      // Additive: the server can send push (FCM credentials are set). False → the app need not ask for the
+      // notification permission on this server's account.
+      push: pushConfigured(),
     });
   });
 
@@ -299,6 +305,38 @@ export function createMobileApiRouter(deps: MobileRouterDeps = {}): Router {
     try {
       const { device } = await sessionOf(req, lang);
       await device.destroy();
+      send(res, { ok: true });
+    } catch (error) {
+      fail(res, error, lang);
+    }
+  });
+
+  /**
+   * `{token}` — the FCM registration token of this install, for the device that signed in. Called after
+   * sign-in and whenever FCM rotates the token. → `{ok, enabled}`: `enabled` false = this server has no FCM
+   * credentials (the token is kept; push starts working when they are added).
+   */
+  router.put("/devices/me/push", async (req, res) => {
+    const lang = langOf(req);
+    try {
+      const { device } = await sessionOf(req, lang);
+      const token = typeof (req.body as Record<string, unknown> | undefined)?.token === "string" ? String((req.body as Record<string, unknown>).token).trim() : "";
+      if (!token || token.length > PUSH_TOKEN_MAX) {
+        throw new MobileError("invalid", say(lang)("Нужен токен уведомлений", "A push token is required"));
+      }
+      await setPushToken(device, token);
+      send(res, { ok: true, enabled: pushConfigured() });
+    } catch (error) {
+      fail(res, error, lang);
+    }
+  });
+
+  /** Stops push to this device (the person turned notifications off); the sign-in stays. */
+  router.delete("/devices/me/push", async (req, res) => {
+    const lang = langOf(req);
+    try {
+      const { device } = await sessionOf(req, lang);
+      await setPushToken(device, null);
       send(res, { ok: true });
     } catch (error) {
       fail(res, error, lang);

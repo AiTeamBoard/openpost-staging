@@ -299,6 +299,41 @@ describe.skipIf(!ENABLED)("mobile API (/api/mobile)", () => {
     expect((await api("POST", "/auth/logout", { token })).status).toBe(401);
   }, 30_000);
 
+  it("push: the device registers its FCM token, it can be replaced and stopped; sign-out takes it with the device; this server has no FCM credentials", async () => {
+    expect((await api("GET", "/about")).body.result.push).toBe(false);
+    const signedIn = await signIn("viewer@openpost.io", "viewer");
+    const token = signedIn.body.result.token as string;
+    const deviceId = signedIn.body.result.deviceId as string;
+    const stored = async () =>
+      ((await db.query("SELECT push_token AS t, push_token_at AS at FROM mobile_devices WHERE id = ?", { replacements: [deviceId], type: "SELECT" })) as Array<{ t: string | null; at: string | null }>)[0];
+
+    // Needs a device token, and a token.
+    expect((await api("PUT", "/devices/me/push", { body: { token: "fcm-1" } })).status).toBe(401);
+    expect((await api("PUT", "/devices/me/push", { token, body: {} })).status).toBe(400);
+    expect((await api("PUT", "/devices/me/push", { token, body: { token: "x".repeat(5000) } })).status).toBe(400);
+    expect((await stored()).t).toBeNull();
+
+    // Kept even while the server cannot send yet: push starts working the moment credentials are added.
+    expect((await api("PUT", "/devices/me/push", { token, body: { token: "  fcm-1  " } })).body.result).toEqual({ ok: true, enabled: false });
+    expect((await stored()).t).toBe("fcm-1");
+    expect((await stored()).at).not.toBeNull();
+    expect((await api("PUT", "/devices/me/push", { token, body: { token: "fcm-2" } })).status).toBe(200);
+    expect((await stored()).t).toBe("fcm-2");
+
+    // Never shown back: not in /me, only that there is one.
+    const me = await api("GET", "/me", { token });
+    expect(JSON.stringify(me.body)).not.toContain("fcm-2");
+    expect(me.body.result.device.push).toBe(true);
+
+    expect((await api("DELETE", "/devices/me/push", { token })).body.result).toEqual({ ok: true });
+    expect((await stored()).t).toBeNull();
+    expect((await api("GET", "/me", { token })).body.result.device.push).toBe(false);
+
+    await api("PUT", "/devices/me/push", { token, body: { token: "fcm-3" } });
+    await api("POST", "/auth/logout", { token });
+    expect((await stored())).toBeUndefined();
+  }, 30_000);
+
   it("a password change revokes every device of the person", async () => {
     const t1 = await tokenOf("viewer@openpost.io", "viewer");
     const t2 = await tokenOf("viewer", "viewer");

@@ -115,6 +115,27 @@ export async function listDevices(userId: number): Promise<MobileDeviceModel[]> 
   return rows.filter((r) => r.credentialStamp === stamp);
 }
 
+/** The longest push token accepted: FCM documents no bound; real ones are ~160 chars. */
+export const PUSH_TOKEN_MAX = 4096;
+
+/**
+ * Remembers (or, with null, forgets) the FCM token of a device. The same token left on an older sign-in of
+ * the same person — the app signed in again from the same phone — is cleared there, so one phone is not
+ * notified twice. Another person's row with the same token is left alone: two accounts on one phone are
+ * two connections of the app and each hears about its own projects.
+ */
+export async function setPushToken(device: MobileDeviceModel, token: string | null): Promise<void> {
+  if (token === null) {
+    await device.update({ pushToken: null, pushTokenAt: null }, { silent: true });
+    return;
+  }
+  await MobileDeviceModel.update(
+    { pushToken: null, pushTokenAt: null },
+    { where: { ownerId: device.ownerId, pushToken: token, id: { [Op.ne]: device.id } }, silent: true },
+  );
+  await device.update({ pushToken: token, pushTokenAt: new Date() }, { silent: true });
+}
+
 export function deviceDTO(row: MobileDeviceModel, currentId?: string | null) {
   return {
     id: String(row.id),
@@ -124,6 +145,8 @@ export function deviceDTO(row: MobileDeviceModel, currentId?: string | null) {
     connectedVia: row.connectedVia,
     connectedAt: new Date(row.createdAt).toISOString(),
     lastSeenAt: row.lastSeenAt ? new Date(row.lastSeenAt).toISOString() : null,
+    /** The app has given this device a push token (the token itself never leaves the server). */
+    push: Boolean(row.pushToken),
     ...(currentId !== undefined ? { current: String(row.id) === currentId } : {}),
   };
 }

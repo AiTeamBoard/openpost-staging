@@ -40,11 +40,13 @@
 
 | Маршрут | Токен | Что делает |
 |---|---|---|
-| `GET /about` | нет | `{name, product: "openpost", version, protocolVersion, url, captcha, graphql, live, assistant}` — `assistant`: на сервере включён ассистент (аддитивное поле, версия протокола прежняя) |
+| `GET /about` | нет | `{name, product: "openpost", version, protocolVersion, url, captcha, graphql, live, assistant, push}` — `assistant`: на сервере включён ассистент, `push`: у сервера есть ключ FCM (аддитивные поля, версия протокола прежняя) |
 | `GET /auth/challenge` | нет | `{task: number[] \| null}` — PoW-капча adminizer (`crypto-puzzle`); `null`, если выключена |
 | `POST /auth/login` | нет | `{login, password, captchaSolution?, device}` → ответ входа |
 | `POST /auth/pair` | нет | `{code, device}` → ответ входа (код из QR или введённый руками) |
 | `POST /auth/logout` | да | удаляет устройство → `{ok: true}` |
+| `PUT /devices/me/push` | да | `{token}` — FCM-токен этой установки → `{ok, enabled}` (`enabled: false` — на сервере нет ключа FCM; токен всё равно сохраняется) |
+| `DELETE /devices/me/push` | да | перестать присылать уведомления на это устройство (вход остаётся) → `{ok: true}` |
 | `GET /me` | да | `{user, rights, device, projects, server}` |
 | `GET /media/:id/url?variant=original\|preview\|storyboard` | да | подписанная ссылка для плеера: `{url, path, expiresAt, mimeType, kind}` |
 | `GET /live/url` | да | подписанная ссылка на `/graphql/live` для `EventSource` браузера |
@@ -270,6 +272,31 @@ cookie `adminizer_jwt` и отдаёт его ответ как есть. Еди
 Сам агент ходит в OpenPost через MCP от имени этого человека и не может согласовывать/отклонять (`via: "assistant"`).
 Подробности — `documentation/assistant.md`.
 
+## Push-уведомления
+
+Сейчас одно уведомление: **«ждёт согласования»**. Остальное (ошибка публикации, вопрос агента) остаётся в ленте
+приложения.
+
+- Приложение получает FCM-токен (Android и iOS — оба через Firebase) и после входа отдаёт его
+  `PUT /devices/me/push`. Токен лежит в строке устройства (`mobile_devices.push_token`): выход, «Отключить» и смена
+  пароля удаляют устройство — и уведомления с ним. Токен наружу не отдаётся (в `/me` только `device.push: bool`).
+- Событие — `review_events.action = "submitted"` (то же, что читают колокольчик и Telegram), хук на модель
+  (`lib/push/approvals.ts`, после коммита). Варианты одной публикации, отправленные подряд, собираются за ~8 с
+  в **один** пуш на человека: «Новое меню: ждут согласования — VK, Telegram». Согласованное за это время не упоминается.
+- Кому: всем, для кого проект виден, — владельцу проекта и администраторам (других участников проекта в OpenPost нет;
+  `services/workflow/access.ts`). Не тому, кто сам отправил на согласование.
+- Содержимое: `notification` (заголовок — проект, текст — публикация и площадки; язык — язык человека) и `data`:
+  `type=approval`, `kind`, `server`, `userId`, `deviceId`, `projectId`, `publicationId`, `variantId` (если один),
+  `count`, `link`. `link` — `openpost://app/openpost/notice?server=…&user=…&project=…&pub=…[&variant=…]`: приложение
+  по `server`+`user` находит своё подключение (его локальные id серверу неизвестны) и открывает публикацию.
+  Android: канал `openpost-approvals`, `collapseKey` на публикацию; iOS: `apns-collapse-id` / `thread-id` там же.
+- Доставка «выстрелил и забыл»: сбой пуша не влияет на запись, повторов нет. Токен, который FCM назвал мёртвым
+  (`UNREGISTERED`), забывается; сам вход остаётся.
+- **Без `FCM_SERVICE_ACCOUNT` push выключен** (в `/about` — `push: false`), всё остальное работает как раньше; токены
+  сохраняются, и уведомления заработают, как только ключ появится.
+
+Настройка Firebase (проект, приложения `app.openpost` и `cx.m42.openpost`, ключ APNs, сервисный аккаунт) — `PUSH.md`.
+
 ## Переменные окружения
 
 | | по умолчанию | |
@@ -281,13 +308,15 @@ cookie `adminizer_jwt` и отдаёт его ответ как есть. Еди
 | `MOBILE_PAIRING_TTL_SECONDS` | `300` | срок кода подключения |
 | `MOBILE_SIGNED_URL_TTL_SECONDS` | `600` | срок подписанной ссылки |
 | `MOBILE_API_ALLOW_HTTP` | — | `true` — разрешить вход по http в проде |
+| `FCM_SERVICE_ACCOUNT` | — | ключ сервисного аккаунта Firebase (JSON целиком или путь к файлу); без него push выключен |
 
 ## Файлы
 
 - `index.ts` — монтаж: резолвер `opm_` в `AuthService`, проверка подписанных ссылок, CORS, маршруты.
 - `http/router.ts` — `/api/mobile/*`; `http/web.ts` — веб-часть (cookie); `http/cors.ts`; `http/graphqlGuard.ts` — 401 для мёртвого токена на `/graphql`.
 - `lib/devices.ts` — токены и устройства; `lib/pairing.ts` — коды; `lib/signedUrl.ts` — подписи.
-- `models/`, `migrations/` — `mobile_devices`, `mobile_pairing_codes`.
+- `lib/push/` — push: `FcmPushProvider.ts` (FCM HTTP v1, без зависимостей), `approvals.ts` («ждёт согласования»), `push.test.ts`.
+- `models/`, `migrations/` — `mobile_devices` (+ `push_token`), `mobile_pairing_codes`.
 - `mobileApi.test.ts` — тесты против настоящего приложения в дочернем процессе.
 - Веб: `layers/app-openpost-web/web/src/pages/v2/ConnectApp.tsx` (`/profile/app`).
 - Локальные серверы с данными для разработки приложения: `devtools/mobile-dev/README.md`.

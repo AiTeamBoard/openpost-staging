@@ -44,6 +44,18 @@ export class MobileDeviceModel extends Model {
   @Column({ type: DataType.DATE, allowNull: true, field: "last_seen_at" })
   declare lastSeenAt: Date | null;
 
+  /**
+   * The FCM registration token of this install, or null (the app has not registered one, said no to
+   * notifications, or FCM reported it dead). Lives on the sign-in because a push is "tell the person
+   * behind this device": sign-out, «Отключить» and a password change delete the row and the pushes stop
+   * with it. Never exposed — it is a capability to notify that phone.
+   */
+  @Column({ type: DataType.TEXT, allowNull: true, field: "push_token" })
+  declare pushToken: string | null;
+
+  @Column({ type: DataType.DATE, allowNull: true, field: "push_token_at" })
+  declare pushTokenAt: Date | null;
+
   declare createdAt: Date;
   declare updatedAt: Date;
 }
