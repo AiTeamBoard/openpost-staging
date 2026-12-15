@@ -286,7 +286,8 @@ cookie `adminizer_jwt` и отдаёт его ответ как есть. Еди
 - Кому: всем, для кого проект виден, — владельцу проекта и администраторам (других участников проекта в OpenPost нет;
   `services/workflow/access.ts`). Не тому, кто сам отправил на согласование.
 - Содержимое: `notification` (заголовок — проект, текст — публикация и площадки; язык — язык человека) и `data`:
-  `type=approval`, `kind`, `server`, `userId`, `deviceId`, `projectId`, `publicationId`, `variantId` (если один),
+  конверт Superizer — `schemaVersion=1`, `appId=openpost`, `title`, `body` (без первых двух приложение сообщение
+  отбрасывает; `title`/`body` оно рисует, пока открыто) — и `type=approval`, `kind`, `server`, `userId`, `deviceId`, `projectId`, `publicationId`, `variantId` (если один),
   `count`, `link`. `link` — `openpost://app/openpost/notice?server=…&user=…&project=…&pub=…[&variant=…]`: приложение
   по `server`+`user` находит своё подключение (его локальные id серверу неизвестны) и открывает публикацию.
   Android: канал `openpost-approvals`, `collapseKey` на публикацию; iOS: `apns-collapse-id` / `thread-id` там же.

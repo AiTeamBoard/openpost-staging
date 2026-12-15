@@ -192,6 +192,11 @@ describe("«ждёт согласования» → push", () => {
     const m = sent.find((x) => x.token === "tok-owner")!;
     expect(m.notification).toEqual({ title: "Кофейня", body: "Новое меню · VK группа: ждёт согласования" });
     expect(m.data).toMatchObject({
+      // Superizer's envelope: without schemaVersion + appId the app drops the message.
+      schemaVersion: "1",
+      appId: "openpost",
+      title: "Кофейня",
+      body: "Новое меню · VK группа: ждёт согласования",
       type: "approval",
       kind: "submitted",
       server: "https://op.example.com",

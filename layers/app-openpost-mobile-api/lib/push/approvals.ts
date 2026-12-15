@@ -28,7 +28,7 @@ import type { PushMessage, PushProvider } from "./types.js";
  *
  * The payload's job is to be openable: `data.link` is a `openpost://app/openpost/…` link (Superizer's door
  * for a tap), and `server` + `userId` name the connection the app has to pick — the app's own ids for
- * connections are local to the phone.
+ * connections are local to the phone. The envelope (`schemaVersion`, `appId`, `title`, `body`) is Superizer's.
  */
 
 type Log = Pick<Console, "warn" | "error">;
@@ -158,6 +158,13 @@ export function createApprovalPush(deps: ApprovalPushDeps = {}): ApprovalPush {
         token,
         notification: text,
         data: {
+          // Superizer's push router drops anything without these two (host/push/PushRouter.kt): the schema of
+          // its envelope and the app the message is for. `title`/`body` are what it draws while the app is open
+          // (a closed app shows the `notification` block above, drawn by the system).
+          schemaVersion: "1",
+          appId: "openpost",
+          title: text.title,
+          body: text.body,
           type: "approval",
           kind: "submitted",
           server,
