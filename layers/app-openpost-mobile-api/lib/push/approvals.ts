@@ -4,17 +4,15 @@ import { PostVariantModel } from "../../../app-openpost/models/PostVariant.js";
 import { ProjectModel } from "../../../app-openpost/models/Project.js";
 import { PublicationModel } from "../../../app-openpost/models/Publication.js";
 import { ReviewEventModel } from "../../../app-openpost/models/ReviewEvent.js";
-import { normalizeUser } from "../../../app-openpost/services/AuthService.js";
-import { MobileDeviceModel } from "../../models/MobileDevice.js";
-import { loadUserRow, userModel } from "../devices.js";
 import { pushProvider } from "./index.js";
-import type { PushMessage, PushProvider } from "./types.js";
+import { afterCommit, audienceOf, delivery, envelope, sendToProject, type AudienceDeps, type Lang, type Log } from "./send.js";
+import type { PushProvider } from "./types.js";
 
 /**
  * «Ждёт согласования» → a push on the phones of the people who can approve it.
  *
- * The only push there is for now (the rest — a failed publication, an agent's question — stays in the
- * app's list until it is asked for). Fires when a variant enters review (`review_events.action =
+ * The other events (published, failed, an agent's question, a finished task, new feedback) are events.ts.
+ * Fires when a variant enters review (`review_events.action =
  * "submitted"`), the same event the web's bell and the Telegram notifier read.
  *
  * - Who: everybody for whom the project is visible — its owner and the administrators (OpenPost has no
@@ -31,17 +29,10 @@ import type { PushMessage, PushProvider } from "./types.js";
  * connections are local to the phone. The envelope (`schemaVersion`, `appId`, `title`, `body`) is Superizer's.
  */
 
-type Log = Pick<Console, "warn" | "error">;
-
-export interface ApprovalPushDeps {
+export interface ApprovalPushDeps extends AudienceDeps {
   provider?: () => PushProvider;
   /** How long a submission waits for its siblings. Default 8 s; tests flush by hand. */
   delayMs?: number;
-  /** UserAP ids of the administrators (they see every project). */
-  adminIds?: () => Promise<number[]>;
-  /** The person to notify, or null when the account is gone / blocked. */
-  personOf?: (userId: number) => Promise<{ language: string } | null>;
-  serverUrl?: () => string;
   log?: Log;
 }
 
@@ -55,11 +46,7 @@ export interface ApprovalPush {
 
 export const APPROVALS_CHANNEL = "openpost-approvals";
 const DEFAULT_DELAY_MS = 8_000;
-const PUSH_TTL = "86400s";
 const MAX_NAMES = 3;
-
-type Lang = "ru" | "en";
-const langOf = (value: string | undefined): Lang => (String(value ?? "").toLowerCase().startsWith("en") ? "en" : "ru");
 
 /** Title = the project; body = the publication and what waits. Exported for the tests. */
 export function composeApproval(lang: Lang, project: string, publication: string, platforms: string[]): { title: string; body: string } {
@@ -83,19 +70,7 @@ export function createApprovalPush(deps: ApprovalPushDeps = {}): ApprovalPush {
   const log: Log = deps.log ?? console;
   const getProvider = deps.provider ?? pushProvider;
   const delayMs = deps.delayMs ?? DEFAULT_DELAY_MS;
-  const serverUrl = deps.serverUrl ?? (() => (process.env.PUBLIC_URL ?? "").trim().replace(/\/+$/, ""));
-  const adminIds =
-    deps.adminIds ??
-    (async () => {
-      const rows = (await userModel().findAll({ attributes: ["id"], where: { isAdministrator: true } })) as Array<{ id: unknown }>;
-      return rows.map((r) => Number(r.id)).filter(Number.isFinite);
-    });
-  const personOf =
-    deps.personOf ??
-    (async (userId: number) => {
-      const user = normalizeUser(await loadUserRow(userId));
-      return user ? { language: user.language } : null;
-    });
+  const audience = audienceOf(deps);
 
   /** variantId → who submitted it (null = an agent). */
   const waiting = new Map<string, number | null>();
@@ -118,93 +93,43 @@ export function createApprovalPush(deps: ApprovalPushDeps = {}): ApprovalPush {
   }
 
   async function deliver(variants: PostVariantModel[], submittedBy: Map<string, number | null>): Promise<number> {
-    const provider = getProvider();
     const publication = variants[0].publication!;
     const project = publication.project!;
     const platforms = variants.map((v) => v.account?.name ?? (v.account as AccountModel | undefined)?.socialNetwork ?? "").filter(Boolean);
 
-    const recipients = new Set<number>(await adminIds());
-    if (project.ownerId != null) recipients.add(Number(project.ownerId));
-    if (!recipients.size) return 0;
-
-    const devices = await MobileDeviceModel.findAll({
-      where: { ownerId: { [Op.in]: [...recipients] }, pushToken: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: "" }] } },
+    return sendToProject({
+      provider: getProvider(),
+      audience,
+      log,
+      ownerId: project.ownerId,
+      build: ({ userId, lang, token, deviceId, server }) => {
+        // Not about the person's own submission.
+        const mine = variants.filter((v) => submittedBy.get(String(v.id)) !== userId);
+        if (!mine.length) return null;
+        const names = mine.map((v) => v.account?.name ?? "").filter(Boolean);
+        const text = composeApproval(lang, project.name, publication.name, names.length ? names : platforms);
+        const variantId = mine.length === 1 ? String(mine[0].id) : "";
+        return {
+          token,
+          notification: text,
+          data: envelope(text, {
+            type: "approval",
+            kind: "submitted",
+            server,
+            userId,
+            deviceId,
+            projectId: project.id,
+            projectName: project.name,
+            publicationId: publication.id,
+            variantId,
+            count: mine.length,
+            link: approvalLink({ server, userId, projectId: String(project.id), publicationId: String(publication.id), variantId }),
+          }),
+          // Waking the phone is what a thing waiting for a human is for; one card per publication.
+          ...delivery({ channelId: APPROVALS_CHANNEL, subject: `pub-${publication.id}`, urgent: true }),
+        };
+      },
     });
-    const sent: Array<Promise<{ token: string; ok: boolean; dead: boolean }>> = [];
-    const seen = new Set<string>();
-    const people = new Map<number, { language: string } | null>();
-
-    for (const device of devices) {
-      const ownerId = Number(device.ownerId);
-      const token = String(device.pushToken);
-      // The same phone signed in twice as one person is one phone.
-      const dedupe = `${ownerId}|${token}`;
-      if (seen.has(dedupe)) continue;
-      seen.add(dedupe);
-
-      // Not about the person's own submission.
-      const mine = variants.filter((v) => submittedBy.get(String(v.id)) !== ownerId);
-      if (!mine.length) continue;
-      if (!people.has(ownerId)) people.set(ownerId, await personOf(ownerId).catch(() => null));
-      const person = people.get(ownerId);
-      if (!person) continue;
-
-      const names = mine.map((v) => v.account?.name ?? "").filter(Boolean);
-      const text = composeApproval(langOf(person.language), project.name, publication.name, names.length ? names : platforms);
-      const variantId = mine.length === 1 ? String(mine[0].id) : "";
-      const server = serverUrl();
-      const subject = `pub-${publication.id}`;
-      const message: PushMessage = {
-        token,
-        notification: text,
-        data: {
-          // Superizer's push router drops anything without these two (host/push/PushRouter.kt): the schema of
-          // its envelope and the app the message is for. `title`/`body` are what it draws while the app is open
-          // (a closed app shows the `notification` block above, drawn by the system).
-          schemaVersion: "1",
-          appId: "openpost",
-          title: text.title,
-          body: text.body,
-          type: "approval",
-          kind: "submitted",
-          server,
-          userId: String(ownerId),
-          deviceId: String(device.id),
-          projectId: String(project.id),
-          projectName: project.name,
-          publicationId: String(publication.id),
-          variantId,
-          count: String(mine.length),
-          link: approvalLink({ server, userId: ownerId, projectId: String(project.id), publicationId: String(publication.id), variantId }),
-        },
-        android: {
-          // Waking the phone is what a thing waiting for a human is for.
-          priority: "HIGH",
-          // One card per publication: a second batch replaces the first instead of stacking.
-          collapseKey: subject,
-          ttl: PUSH_TTL,
-          notification: { channelId: APPROVALS_CHANNEL },
-        },
-        apns: {
-          headers: { "apns-collapse-id": subject.slice(0, 64), "apns-priority": "10" },
-          payload: { aps: { sound: "default", "thread-id": subject } },
-        },
-      };
-      sent.push(
-        provider.send(message).then((result) => {
-          if (!result.success && result.reason !== "invalid-token") log.warn(`[openpost/push] to a ${device.platform} device failed: ${result.reason} — ${result.error ?? ""}`);
-          return { token, ok: result.success, dead: !result.success && result.reason === "invalid-token" };
-        }),
-      );
-    }
-
-    const results = await Promise.all(sent);
-    const dead = results.filter((r) => r.dead).map((r) => r.token);
-    if (dead.length) {
-      await MobileDeviceModel.update({ pushToken: null, pushTokenAt: null }, { where: { pushToken: { [Op.in]: dead } } });
-      log.warn(`[openpost/push] forgot ${dead.length} dead push token(s)`);
-    }
-    return results.filter((r) => r.ok).length;
   }
 
   async function run(): Promise<number> {
@@ -272,10 +197,8 @@ export function installApprovalPushHook(push: ApprovalPush): () => void {
     if (event.action !== "submitted") return;
     const variantId = String(event.variantId);
     const actor = event.actorType === "user" && event.userId != null ? Number(event.userId) : null;
-    const t = (options as { transaction?: { afterCommit?: (fn: () => void) => void } | null } | undefined)?.transaction;
     // After the commit: a rolled-back submission is not news.
-    if (t && typeof t.afterCommit === "function") t.afterCommit(() => push.notice(variantId, actor));
-    else push.notice(variantId, actor);
+    afterCommit(options, () => push.notice(variantId, actor));
   });
   return () => {
     ReviewEventModel.removeHook("afterCreate", HOOK);

@@ -274,8 +274,28 @@ cookie `adminizer_jwt` и отдаёт его ответ как есть. Еди
 
 ## Push-уведомления
 
-Сейчас одно уведомление: **«ждёт согласования»**. Остальное (ошибка публикации, вопрос агента) остаётся в ленте
-приложения.
+Уведомления — по событиям, каждое в своём канале Android (лишнее выключается в настройках телефона):
+
+| Событие | Канал | Громко | Модуль |
+|---|---|---|---|
+| вариант ушёл на согласование (`submitted`) | `openpost-approvals` «Согласования» | да | `lib/push/approvals.ts` |
+| агент задал вопрос (`agent_task_questions`) | `openpost-questions` | да | `lib/push/events.ts` |
+| публикация не удалась (`publish_failed`) | `openpost-errors` | да | `lib/push/events.ts` |
+| задание `failed` (ошибка, кончились попытки или аренда) | `openpost-errors` | да | `lib/push/events.ts` |
+| опубликовано (`published`) | `openpost-published` | нет | `lib/push/events.ts` |
+| задание `done`: `update_listing`, `unschedule` | `openpost-published` | нет | `lib/push/events.ts` |
+| `check_feedback` нашёл новое (`newCount > 0`) | `openpost-feedback` | нет | `lib/push/events.ts` |
+
+Не дублируются: `done` у generate/revise — это согласование, у publish/verify — «опубликовано», manual закрывает
+сам человек; упавшее publish/verify-задание, уронившее вариант, — это «не опубликовано», один пуш. Повтор
+(`retry`) — не событие. Задания слушаются через журнал `agent_task_logs` (строка `kind=status` на каждую смену
+статуса): сами задания меняются массовыми `update`, хуки экземпляра на них не срабатывают. Канал, которого
+приложение ещё не создало, Android заменяет каналом по умолчанию из манифеста («Согласования»).
+
+Ссылка у событий та же `notice`; у задания без публикации — `…&project=…&task=…` (без `pub`), в `data` — `taskId`,
+`questionId`; `type=event`, `kind` — `question` / `publish_failed` / `task_failed` / `published` / `task_done` / `feedback`.
+
+Дальше про «ждёт согласования» подробно; остальные события устроены так же (кому, склейка ~8 с, доставка).
 
 - Приложение получает FCM-токен (Android и iOS — оба через Firebase) и после входа отдаёт его
   `PUT /devices/me/push`. Токен лежит в строке устройства (`mobile_devices.push_token`): выход, «Отключить» и смена
@@ -316,7 +336,8 @@ cookie `adminizer_jwt` и отдаёт его ответ как есть. Еди
 - `index.ts` — монтаж: резолвер `opm_` в `AuthService`, проверка подписанных ссылок, CORS, маршруты.
 - `http/router.ts` — `/api/mobile/*`; `http/web.ts` — веб-часть (cookie); `http/cors.ts`; `http/graphqlGuard.ts` — 401 для мёртвого токена на `/graphql`.
 - `lib/devices.ts` — токены и устройства; `lib/pairing.ts` — коды; `lib/signedUrl.ts` — подписи.
-- `lib/push/` — push: `FcmPushProvider.ts` (FCM HTTP v1, без зависимостей), `approvals.ts` («ждёт согласования»), `push.test.ts`.
+- `lib/push/` — push: `FcmPushProvider.ts` (FCM HTTP v1, без зависимостей), `send.ts` (кому, телефоны, конверт, мёртвые
+  токены), `approvals.ts` («ждёт согласования»), `events.ts` (вопросы, ошибки, опубликовано, задания, отзывы), тесты.
 - `models/`, `migrations/` — `mobile_devices` (+ `push_token`), `mobile_pairing_codes`.
 - `mobileApi.test.ts` — тесты против настоящего приложения в дочернем процессе.
 - Веб: `layers/app-openpost-web/web/src/pages/v2/ConnectApp.tsx` (`/profile/app`).

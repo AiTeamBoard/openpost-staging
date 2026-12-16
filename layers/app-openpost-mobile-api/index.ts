@@ -11,6 +11,7 @@ import { adminizerOf } from "../app-openpost/assistant/group.js";
 import { createMobileApiRouter } from "./http/router.js";
 import { createWebRouter } from "./http/web.js";
 import { createApprovalPush, installApprovalPushHook } from "./lib/push/approvals.js";
+import { createEventPush, installEventPushHooks } from "./lib/push/events.js";
 import { pushProvider } from "./lib/push/index.js";
 
 export const MOBILE_API_PATH = "/api/mobile";
@@ -21,8 +22,9 @@ export const MOBILE_API_PATH = "/api/mobile";
  * the live stream, media and uploads (AuthService token resolver). Signed short-lived links for the
  * player, CORS for bearer requests, and the web's «Подключить приложение» (cookie only). README.md.
  *
- * Push: the app gives each device its FCM token (`PUT /devices/me/push`); a variant going to review wakes the
- * phones of the project's owner and the administrators (lib/push). Off without `FCM_SERVICE_ACCOUNT`.
+ * Push: the app gives each device its FCM token (`PUT /devices/me/push`); a variant going to review, an agent's
+ * question, a failed publication or task, a publication out, a finished task and new feedback reach the phones of
+ * the project's owner and the administrators (lib/push). Off without `FCM_SERVICE_ACCOUNT`.
  *
  * No MCP tools here on purpose: a device token equals its person and can approve.
  */
@@ -59,6 +61,8 @@ export default class AppOpenPostMobileApi extends AbstractApp {
 
     // «Ждёт согласования» → a push to the owner and the administrators (off without FCM_SERVICE_ACCOUNT).
     this.unregister.push(installApprovalPushHook(createApprovalPush()));
+    // The rest: agent's question, failed publication / task, published, finished task, new feedback (lib/push/events.ts).
+    this.unregister.push(installEventPushHooks(createEventPush()));
     const push = pushProvider();
     console.log(`[openpost/mobile-api] push notifications: ${push.configured() ? "on (FCM)" : "off (no FCM_SERVICE_ACCOUNT)"}`);
   }
