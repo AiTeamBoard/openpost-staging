@@ -12,7 +12,7 @@ import { formatTime, noteLine, toDTOs, type VideoNoteDTO } from "./video/notes.j
 import { idOf, idOrNull } from "./workflow/dto.js";
 import { notFound, type Actor, type VariantDTO, type TaskDTO, type WorkflowService } from "./workflow/contracts.js";
 import { defaultFormat } from "./formats.js";
-import { adaptInstructions, type Reframe } from "./adapt.js";
+import { adaptInstructions, type Conversion, type Reframe } from "./adapt.js";
 
 /**
  * «What goes into a new platform of a publication» — one engine for the site, the app and the agent.
@@ -295,6 +295,8 @@ export interface AdaptRequest {
   /** null = when the account's language differs from the source's. */
   translate?: boolean | null;
   frame?: Reframe | null;
+  /** Make a video out of the pictures or pictures out of the video. */
+  convert?: Conversion | null;
   note?: string | null;
   include?: string[];
   exclude?: string[];
@@ -323,7 +325,7 @@ export async function adaptPublication(
   const translate = req.translate ?? (!!plan.language && plan.language !== plan.source.language);
   if (translate && !plan.language) throw notFound("Language of the account");
   const picked = selectedItems(plan, req.include, req.exclude);
-  const base = adaptInstructions(plan.source.name, translate ? plan.language : null, req.frame ?? null, req.note ?? null);
+  const base = adaptInstructions(plan.source.name, translate ? plan.language : null, req.frame ?? null, req.note ?? null, req.convert ?? null);
   const carry = carryBrief(plan, picked);
   if (!base && !carry) return Promise.reject(new Error("NOTHING_TO_ADAPT"));
   const instructions = [base ?? `Основа — вариант «${plan.source.name}», его текст и медиа скопированы сюда.`, carry].filter(Boolean).join("\n\n");

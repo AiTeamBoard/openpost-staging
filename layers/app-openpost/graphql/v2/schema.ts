@@ -1228,7 +1228,7 @@ extend type Mutation {
   createPublication(input: CreatePublicationInput!): Publication!
   addVariant(publicationId: ID!, accountId: ID!, content: String!, title: String, mediaIds: [ID!], submit: Boolean, format: String): Variant!
   "Add a platform from the closest approved variant and give the agent the rework: language, frame, note, and the edits and chunks left on (exclude turns off, include turns on by key)."
-  adaptVariant(publicationId: ID!, accountId: ID!, format: String, variantId: ID, translate: Boolean, frame: String, note: String, include: [String!], exclude: [String!]): AdaptResult!
+  adaptVariant(publicationId: ID!, accountId: ID!, format: String, variantId: ID, translate: Boolean, frame: String, convert: String, note: String, include: [String!], exclude: [String!]): AdaptResult!
   "post | short | video | story | video_note. Only before approval (draft, generating, pending_review, changes_requested); else CONFLICT."
   setVariantFormat(variantId: ID!, format: String!): Variant!
   setVariantSchedule(variantId: ID!, scheduledAt: String): Variant!

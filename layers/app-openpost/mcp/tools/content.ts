@@ -1,4 +1,4 @@
-import { REFRAMES, type Reframe } from "../../services/adapt.js";
+import { CONVERSIONS, REFRAMES, type Conversion, type Reframe } from "../../services/adapt.js";
 import { adaptPublication, buildAdaptPlan } from "../../services/adaptPlan.js";
 import { AccountModel } from "../../models/Account.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
@@ -578,6 +578,7 @@ export const contentTools: IMcpTool[] = [
         format: { type: "string", enum: [...VARIANT_FORMATS], description: "Format on the target platform (default: its first)." },
         translate: { type: "boolean", description: "Adapt into the account's language. Default: true when it differs from the source's." },
         frame: { type: "string", enum: Object.keys(REFRAMES), description: "Remake video and pictures into this aspect ratio." },
+        convert: { type: "string", enum: Object.keys(CONVERSIONS), description: "Change the media kind: video = make a video out of the pictures (e.g. for a short / clip), photo = pictures out of the video." },
         note: { type: "string", maxLength: 4000, description: "Extra wishes for the rework." },
         include: { type: "array", items: { type: "string" }, description: "Item keys from adaptPreview to turn on though skipped by default." },
         exclude: { type: "array", items: { type: "string" }, description: "Item keys from adaptPreview to leave out of the task." },
@@ -605,6 +606,7 @@ export const contentTools: IMcpTool[] = [
           sourceVariantId: variantId ?? null,
           translate: bool(p, "translate") ?? null,
           frame: oneOf(p, "frame", Object.keys(REFRAMES) as Reframe[]) ?? null,
+          convert: oneOf(p, "convert", Object.keys(CONVERSIONS) as Conversion[]) ?? null,
           note: str(p, "note") || null,
           include: keys("include"),
           exclude: keys("exclude"),
@@ -613,7 +615,7 @@ export const contentTools: IMcpTool[] = [
         return { variant, task };
       } catch (error) {
         if (error instanceof Error && error.message === "NOTHING_TO_ADAPT") {
-          throw invalid("Nothing to adapt: give translate, frame, note or leave some edits/chunks on (a plain copy is openpost.content.variants.add)");
+          throw invalid("Nothing to adapt: give translate, frame, convert, note or leave some edits/chunks on (a plain copy is openpost.content.variants.add)");
         }
         throw error;
       }

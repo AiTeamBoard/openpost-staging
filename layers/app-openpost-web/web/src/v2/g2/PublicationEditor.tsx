@@ -404,6 +404,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         sourceName={variant ? label(variant) : ""}
         sourceLanguage={variant?.account?.language ?? null}
         publicationId={pub.id}
+        mediaById={mediaById}
         onAdapt={async (input) => {
           let newId = "";
           await act(
@@ -933,16 +934,31 @@ const FORMAT_ASPECT: Partial<Record<VariantFormat, keyof typeof REFRAMES>> = {
   video_note: "1:1",
 };
 
-/** Task text for the agent: translate, reframe and/or follow the human's note on the copy of the source variant. */
-function adaptTask(sourceName: string, language: string | null, frame: string, note: string): string | null {
-  if (!language && !frame && !note) return null;
+/** Change the media kind (server: services/adapt.ts CONVERSIONS). */
+const CONVERSIONS: Record<string, string> = {
+  video: "Видео из фото и картинок",
+  photo: "Картинки из видео",
+};
+
+function conversionBrief(convert: string, frame: string): string {
+  const inFrame = frame ? ` в кадре ${frame}` : "";
+  return convert === "video"
+    ? `Сделай из фото и картинок видео${inFrame}: смонтируй ролик (движение камеры, переходы, надписи из текста поста, по возможности музыка или озвучка), а не слайд-шоу из статичных кадров. Это видео заменит исходные картинки.`
+    : `Сделай из видео картинки${inFrame}: выбери самые выразительные кадры (или обложку) и оформи их надписями из текста поста. Картинки заменят исходное видео.`;
+}
+
+/** Task text for the agent: translate, reframe, video ↔ photo and/or follow the human's note on the copy of the source variant. */
+function adaptTask(sourceName: string, language: string | null, frame: string, note: string, convert = ""): string | null {
+  if (!language && !frame && !note && !convert) return null;
   return [
     `Основа — вариант «${sourceName}», его текст и медиа скопированы сюда.`,
     language &&
       `Адаптируй под аудиторию площадки, язык: ${languageLabel(language)} (${language}). Адаптировать нужно всё: заголовок, текст, хэштеги, а в видео и на картинках — речь (переозвучить), субтитры и надписи. Ничего на исходном языке остаться не должно. Это адаптация, а не дословный перевод.`,
+    convert && conversionBrief(convert, frame),
     frame &&
+      !convert &&
       `Переделай видео и картинки в кадр ${frame}. Перекомпонуй кадр, субтитры и надписи под новые пропорции: не растягивай, не обрезай важное и не добавляй чёрные поля.`,
-    (language || frame) && "Замени медиа на переделанные.",
+    (language || frame || convert) && "Замени медиа на переделанные.",
     "Если что-то сделать не получается, спроси, а не отправляй как есть.",
     note && `\n\nПожелания человека (учесть обязательно):\n${note}`,
   ]
@@ -959,6 +975,7 @@ function AddVariantDialog({
   sourceName,
   sourceLanguage,
   publicationId,
+  mediaById,
   onAdapt,
   onAdd,
 }: {
@@ -972,8 +989,10 @@ function AddVariantDialog({
   sourceName: string;
   sourceLanguage: string | null;
   publicationId: string;
+  /** To tell pictures from videos in the open tab. */
+  mediaById: Record<string, GMedia>;
   /** Add from the closest approved variant with the agent's task and the edits / chunks left on. */
-  onAdapt: (input: { accountId: string; format: VariantFormat; translate: boolean | null; frame: string | null; note: string | null; include: string[]; exclude: string[] }) => Promise<void>;
+  onAdapt: (input: { accountId: string; format: VariantFormat; translate: boolean | null; frame: string | null; convert: string | null; note: string | null; include: string[]; exclude: string[] }) => Promise<void>;
   onAdd: (input: { accountId: string; content: string; title: string | null; mediaIds: string[]; submit: boolean; format: VariantFormat; adaptComment: string | null }) => Promise<void>;
 }) {
   const [accountId, setAccountId] = React.useState<string | null>(null);
@@ -990,8 +1009,21 @@ function AddVariantDialog({
   const language = account?.language ?? null;
   const [frame, setFrame] = React.useState("");
   const [note, setNote] = React.useState("");
+  const [convert, setConvert] = React.useState("");
   const hasMedia = initial.mediaIds.length > 0;
-  const hasTask = adapt || (hasMedia && !!frame) || !!note.trim();
+  const kinds = initial.mediaIds.map((id) => mediaById[id]?.kind);
+  const hasVideo = kinds.includes("video");
+  const hasImage = kinds.includes("image");
+  // A video format (Shorts, Клип, Reels, «кружок») from pictures only: suggest making a video and its frame.
+  const videoFirst = FORMAT_META[format].videoFirst;
+  React.useEffect(() => {
+    if (!open) return;
+    const toVideo = videoFirst && hasImage && !hasVideo;
+    setConvert(toVideo ? "video" : "");
+    setFrame(toVideo ? FORMAT_ASPECT[format] ?? "" : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-suggest when the platform / format changes
+  }, [open, accountId, format]);
+  const hasTask = adapt || (hasMedia && (!!frame || !!convert)) || !!note.trim();
   // On by default when the platform speaks another language than the open tab.
   React.useEffect(() => {
     setAdapt(open && !!language && language !== sourceLanguage);
@@ -1032,7 +1064,6 @@ function AddVariantDialog({
       setAccountId((audienceGroups(accounts)?.[0].accounts[0] ?? accounts[0])?.id ?? null);
       setCopy(true);
       setSubmit(false);
-      setFrame("");
       setNote("");
       setError(null);
     }
@@ -1040,9 +1071,10 @@ function AddVariantDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      {/* minmax(0,1fr): long ids and select options must wrap / truncate, not widen the dialog past the screen. */}
+      <DialogContent className="max-h-[90vh] w-[calc(100vw-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto overflow-x-hidden sm:max-w-xl">
         <form
-          className="grid gap-4"
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5"
           onSubmit={async (e) => {
             e.preventDefault();
             if (!accountId) return;
@@ -1055,6 +1087,7 @@ function AddVariantDialog({
                   format,
                   translate: adapt,
                   frame: hasMedia && frame ? frame : null,
+                  convert: hasMedia && convert ? convert : null,
                   note: note.trim() || null,
                   include: planItems.filter((i) => !i.include && picked[i.key]).map((i) => i.key),
                   exclude: planItems.filter((i) => i.include && !picked[i.key]).map((i) => i.key),
@@ -1062,7 +1095,7 @@ function AddVariantDialog({
                 onOpenChange(false);
                 return;
               }
-              const task = adaptTask(sourceName, adapt ? language : null, hasMedia ? frame : "", note.trim());
+              const task = adaptTask(sourceName, adapt ? language : null, hasMedia ? frame : "", note.trim(), hasMedia ? convert : "");
               const copied = copy || !!task;
               await onAdd({
                 accountId,
@@ -1091,7 +1124,7 @@ function AddVariantDialog({
           ) : (
             <div className="grid gap-1.5">
               <Label htmlFor="add-variant-account">Площадка</Label>
-              <NativeSelect id="add-variant-account" value={accountId ?? ""} onChange={(e) => setAccountId(e.target.value)}>
+              <NativeSelect id="add-variant-account" className="w-full truncate" value={accountId ?? ""} onChange={(e) => setAccountId(e.target.value)}>
                 {(audienceGroups(accounts) ?? [{ key: "all", label: "", accounts }]).map((g) => {
                   const options = (g.accounts as GAccount[]).map((a) => (
                     <option key={a.id} value={a.id}>
@@ -1113,7 +1146,7 @@ function AddVariantDialog({
           {account && (
             <div className="grid gap-1.5">
               <Label htmlFor="add-variant-format">Формат</Label>
-              <NativeSelect id="add-variant-format" value={format} onChange={(e) => setFormat(e.target.value as VariantFormat)}>
+              <NativeSelect id="add-variant-format" className="w-full truncate" value={format} onChange={(e) => setFormat(e.target.value as VariantFormat)}>
                 {formats.map((f) => (
                   <option key={f} value={f}>
                     {formatLabel(account.socialNetwork, f)} — {FORMAT_META[f].hint}
@@ -1122,54 +1155,72 @@ function AddVariantDialog({
               </NativeSelect>
             </div>
           )}
-          <div className="flex items-center gap-2">
-            <Checkbox id="add-variant-copy" checked={copy || hasTask} disabled={hasTask} onCheckedChange={(v) => setCopy(v === true)} />
-            <Label htmlFor="add-variant-copy">Скопировать текст и медиа из текущей вкладки</Label>
-          </div>
-          <div className="flex items-center gap-2">
-            <Checkbox id="add-variant-submit" checked={submit || hasTask} disabled={hasTask} onCheckedChange={(v) => setSubmit(v === true)} />
-            <Label htmlFor="add-variant-submit">Сразу отправить на согласование</Label>
-          </div>
-          {account && (
-            <div className="grid gap-1">
-              <div className="flex items-center gap-2">
-                <Checkbox id="add-variant-adapt" checked={adapt} disabled={!language} onCheckedChange={(v) => setAdapt(v === true)} />
-                <Label htmlFor="add-variant-adapt">Адаптировать на язык площадки{language ? ` (${languageLabel(language)})` : ""}</Label>
-              </div>
-              <p className="pl-6 text-xs text-muted-foreground">
-                {language
-                  ? "Агент получит задание переделать копию из текущей вкладки и вернёт её на согласование."
-                  : "У площадки не указан язык — задайте его на странице «Площадки»."}
-              </p>
+          <div className="grid gap-3 rounded-md border p-3">
+            <div className="flex items-start gap-2">
+              <Checkbox id="add-variant-copy" className="mt-0.5" checked={copy || hasTask} disabled={hasTask} onCheckedChange={(v) => setCopy(v === true)} />
+              <Label htmlFor="add-variant-copy" className="font-normal leading-snug">
+                Скопировать текст и медиа из текущей вкладки
+              </Label>
             </div>
-          )}
+            <div className="flex items-start gap-2">
+              <Checkbox id="add-variant-submit" className="mt-0.5" checked={submit || hasTask} disabled={hasTask} onCheckedChange={(v) => setSubmit(v === true)} />
+              <Label htmlFor="add-variant-submit" className="font-normal leading-snug">
+                Сразу отправить на согласование
+              </Label>
+            </div>
+            {account && (
+              <div className="flex items-start gap-2">
+                <Checkbox id="add-variant-adapt" className="mt-0.5" checked={adapt} disabled={!language} onCheckedChange={(v) => setAdapt(v === true)} />
+                <Label htmlFor="add-variant-adapt" className="grid gap-0.5 font-normal leading-snug">
+                  <span>Адаптировать на язык площадки{language ? ` (${languageLabel(language)})` : ""}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {language
+                      ? "Агент переделает копию из текущей вкладки и вернёт её на согласование."
+                      : "У площадки не указан язык — задайте его на странице «Площадки»."}
+                  </span>
+                </Label>
+              </div>
+            )}
+          </div>
           {account && hasMedia && (
-            <div className="grid gap-1.5">
-              <Label htmlFor="add-variant-frame">Переделать кадр</Label>
-              <NativeSelect id="add-variant-frame" value={frame} onChange={(e) => setFrame(e.target.value)}>
-                <option value="">Оставить как есть</option>
-                {Object.entries(REFRAMES).map(([value, text]) => {
-                  const expected = FORMAT_ASPECT[format];
-                  const mismatch = expected && value !== expected;
-                  return (
-                    <option key={value} value={value}>
-                      {text}
-                      {mismatch ? ` — не подходит для «${formatLabel(account.socialNetwork, format)}»` : ""}
+            <div className="grid gap-2">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor="add-variant-convert">Переделать медиа</Label>
+                  <NativeSelect id="add-variant-convert" className="w-full truncate" value={convert} onChange={(e) => setConvert(e.target.value)}>
+                    <option value="">Оставить как есть</option>
+                    <option value="video" disabled={!hasImage}>
+                      {CONVERSIONS.video}
                     </option>
-                  );
-                })}
-              </NativeSelect>
+                    <option value="photo" disabled={!hasVideo}>
+                      {CONVERSIONS.photo}
+                    </option>
+                  </NativeSelect>
+                </div>
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor="add-variant-frame">Кадр</Label>
+                  <NativeSelect id="add-variant-frame" className="w-full truncate" value={frame} onChange={(e) => setFrame(e.target.value)}>
+                    <option value="">Оставить как есть</option>
+                    {Object.entries(REFRAMES).map(([value, text]) => (
+                      <option key={value} value={value}>
+                        {text}
+                        {FORMAT_ASPECT[format] && value !== FORMAT_ASPECT[format] ? " — не для этого формата" : ""}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+              </div>
+              {videoFirst && !hasVideo && convert !== "video" && (
+                <p className="text-xs text-amber-800 dark:text-amber-200">
+                  «{formatLabel(account.socialNetwork, format)}» — это видео, а в текущей вкладке только картинки: выберите «{CONVERSIONS.video}».
+                </p>
+              )}
               {FORMAT_ASPECT[format] && (
-                <p className="text-xs text-muted-foreground">
+                <p className={`text-xs ${frame && frame !== FORMAT_ASPECT[format] ? "text-amber-800 dark:text-amber-200" : "text-muted-foreground"}`}>
                   Для формата «{formatLabel(account.socialNetwork, format)}» нужен кадр {REFRAMES[FORMAT_ASPECT[format]!].toLowerCase()}.
                 </p>
               )}
-              {frame && FORMAT_ASPECT[format] && frame !== FORMAT_ASPECT[format] && (
-                <p className="text-xs text-amber-800 dark:text-amber-200">
-                  «{REFRAMES[frame]}» не подходит формату «{formatLabel(account.socialNetwork, format)}»: выберите {REFRAMES[FORMAT_ASPECT[format]!].toLowerCase()}.
-                </p>
-              )}
-              {frame && <p className="text-xs text-muted-foreground">Агент получит задание переделать медиа и вернёт вариант на согласование.</p>}
+              {(frame || convert) && <p className="text-xs text-muted-foreground">Агент получит задание переделать медиа и вернёт вариант на согласование.</p>}
             </div>
           )}
           {account && (
@@ -1183,25 +1234,35 @@ function AddVariantDialog({
                 </p>
               )}
               {plan && planItems.length === 0 && <p className="text-xs text-muted-foreground">Правок и чанков на других площадках нет.</p>}
-              {planItems.map((i) => {
-                const on = !!picked[i.key];
-                return (
-                  <div key={i.key} className={`flex items-start gap-2 ${i.include || on ? "" : "text-muted-foreground"}`} data-testid={`add-variant-item:${i.key}`}>
-                    <Checkbox id={`add-item-${i.key}`} checked={on} onCheckedChange={(v) => setPicked((p) => ({ ...p, [i.key]: v === true }))} />
-                    <Label htmlFor={`add-item-${i.key}`} className="grid gap-0.5 font-normal">
-                      <span>
-                        <span className="font-medium">{i.kind === "chunk" ? "Чанк" : "Правка"} «{i.title}»</span>
-                        {i.translate && on ? " · перевести" : ""}
-                      </span>
-                      <span className="text-xs text-muted-foreground">{i.detail}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {i.from.length ? `Для: ${i.from.join(", ")}` : ""}
-                        {i.reason ? `${i.from.length ? " · " : ""}${i.include ? "" : "не включено: "}${i.reason}` : ""}
-                      </span>
-                    </Label>
-                  </div>
-                );
-              })}
+              {planItems.length > 0 && (
+                <div className="grid divide-y rounded-md border">
+                  {planItems.map((i) => {
+                    const on = !!picked[i.key];
+                    return (
+                      <div
+                        key={i.key}
+                        className={`flex min-w-0 items-start gap-2 p-3 ${i.include || on ? "" : "text-muted-foreground"}`}
+                        data-testid={`add-variant-item:${i.key}`}
+                      >
+                        <Checkbox id={`add-item-${i.key}`} className="mt-0.5" checked={on} onCheckedChange={(v) => setPicked((p) => ({ ...p, [i.key]: v === true }))} />
+                        <Label htmlFor={`add-item-${i.key}`} className="grid min-w-0 gap-1 font-normal leading-snug [overflow-wrap:anywhere]">
+                          <span>
+                            <span className="font-medium">{i.kind === "chunk" ? "Чанк" : "Правка"} «{i.title}»</span>
+                            {i.translate && on ? " · перевести" : ""}
+                          </span>
+                          {i.detail && <span className="line-clamp-3 text-xs text-muted-foreground" title={i.detail}>{i.detail}</span>}
+                          {(i.from.length > 0 || i.reason) && (
+                            <span className="text-xs text-muted-foreground">
+                              {i.from.length ? `Для: ${i.from.join(", ")}` : ""}
+                              {i.reason ? `${i.from.length ? " · " : ""}${i.include ? "" : "не включено: "}${i.reason}` : ""}
+                            </span>
+                          )}
+                        </Label>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               {useAdaptFlow && <p className="text-xs text-muted-foreground">Агент получит задание и вернёт вариант на согласование.</p>}
             </div>
           )}

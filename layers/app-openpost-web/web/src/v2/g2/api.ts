@@ -436,13 +436,14 @@ export const mutations = {
     format: VariantFormat | null;
     translate: boolean | null;
     frame: string | null;
+    convert: string | null;
     note: string | null;
     include: string[];
     exclude: string[];
   }) =>
     graphqlRequest<{ adaptVariant: { taskId: string; variant: { id: string } } }>(
-      `mutation G2AdaptVariant($publicationId: ID!, $accountId: ID!, $format: String, $translate: Boolean, $frame: String, $note: String, $include: [String!], $exclude: [String!]) {
-        adaptVariant(publicationId: $publicationId, accountId: $accountId, format: $format, translate: $translate, frame: $frame, note: $note, include: $include, exclude: $exclude) { taskId variant { id } }
+      `mutation G2AdaptVariant($publicationId: ID!, $accountId: ID!, $format: String, $translate: Boolean, $frame: String, $convert: String, $note: String, $include: [String!], $exclude: [String!]) {
+        adaptVariant(publicationId: $publicationId, accountId: $accountId, format: $format, translate: $translate, frame: $frame, convert: $convert, note: $note, include: $include, exclude: $exclude) { taskId variant { id } }
       }`,
       input,
     ).then((d) => d.adaptVariant),

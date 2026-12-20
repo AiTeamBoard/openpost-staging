@@ -20,7 +20,7 @@ import {
   type VariantFormat,
 } from "../../models/enums.js";
 import { adaptPublication, buildAdaptPlan } from "../../services/adaptPlan.js";
-import { REFRAMES, type Reframe } from "../../services/adapt.js";
+import { CONVERSIONS, REFRAMES, type Conversion, type Reframe } from "../../services/adapt.js";
 import { isVariantFormat } from "../../services/formats.js";
 import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
 import { findPostType, postTypeSnapshot } from "../../services/postTypes.js";
@@ -530,6 +530,8 @@ export const contentMutations: Record<string, Resolver> = {
     const keys = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
     const frame = typeof args.frame === "string" && args.frame ? args.frame : null;
     if (frame && !(frame in REFRAMES)) throw invalid("frame must be one of: " + Object.keys(REFRAMES).join(", "), { field: "frame" });
+    const convert = typeof args.convert === "string" && args.convert ? args.convert : null;
+    if (convert && !(convert in CONVERSIONS)) throw invalid("convert must be one of: " + Object.keys(CONVERSIONS).join(", "), { field: "convert" });
     try {
       const done = await adaptPublication(wf(), actor, {
         publicationId: id(args.publicationId, "publicationId"),
@@ -538,13 +540,14 @@ export const contentMutations: Record<string, Resolver> = {
         sourceVariantId: idOrNull(args.variantId),
         translate: typeof args.translate === "boolean" ? args.translate : null,
         frame: frame as Reframe | null,
+        convert: convert as Conversion | null,
         note: typeof args.note === "string" && args.note.trim() ? args.note.trim() : null,
         include: keys(args.include),
         exclude: keys(args.exclude),
       });
       return { variant: done.variant, taskId: done.task.id, carried: done.carried };
     } catch (error) {
-      if (error instanceof Error && error.message === "NOTHING_TO_ADAPT") throw invalid("Nothing to adapt: choose a language, a frame, a note or leave some edits / chunks on");
+      if (error instanceof Error && error.message === "NOTHING_TO_ADAPT") throw invalid("Nothing to adapt: choose a language, a frame, a media change, a note or leave some edits / chunks on");
       throw error;
     }
   }),
