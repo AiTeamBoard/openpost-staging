@@ -152,6 +152,8 @@ layers/app-openpost-web/   # веб (appId app-openpost-web)
 
 Как подключить агента (ключ, MCP, цикл «взять задание → отправить на проверку → опубликовать»): [AGENT-GUIDE.md](AGENT-GUIDE.md).
 
+Подключить ChatGPT (плагин через MCP и OAuth): [CHATGPT.md](CHATGPT.md).
+
 ## Переменные окружения
 
 См. `.env.example`. Ключевые:

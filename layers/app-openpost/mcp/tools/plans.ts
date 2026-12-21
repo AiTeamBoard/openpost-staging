@@ -99,10 +99,10 @@ const fieldsSchema = {
     example: "0 10 * * 1",
   },
   brief: { type: "string", description: "The task for each run: what to make, about what, which media are needed." },
-  topicId: { type: ["integer", "null"], minimum: 1, description: "Topic (openpost.topics) of the same project, or null." },
+  topicId: { ...idItemSchema, type: ["string", "null"], description: "Topic (openpost.topics) of the same project, or null." },
   postTypeId: {
-    type: ["integer", "null"],
-    minimum: 1,
+    ...idItemSchema,
+    type: ["string", "null"],
     description: "Post type (openpost.postTypes) of the same project: the plan then posts to the type's accounts minus " +
       "excludedAccountIds and follows later edits of the type; accountIds is ignored. null unbinds.",
   },
@@ -117,8 +117,8 @@ const fieldsSchema = {
     description: "Accounts (platforms) of the same project to make posts for (when no postTypeId). Replaces the whole list on update.",
   },
   prototypeAccountId: {
-    type: ["integer", "null"],
-    minimum: 1,
+    ...idItemSchema,
+    type: ["string", "null"],
     description: "The account made first on each run (the prototype; null = the first one). The others wait until a human approves it and picks them.",
   },
   variantFormats: {

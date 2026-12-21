@@ -18,7 +18,7 @@ import {
 import { toIdArray } from "../../services/workerKeys.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
-import { bool, defineTool, defined, idSchema, invalid, iso, oneOf, paging, pagingSchema, service, str, type Params, uuid } from "../util.js";
+import { bool, defineTool, defined, idItemSchema, idSchema, invalid, iso, oneOf, paging, pagingSchema, service, str, type Params, uuid } from "../util.js";
 
 /**
  * Accounts = the project's platforms (a VK group, a Dzen blog, a 2GIS card…). We keep only the link
@@ -114,8 +114,8 @@ const fieldsSchema = {
       "Cannot change while posts are scheduled or being published.",
   },
   audienceId: {
-    type: ["integer", "null"],
-    minimum: 1,
+    ...idItemSchema,
+    type: ["string", "null"],
     description: "Audience (openpost.audiences) of the same project; the account posts in its language. null = none.",
   },
   timezone: { type: ["string", "null"], description: "IANA timezone of the audience, e.g. `Europe/Madrid`. null = the project's." },

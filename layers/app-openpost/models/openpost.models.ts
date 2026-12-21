@@ -7,6 +7,7 @@ import { AudienceModel } from "./Audience.js";
 import { ChunkModel, ChunkVersionModel } from "./Chunk.js";
 import { ContentPlanModel } from "./ContentPlan.js";
 import { MediaFileModel } from "./MediaFile.js";
+import { OauthGrantModel } from "./OauthGrant.js";
 import { PostTypeModel } from "./PostType.js";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
@@ -43,6 +44,7 @@ const OPENPOST_INTERNAL_MODELS = [
   VariantRevisionModel,
   ReviewEventModel,
   VideoNoteModel,
+  OauthGrantModel,
 ];
 
 export const ALL_OPENPOST_MODELS = [...OPENPOST_ADMIN_MODELS, ...OPENPOST_INTERNAL_MODELS];

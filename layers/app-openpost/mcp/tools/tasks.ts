@@ -529,7 +529,7 @@ export const tasksTools: IMcpTool[] = [
       "back from its holder. `unschedule` and `manual` tasks are the human's.",
     inputSchema: {
       type: "object",
-      properties: { taskId: taskIdSchema, workerId: { type: ["integer", "null"], minimum: 1 } },
+      properties: { taskId: taskIdSchema, workerId: { ...idItemSchema, type: ["string", "null"] } },
       required: ["taskId", "workerId"],
       additionalProperties: false,
     },

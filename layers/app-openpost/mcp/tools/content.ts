@@ -168,7 +168,7 @@ export const contentTools: IMcpTool[] = [
         taskId: { ...idSchema("Task"), description: "The generate task you hold (recommended: links the publication to it)." },
         projectId: { ...idSchema("Project"), description: "Project; defaults to the task's project." },
         name: { type: "string", maxLength: 255, description: "Internal name of the publication (the idea), e.g. `New winter menu`." },
-        topicId: { type: ["integer", "null"], minimum: 1, description: "Topic id; defaults to the task's topic." },
+        topicId: { ...idItemSchema, type: ["string", "null"], description: "Topic id; defaults to the task's topic." },
         scheduledAt: { type: ["string", "null"], format: "date-time", description: "Desired publish time for all variants (ISO 8601)." },
         variants: { type: "array", minItems: 1, items: variantItemSchema, description: "One entry per account (platform)." },
         submit: submitSchema(true),

@@ -65,13 +65,21 @@ function sameHash(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function agentActorOf(row: AgentWorkerModel): AgentActor {
+export function agentActorOf(row: AgentWorkerModel): AgentActor {
   return {
     type: "agent",
     workerId: String(row.id),
     ownerId: row.ownerId === null || row.ownerId === undefined ? null : Number(row.ownerId),
     allowedProjectIds: toIdArray(row.allowedProjectIds),
   };
+}
+
+/** Records «последний контакт», at most once per LAST_SEEN_RESOLUTION_MS. */
+export async function touchWorker(row: AgentWorkerModel): Promise<void> {
+  const last = row.lastSeenAt ? new Date(row.lastSeenAt).getTime() : 0;
+  if (Date.now() - last > LAST_SEEN_RESOLUTION_MS) {
+    await row.update({ lastSeenAt: new Date() }, { silent: true }).catch((): undefined => undefined);
+  }
 }
 
 async function loadWorkerFor(actor: UserActor, workerId: string): Promise<AgentWorkerModel> {
@@ -169,10 +177,7 @@ export function createWorkerKeys(): WorkerKeys {
       if (!row || !sameHash(row.keyHash, keyHash)) return null;
       if (row.status !== "active") return null;
 
-      const last = row.lastSeenAt ? new Date(row.lastSeenAt).getTime() : 0;
-      if (Date.now() - last > LAST_SEEN_RESOLUTION_MS) {
-        await row.update({ lastSeenAt: new Date() }, { silent: true }).catch((): undefined => undefined);
-      }
+      await touchWorker(row);
       return agentActorOf(row);
     },
   };
