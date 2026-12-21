@@ -8,7 +8,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { NetworkBadge, VariantStatusBadge } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
+import { navigate } from "@/lib/navigation";
 import { VARIANT_STATUS_META } from "@/v2/statuses";
+import { cn } from "@/lib/utils";
 import { formatShortDateTime, shortId } from "@/v2/format";
 import type { VariantStatus } from "@/v2/types";
 import { ACCOUNT_FIELDS, errorText, gql, plannedAt, qId, qStr, syncQuery, useGql, VARIANT_FIELDS, WORKER_FIELDS, type GAccount, type GVariant, type GWorker } from "@/v2/g3/api";
@@ -36,6 +38,21 @@ const STATUS_PRESETS: Record<string, { label: string; status?: VariantStatus[]; 
 function csvCell(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** Where a row leads: the last publishing run (error, log, agent); without a run — the post itself. */
+function runHref(projectId: string, v: GVariant): string {
+  return v.lastRunTaskId ? routes.task(projectId, v.lastRunTaskId) : routes.publication(projectId, v.publicationId, v.id);
+}
+
+/** A click anywhere in the row opens `href`; its own links, buttons and dialogs keep their action. */
+function openRow(e: React.MouseEvent<HTMLElement>, href: string) {
+  const target = e.target as HTMLElement;
+  // Dialogs and menus of the row are portals: their clicks bubble here through React, not the DOM.
+  if (e.defaultPrevented || !e.currentTarget.contains(target) || target.closest("a, button, input, [data-row-actions]")) return;
+  if (window.getSelection()?.toString()) return;
+  if (e.ctrlKey || e.metaKey) window.open(href, "_blank", "noopener");
+  else navigate(href);
 }
 
 export default function PublishedPage(props: V2ServerProps) {
@@ -162,7 +179,11 @@ export default function PublishedPage(props: V2ServerProps) {
               </TableHeader>
               <TableBody>
                 {data.items.map((v) => (
-                  <TableRow key={v.id} className={v.needsHuman || v.status === "failed" ? "bg-red-50/40 dark:bg-red-950/40" : undefined}>
+                  <TableRow
+                    key={v.id}
+                    className={cn("cursor-pointer", (v.needsHuman || v.status === "failed") && "bg-red-50/40 dark:bg-red-950/40")}
+                    onClick={(e) => openRow(e, runHref(projectId, v))}
+                  >
                     <TableCell className="max-w-56">
                       <a href={routes.publication(projectId, v.publicationId, v.id)} className="line-clamp-2 font-medium hover:underline">
                         {v.publication.name}
@@ -171,14 +192,18 @@ export default function PublishedPage(props: V2ServerProps) {
                     </TableCell>
                     <TableCell>{v.account ? <NetworkBadge network={v.account.socialNetwork} label={v.account.name} size="sm" /> : "—"}</TableCell>
                     <TableCell>
-                      <div className="flex flex-col items-start gap-1">
+                      <a
+                        href={runHref(projectId, v)}
+                        title={v.lastRunTaskId ? "Открыть последний запуск" : "Открыть публикацию"}
+                        className="flex w-fit flex-col items-start gap-1 rounded hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
                         <VariantStatusBadge status={v.status} publishMode={v.publishMode} size="sm" />
                         {v.needsHuman && (
                           <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700 dark:text-red-300">
                             <Hand className="h-3 w-3" aria-hidden /> нужен человек
                           </span>
                         )}
-                      </div>
+                      </a>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-sm">
                       {v.publishedAt ? (
@@ -216,17 +241,17 @@ export default function PublishedPage(props: V2ServerProps) {
                     </TableCell>
                     <TableCell className="max-w-64 text-sm">
                       {v.errorReason ? (
-                        <span className="inline-flex gap-1 text-red-800 dark:text-red-200">
+                        <a href={runHref(projectId, v)} className="inline-flex gap-1 text-red-800 dark:text-red-200 hover:underline">
                           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                           <span className="line-clamp-3" title={v.errorReason}>
                             {v.errorReason}
                           </span>
-                        </span>
+                        </a>
                       ) : (
                         "—"
                       )}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-row-actions className="cursor-default">
                       <FailureActions variant={v} projectId={projectId} workers={lookups.data?.workers ?? []} onChanged={replace} size="xs" />
                     </TableCell>
                   </TableRow>

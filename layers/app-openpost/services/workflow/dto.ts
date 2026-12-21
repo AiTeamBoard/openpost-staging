@@ -159,7 +159,7 @@ export function toEventDTO(e: ReviewEventModel): ReviewEventDTO {
 
 export function toVariantDTO(
   v: PostVariantModel,
-  extra: { currentRevisionNumber: number | null; openTaskId: string | null; publishMode?: VariantDTO["publishMode"] },
+  extra: { currentRevisionNumber: number | null; openTaskId: string | null; lastRunTaskId: string | null; publishMode?: VariantDTO["publishMode"] },
 ): VariantDTO {
   return {
     id: idOf(v.id),
@@ -183,6 +183,7 @@ export function toVariantDTO(
     errorReason: v.errorReason ?? null,
     needsHuman: !!v.needsHuman,
     openTaskId: extra.openTaskId,
+    lastRunTaskId: extra.lastRunTaskId,
   };
 }
 

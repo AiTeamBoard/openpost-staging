@@ -49,7 +49,7 @@ const QUERY = `query G3Task($id: ID!) {
     project { id name agentPrompt }
     topic { id name prompt expectedOutput formats }
     accounts { id name socialNetwork category }
-    variant { id status publicationId platformScheduledAt publishMode externalUrl account { id name socialNetwork } }
+    variant { id status publicationId platformScheduledAt publishMode externalUrl errorReason account { id name socialNetwork } }
     currentRevision { id number content createdAt authorType }
     lastFeedback
     publication { id name rollup scheduledAt variants { id status account { id name socialNetwork } currentRevisionNumber errorReason externalUrl } }
@@ -73,6 +73,7 @@ interface Ctx {
     platformScheduledAt: string | null;
     publishMode: string;
     externalUrl: string | null;
+    errorReason: string | null;
     account: GAccount | null;
   } | null;
   currentRevision: { id: string; number: number; content: string; createdAt: string; authorType: string } | null;
@@ -198,9 +199,19 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
         {task.lastError && (
           <div role="alert" className="mt-3 flex gap-2 rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-800 dark:text-red-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <span>
+            <span className="min-w-0 whitespace-pre-wrap break-words">
               <span className="font-medium">Ошибка: </span>
               {task.lastError}
+            </span>
+          </div>
+        )}
+        {/* The post's own error, when this run did not record it (OpenPost's sender, a later failure). */}
+        {ctx.variant?.errorReason && ctx.variant.errorReason !== task.lastError && (
+          <div role="alert" className="mt-3 flex gap-2 rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-800 dark:text-red-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span className="min-w-0 whitespace-pre-wrap break-words">
+              <span className="font-medium">Ошибка публикации: </span>
+              {ctx.variant.errorReason}
             </span>
           </div>
         )}

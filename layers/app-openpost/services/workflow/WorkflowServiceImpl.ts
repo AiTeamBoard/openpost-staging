@@ -333,7 +333,10 @@ function assertNotSending(variant: PostVariantModel) {
   }
 }
 
-/** VariantDTOs with revision numbers, open task ids and the account's publish mode. */
+/** Tasks that put the post out: the variant's status and error come from them. */
+const RUN_TASK_TYPES: TaskType[] = ["publish", "verify", "unschedule", "manual"];
+
+/** VariantDTOs with revision numbers, open task and last run ids and the account's publish mode. */
 export async function variantDTOsFor(variants: PostVariantModel[], t?: Transaction): Promise<VariantDTO[]> {
   if (variants.length === 0) return [];
   const revIds = variants.map((v) => v.currentRevisionId).filter((x): x is string => x != null);
@@ -342,13 +345,21 @@ export async function variantDTOsFor(variants: PostVariantModel[], t?: Transacti
     : [];
   const revNum = new Map(revs.map((r) => [idOf(r.id), num(r.number)]));
   const tasks = await AgentTaskModel.findAll({
-    attributes: ["id", "variantId"],
-    where: { variantId: { [Op.in]: variants.map((v) => v.id) }, status: { [Op.in]: OPEN_TASK } },
+    attributes: ["id", "variantId", "type", "status"],
+    where: {
+      variantId: { [Op.in]: variants.map((v) => v.id) },
+      [Op.or]: [{ status: { [Op.in]: OPEN_TASK } }, { type: { [Op.in]: RUN_TASK_TYPES } }],
+    },
     order: [["id", "ASC"]],
     transaction: t,
   });
   const open = new Map<string, string>();
-  for (const task of tasks) open.set(idOf(task.variantId), idOf(task.id)); // latest wins
+  const lastRun = new Map<string, string>();
+  for (const task of tasks) {
+    // latest wins
+    if ((OPEN_TASK as readonly string[]).includes(task.status)) open.set(idOf(task.variantId), idOf(task.id));
+    if (RUN_TASK_TYPES.includes(task.type)) lastRun.set(idOf(task.variantId), idOf(task.id));
+  }
   const accountIds = [...new Set(variants.map((v) => v.accountId).filter((x): x is string => x != null).map(String))];
   const accounts = accountIds.length
     ? await AccountModel.findAll({ attributes: ["id", "publishMode"], where: { id: { [Op.in]: accountIds } }, transaction: t })
@@ -358,6 +369,7 @@ export async function variantDTOsFor(variants: PostVariantModel[], t?: Transacti
     toVariantDTO(v, {
       currentRevisionNumber: v.currentRevisionId == null ? null : revNum.get(idOf(v.currentRevisionId)) ?? null,
       openTaskId: open.get(idOf(v.id)) ?? null,
+      lastRunTaskId: lastRun.get(idOf(v.id)) ?? null,
       publishMode: v.accountId == null ? "agent" : modes.get(idOf(v.accountId)) ?? "agent",
     }),
   );

@@ -189,6 +189,8 @@ export interface VariantDTO {
   needsHuman: boolean;
   /** Open task on this variant (revise/publish), if any. */
   openTaskId: string | null;
+  /** The latest publishing run (publish, verify, unschedule or manual task) in any status; null: none, e.g. OpenPost sends it itself. */
+  lastRunTaskId: string | null;
 }
 
 export interface RevisionDTO {

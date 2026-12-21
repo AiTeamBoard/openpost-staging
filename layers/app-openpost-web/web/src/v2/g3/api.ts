@@ -115,6 +115,8 @@ export interface GVariant {
   errorReason: string | null;
   needsHuman: boolean;
   openTaskId: string | null;
+  /** The latest publishing run (a task in any status). */
+  lastRunTaskId: string | null;
   waitingSince: string | null;
 }
 
@@ -196,7 +198,7 @@ export const TASK_FIELDS = `id projectId type status title instructions planId p
 
 export const VARIANT_FIELDS = `id publicationId publication { id name scheduledAt topicId } accountId
   account { id name socialNetwork category url } status content mediaIds scheduledAt effectiveScheduledAt currentRevisionNumber
-  externalUrl screenshotMediaId screenshotUrl publishedAt platformScheduledAt publishMode format errorReason needsHuman openTaskId waitingSince`;
+  externalUrl screenshotMediaId screenshotUrl publishedAt platformScheduledAt publishMode format errorReason needsHuman openTaskId lastRunTaskId waitingSince`;
 
 export const MEDIA_FIELDS = `id projectId variantId name kind source mimeType size status url previewUrl generationPrompt createdAt`;
 

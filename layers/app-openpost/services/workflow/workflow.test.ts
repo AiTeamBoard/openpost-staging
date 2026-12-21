@@ -263,6 +263,7 @@ describe("WorkflowService: approval reset and conflicts", () => {
     expect(after.status).toBe("pending_review");
     expect(after.approvedRevisionId).toBeNull();
     expect(after.openTaskId).toBeNull();
+    expect(after.lastRunTaskId).toBe(publishTaskId); // finished runs stay reachable
     expect((await AgentTaskModel.findByPk(publishTaskId))?.status).toBe("cancelled");
 
     // same via an agent revision

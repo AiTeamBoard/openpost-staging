@@ -712,6 +712,8 @@ type Variant {
   errorReason: String
   needsHuman: Boolean!
   openTaskId: ID
+  "The latest publishing run (publish | verify | unschedule | manual task) in any status; its card shows the error and the log. null: no agent run, e.g. OpenPost's sender posts it."
+  lastRunTaskId: ID
   "When the variant last entered pending_review (queue waiting time)."
   waitingSince: String
   "Oldest first."
