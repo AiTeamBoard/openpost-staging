@@ -11,6 +11,7 @@ import { OauthGrantModel } from "./OauthGrant.js";
 import { PostTypeModel } from "./PostType.js";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
+import { ProjectNoteModel, ProjectNoteVersionModel } from "./ProjectNote.js";
 import { PublicationModel } from "./Publication.js";
 import { ReviewEventModel } from "./ReviewEvent.js";
 import { RubricModel } from "./Rubric.js";
@@ -45,6 +46,8 @@ const OPENPOST_INTERNAL_MODELS = [
   ReviewEventModel,
   VideoNoteModel,
   OauthGrantModel,
+  ProjectNoteModel,
+  ProjectNoteVersionModel,
 ];
 
 export const ALL_OPENPOST_MODELS = [...OPENPOST_ADMIN_MODELS, ...OPENPOST_INTERNAL_MODELS];

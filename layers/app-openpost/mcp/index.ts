@@ -14,6 +14,8 @@ import { reviewTools } from "./tools/review.js";
 import { publishTools } from "./tools/publish.js";
 import { overviewTools } from "./tools/overview.js";
 import { videoTools } from "./tools/video.js";
+import { notesTools } from "./tools/notes.js";
+import { snapshotTools } from "./tools/snapshot.js";
 
 /**
  * All OpenPost MCP tools (collected by app-mcp via `@Collection mcpTools` in ../index.ts).
@@ -24,6 +26,7 @@ import { videoTools } from "./tools/video.js";
  */
 export const OPENPOST_MCP_TOOLS: IMcpTool[] = [
   ...projectsTools,
+  ...snapshotTools,
   ...accountsTools,
   ...audiencesTools,
   ...topicsTools,
@@ -38,4 +41,5 @@ export const OPENPOST_MCP_TOOLS: IMcpTool[] = [
   ...publishTools,
   ...overviewTools,
   ...videoTools,
+  ...notesTools,
 ];

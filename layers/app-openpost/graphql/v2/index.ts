@@ -2,6 +2,8 @@ import { chunkMutations, chunkQueries, chunkTypes } from "./chunks.js";
 import { configMutations, configQueries, configTypes } from "./config.js";
 import { contentMutations, contentQueries, contentTypes } from "./content.js";
 import type { Resolver } from "./context.js";
+import { noteMutations, noteQueries, NOTES_SDL } from "./notes.js";
+import { OPENPOST_V2_GRAPHQL_TYPES as CORE_TYPES } from "./schema.js";
 import { videoMutations, videoQueries, videoTypes } from "./video.js";
 
 /**
@@ -12,10 +14,11 @@ import { videoMutations, videoQueries, videoTypes } from "./video.js";
  *  - the resolvers go into app-graphql's customResolvers (next to buildGuardedMutations()),
  *    because customQueries/customMutations cannot declare arguments.
  */
-export { OPENPOST_V2_GRAPHQL_TYPES, OPENPOST_V2_SDL } from "./schema.js";
+export { OPENPOST_V2_SDL } from "./schema.js";
+export const OPENPOST_V2_GRAPHQL_TYPES: string[] = [...CORE_TYPES, NOTES_SDL];
 
-export const OPENPOST_V2_QUERIES: Record<string, Resolver> = { ...configQueries, ...chunkQueries, ...contentQueries, ...videoQueries };
-export const OPENPOST_V2_MUTATIONS: Record<string, Resolver> = { ...configMutations, ...chunkMutations, ...contentMutations, ...videoMutations };
+export const OPENPOST_V2_QUERIES: Record<string, Resolver> = { ...configQueries, ...chunkQueries, ...contentQueries, ...videoQueries, ...noteQueries };
+export const OPENPOST_V2_MUTATIONS: Record<string, Resolver> = { ...configMutations, ...chunkMutations, ...contentMutations, ...videoMutations, ...noteMutations };
 
 /** One customResolvers entry: { Query, Mutation, <Type>: field resolvers }. */
 export function buildV2Resolvers(): Record<string, Record<string, Resolver>> {

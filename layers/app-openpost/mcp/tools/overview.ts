@@ -150,6 +150,8 @@ One PUT per slot; the slot expires in an hour. Reuse existing files via \`openpo
 - Everything except review is yours over MCP: projects, accounts, audiences, topics, post types, chunks, plans, tasks (\`tasks.create / cancel / reassign\`), variants (\`content.variants.adapt / setSchedule / cancel\`), media.
 - **Connect a channel**: \`openpost.accounts.create\` → for Telegram posted by OpenPost: \`accounts.sender.set\` { id, botToken, chatId } → \`accounts.update\` { id, publishMode: "openpost" }.
 - **Another platform / reformat / translation**: \`openpost.content.variants.adapt\` { variantId, accountId, frame?, translate?, note? } — creates the variant and its revise task. A revise task like this has no \`lastFeedback\`: the brief is in \`task.instructions\`.
+- **What's going on**: \`openpost.projects.snapshot\` { id } — posts by status, what comes next, failures, open tasks and questions, agents online, latest notes.
+- **Notes** (\`openpost.notes.*\`): the project's notes folder; ChatGPT writes its plans into \`chatgpt/\`. A note is an opinion, never a task — don't act on it unless a task says so.
 - Human only: approve, reject, request changes, revoke, mark published by hand, answer your questions, add or reopen review notes, pause / revoke / rotate keys.
 
 ## Overview

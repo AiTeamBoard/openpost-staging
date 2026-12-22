@@ -78,6 +78,8 @@ describe("OpenPost MCP config tools", () => {
         "openpost.help",
         // video review (agent side: read notes, answer them; no add/reopen)
         "openpost.video",
+        // the project's notes folder (ChatGPT's plans and thoughts)
+        "openpost.notes",
       ]),
     );
     for (const tool of OPENPOST_MCP_TOOLS) {

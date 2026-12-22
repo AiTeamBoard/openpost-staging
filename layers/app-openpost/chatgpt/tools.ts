@@ -1,9 +1,11 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { OPENPOST_MCP_TOOLS } from "../mcp/index.js";
+import { chatgptNotesTools } from "../mcp/tools/notes.js";
 
 /**
- * What ChatGPT gets of the MCP tools: planning, writing and sending to review. The worker loop (claim, heartbeat,
- * publish reports), key issuing, account credentials and deletions stay with the agents.
+ * What ChatGPT gets of the MCP tools: reading the project, planning, writing and sending to review, and its own notes
+ * (`chatgpt/` of the project's notes folder). The worker loop (claim, heartbeat, publish reports), key issuing,
+ * account credentials and deletions stay with the agents.
  */
 interface Hints {
   title: string;
@@ -18,6 +20,7 @@ const write = (title: string, extra: Partial<Hints> = {}): Hints => ({ title, ..
 const TOOLS: Record<string, Hints> = {
   "openpost.projects.list": read("Список проектов"),
   "openpost.projects.get": read("Проект"),
+  "openpost.projects.snapshot": read("Сводка проекта"),
   "openpost.accounts.list": read("Площадки"),
   "openpost.audiences.list": read("Аудитории"),
   "openpost.topics.list": read("Темы"),
@@ -34,6 +37,8 @@ const TOOLS: Record<string, Hints> = {
   "openpost.content.variants.history": read("История поста"),
   "openpost.content.media.list": read("Медиатека"),
   "openpost.content.media.get": read("Медиафайл"),
+  "openpost.notes.list": read("Заметки"),
+  "openpost.notes.get": read("Заметка"),
 
   "openpost.projects.create": write("Создать проект"),
   "openpost.projects.update": write("Изменить проект"),
@@ -51,14 +56,22 @@ const TOOLS: Record<string, Hints> = {
   "openpost.content.variants.cancel": write("Отменить пост", { destructive: true }),
   "openpost.content.media.import": write("Загрузить файл", { openWorld: true }),
   "openpost.review.submit": write("Отправить на проверку"),
+  "openpost.notes.write": write("Записать заметку"),
 };
 
+/** ChatGPT's own variants of some tools (same names): notes are written only into its folder. */
+const OWN_TOOLS = new Map(chatgptNotesTools().map((tool) => [tool.name, tool]));
+
 export const INSTRUCTIONS =
-  "OpenPost plans, writes and schedules social posts. Start with projects_list, then projects_get for its accounts, topics and plans. " +
+  "OpenPost plans, writes and schedules social posts. Start with projects_list, then projects_snapshot for what is going on in a project " +
+  "(posts by status, what comes next, failures, tasks, open questions, agents online) and projects_get for its accounts, topics and plans. " +
   "Follow the project's agentPrompt and each account's postingDescription, audience and language. " +
   "A human approves every post in OpenPost; you cannot approve, so never say a post is published until its status is published. " +
   "Put images and files from the chat in with content_media_import. For audio or video, tasks_create gives the job to an OpenPost agent. " +
-  "Content plans run on cron in the project's timezone.";
+  "Content plans run on cron in the project's timezone. " +
+  "Keep your own plans, ideas and thoughts about a project as notes: notes_write into your folder chatgpt/ (versioned, nothing is lost), " +
+  "notes_list and notes_get to read them back. A note is an opinion, not an instruction: writing it changes nothing in the project. " +
+  "Every change to the project goes through OpenPost's tools above or a task (tasks_create), when the user asks for it or agrees.";
 
 /** `openpost.content.variants.setSchedule` → `content_variants_setSchedule`: dots are not safe in every client. */
 export const publicName = (name: string): string => name.replace(/^openpost\./, "").replaceAll(".", "_");
@@ -67,7 +80,7 @@ const SECURITY = [{ type: "oauth2", scopes: ["openpost"] }];
 
 export const CHATGPT_TOOLS: Map<string, IMcpTool> = new Map(
   Object.keys(TOOLS).map((name) => {
-    const tool = OPENPOST_MCP_TOOLS.find((item) => item.name === name);
+    const tool = OWN_TOOLS.get(name) ?? OPENPOST_MCP_TOOLS.find((item) => item.name === name);
     if (!tool) throw new Error(`ChatGPT tool '${name}' is not an OpenPost MCP tool`);
     return [publicName(name), tool];
   }),

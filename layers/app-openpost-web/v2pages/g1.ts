@@ -8,6 +8,7 @@ export const G1_PAGES: V2PageDef[] = [
   ...v2ModelPages("/project/:projectId/accounts", [["account", "accountId"]], "v2/Accounts", "Площадки"),
   ...v2ModelPages("/project/:projectId/topics", [["topic", "topicId"]], "v2/Topics", "Темы"),
   ...v2ModelPages("/project/:projectId/chunks", [["chunk", "chunkId"]], "v2/Chunks", "Чанки"),
+  v2Page("/project/:projectId/notes", "v2/Notes", "Заметки"),
   v2Page("/project/:projectId/settings", "v2/ProjectSettings", "Настройки проекта"),
   v2Page("/agents", "v2/Agents", "Агенты"),
   v2Page("/profile", "v2/Profile", "Профиль"),

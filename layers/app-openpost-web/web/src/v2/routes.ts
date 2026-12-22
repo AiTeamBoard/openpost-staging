@@ -14,6 +14,7 @@ export type ShellSection =
   | "accounts"
   | "topics"
   | "chunks"
+  | "notes"
   | "agents"
   | "settings";
 
@@ -38,6 +39,8 @@ export const routes = {
   accounts: (projectId: Id) => `/project/${projectId}/accounts`,
   topics: (projectId: Id) => `/project/${projectId}/topics`,
   chunks: (projectId: Id) => `/project/${projectId}/chunks`,
+  /** «Заметки»: `?path=<file>&version=<n>` opens one note (and an old version of it). */
+  notes: (projectId: Id, path?: string) => `/project/${projectId}/notes${path ? `?path=${encodeURIComponent(path)}` : ""}`,
   settings: (projectId: Id) => `/project/${projectId}/settings`,
   agents: () => "/agents",
   profile: () => "/profile",
