@@ -89,6 +89,22 @@ describe("consult: ChatGPT talks to the project's agent", () => {
     expect(asked.replies).toEqual([]);
   });
 
+  it("a runner whose connection dropped stops being online at once, not when its long poll ends", async () => {
+    const socket = { destroyed: false };
+    const next = OPENPOST_MCP_TOOLS.find((t) => t.name === "openpost.consult.next")!;
+    const polling = next.handler({ waitSeconds: 30 }, { caller: runner, appManager: {}, req: { socket } } as never);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(((await call(server, chatgpt, "openpost.consult.list", { projectId: project })) as { agentsOnline: number }).agentsOnline).toBe(1);
+
+    const started = Date.now();
+    socket.destroyed = true; // the runner was killed
+    expect(await polling).toBeNull();
+    expect(Date.now() - started).toBeLessThan(2000);
+    const asked = (await call(server, chatgpt, "openpost.consult.ask", { projectId: project, message: "Ты тут?", waitSeconds: 10 })) as Ask;
+    expect(asked.thread.state).toBe("worker_offline");
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it("ask → next (with history and rules) → reply → get; the session id is kept", async () => {
     const asked = (await call(server, chatgpt, "openpost.consult.ask", { projectId: project, message: "Почему пост не вышел?", waitSeconds: 0 })) as Ask;
     const next = (await call(server, runner, "openpost.consult.next", { waitSeconds: 0 })) as Next;

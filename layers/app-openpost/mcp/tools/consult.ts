@@ -113,8 +113,10 @@ export const consultTools: IMcpTool[] = [
       properties: { waitSeconds: waitSchema(0), projectId: { ...idSchema("Project"), description: "Only this project." } },
       additionalProperties: false,
     },
-    async handler(p, actor) {
-      return nextConsult(actor, { waitSeconds: p.waitSeconds, projectId: uuid(p, "projectId") ?? null });
+    async handler(p, actor, ctx) {
+      // A killed runner's long poll would otherwise keep it «online» until the wait ends.
+      const socket = (ctx as { req?: { socket?: { destroyed?: boolean } } } | undefined)?.req?.socket;
+      return nextConsult(actor, { waitSeconds: p.waitSeconds, projectId: uuid(p, "projectId") ?? null, gone: () => Boolean(socket?.destroyed) });
     },
   }),
 

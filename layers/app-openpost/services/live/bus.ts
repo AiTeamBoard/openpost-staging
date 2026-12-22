@@ -21,7 +21,9 @@ export type LiveEntity =
   | "media"
   | "task"
   | "plan"
-  | "worker";
+  | "worker"
+  | "consult"
+  | "note";
 
 export interface LiveChange {
   entity: LiveEntity;

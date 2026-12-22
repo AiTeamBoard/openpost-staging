@@ -20,7 +20,7 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -424,6 +424,12 @@ async function main(): Promise<void> {
     idleMs: Number(process.env.CONSULT_IDLE_MINUTES ?? 10) * 60_000,
     notesDir: process.env.CONSULT_NOTES_DIR || null,
   });
+  // «Агенты» shows which folder, machine and model answer the conversations.
+  await client
+    .call("workers_announce", {
+      runner: { name: path.basename(workdir), host: hostname(), version: "consult", defaultExec: { harness: "claude", model: process.env.CONSULT_MODEL || null } },
+    })
+    .catch((error) => console.warn(`[consult] announce failed: ${(error as Error).message}`));
   console.log(`[consult] ${me?.name ?? "runner"} in ${workdir}`);
   process.on("SIGINT", () => {
     runner.stop();

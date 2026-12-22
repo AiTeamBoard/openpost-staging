@@ -358,7 +358,15 @@ function canTake(row: ConsultThreadModel, workerId: string, now: number): boolea
  * The next conversation that waits for an answer, taken by this agent (lease), with its history and the rules;
  * null when nothing waits within waitSeconds. Long poll: keep calling it to stay «online» for ChatGPT.
  */
-export async function nextConsult(actor: Actor, opts: { waitSeconds?: unknown; projectId?: string | null } = {}) {
+export async function nextConsult(
+  actor: Actor,
+  opts: {
+    waitSeconds?: unknown;
+    projectId?: string | null;
+    /** The caller's connection is closed (the runner died): stop waiting and stop counting it as listening. */
+    gone?: () => boolean;
+  } = {},
+) {
   if (actor.type !== "agent") throw forbidden("consult.next is for an agent's key");
   if (opts.projectId) await assertProject(actor, opts.projectId);
   const projectIds = await getServices().access!.projectIdsFor(actor);
@@ -366,6 +374,10 @@ export async function nextConsult(actor: Actor, opts: { waitSeconds?: unknown; p
   const until = Date.now() + waitParam(opts.waitSeconds, 0) * 1000;
   await closeIdle();
   for (;;) {
+    if (opts.gone?.()) {
+      listening.delete(actor.workerId);
+      return null;
+    }
     listen(actor);
     const now = Date.now();
     const where: Record<string | symbol, unknown> = {

@@ -58,6 +58,7 @@ function IssueDialog({
 }) {
   const [name, setName] = React.useState("");
   const [scope, setScope] = React.useState<"all" | "some">("all");
+  const [kind, setKind] = React.useState<"full" | "consult">("full");
   const [projectIds, setProjectIds] = React.useState<string[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
@@ -65,6 +66,7 @@ function IssueDialog({
     if (!open) return;
     setName("");
     setScope("all");
+    setKind("full");
     setProjectIds([]);
     setError(null);
   }, [open]);
@@ -76,10 +78,10 @@ function IssueDialog({
     setError(null);
     try {
       const r = await gql<{ issueWorkerKey: IssuedKey }>(
-        `mutation G1IssueKey($name: String!, $allowedProjectIds: [ID!]) {
-          issueWorkerKey(name: $name, allowedProjectIds: $allowedProjectIds) { key header mcpUrl worker { ${WORKER_FIELDS} } }
+        `mutation G1IssueKey($name: String!, $allowedProjectIds: [ID!], $scope: String) {
+          issueWorkerKey(name: $name, allowedProjectIds: $allowedProjectIds, scope: $scope) { key header mcpUrl worker { ${WORKER_FIELDS} } }
         }`,
-        { name: name.trim(), allowedProjectIds: scope === "all" ? [] : projectIds },
+        { name: name.trim(), allowedProjectIds: scope === "all" ? [] : projectIds, scope: kind === "consult" ? "consult" : null },
       );
       onIssued(r.issueWorkerKey);
       onOpenChange(false);
@@ -101,6 +103,22 @@ function IssueDialog({
           <Field label="Имя" htmlFor="agent-name" hint="По раннеру — проекту или папке, которая берёт задания: smm-content, «smm-content — ноутбук Анны». Не по харнессу: Claude Code или Codex раннер может сменить.">
             <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} required autoFocus aria-invalid={badField === "name" || undefined} />
           </Field>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">Что может агент</legend>
+            <RadioGroup value={kind} onValueChange={(v) => setKind(v as "full" | "consult")}>
+              <label htmlFor="kind-full" className="flex items-start gap-2 text-sm">
+                <RadioGroupItem id="kind-full" value="full" className="mt-0.5" />
+                <span>Берёт задания: готовит и публикует посты</span>
+              </label>
+              <label htmlFor="kind-consult" className="flex items-start gap-2 text-sm">
+                <RadioGroupItem id="kind-consult" value="consult" className="mt-0.5" />
+                <span>
+                  Только беседы: читает проект и отвечает ChatGPT в «Беседах»
+                  <span className="block text-xs text-muted-foreground">Ничего не меняет и задания не берёт. Для раннера бесед devtools/consultRunner.ts.</span>
+                </span>
+              </label>
+            </RadioGroup>
+          </fieldset>
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Доступные проекты</legend>
             <RadioGroup value={scope} onValueChange={(v) => setScope(v as "all" | "some")}>
@@ -162,6 +180,13 @@ function KeyDialog({ issued, onClose }: { issued: IssuedKey | null; onClose: () 
             <CopyField id="issued-key" label="Ключ" value={issued.key} />
             <CopyField id="issued-header" label="Заголовок запроса" value={issued.header} />
             <CopyField id="issued-mcp" label="Адрес MCP" value={mcpUrl} />
+            {issued.worker.scope === "consult" && (
+              <CopyField
+                id="issued-runner"
+                label="Запуск раннера бесед (из папки OpenPost, CONSULT_WORKDIR — папка проекта)"
+                value={`OPENPOST_URL=${mcpUrl.replace(/\/agent\/mcp$/, "")} OPENPOST_KEY=${issued.key} CONSULT_WORKDIR=/путь/к/проекту npx tsx devtools/consultRunner.ts`}
+              />
+            )}
             <p className="text-xs text-muted-foreground">Ключ передаётся только в заголовке Authorization, не в адресе.</p>
           </div>
         )}
@@ -298,6 +323,11 @@ export default function AgentsPage(props: V2ServerProps) {
                     <td className="px-3 py-3">
                       <div className="font-medium text-foreground">{w.name}</div>
                       <div className="font-mono text-xs text-muted-foreground">{w.keyPrefix}…</div>
+                      {w.scope === "consult" && (
+                        <div className="mt-1 text-xs text-muted-foreground" title="Читает проект и отвечает ChatGPT в «Беседах»; ничего не меняет">
+                          только беседы
+                        </div>
+                      )}
                     </td>
                     <td className="max-w-[16rem] px-3 py-3">
                       <RunnerCell worker={w} />

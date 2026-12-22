@@ -1,4 +1,5 @@
 import { variantFormatsOf } from "../../services/formats.js";
+import { AGENT_MCP_PATH } from "../../chatgpt/agentRouter.js";
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
@@ -284,8 +285,10 @@ async function loadWorker(actor: UserActor, workerId: string): Promise<AgentWork
 
 export const MCP_URL = "/mcp";
 
+/** A conversations-only key talks standard MCP (the conversation runner, devtools/consultRunner.ts); the rest — /mcp. */
 function issued(row: AgentWorkerModel, key: string) {
-  return { worker: workerDTO(row), key, header: `Authorization: Bearer ${key}`, mcpUrl: MCP_URL };
+  const mcpUrl = row.scope === "consult" ? AGENT_MCP_PATH : MCP_URL;
+  return { worker: workerDTO(row), key, header: `Authorization: Bearer ${key}`, mcpUrl };
 }
 
 // ---- resolvers -----------------------------------------------------------------------------

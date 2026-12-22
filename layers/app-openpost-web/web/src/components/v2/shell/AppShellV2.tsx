@@ -17,6 +17,7 @@ import {
   Store,
   Puzzle,
   NotebookPen,
+  MessagesSquare,
   Tags,
   Smartphone,
   Sparkles,
@@ -137,6 +138,7 @@ export const SHELL_MENU: MenuItem[] = [
   { section: "topics", label: "Темы", icon: Tags },
   { section: "chunks", label: "Чанки", icon: Puzzle },
   { section: "notes", label: "Заметки", icon: NotebookPen },
+  { section: "consult", label: "Беседы", icon: MessagesSquare },
   { section: "agents", label: "Агенты", icon: Bot },
   { section: "settings", label: "Настройки", icon: Settings },
 ];

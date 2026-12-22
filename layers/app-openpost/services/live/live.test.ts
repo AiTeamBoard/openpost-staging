@@ -4,6 +4,8 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestDb } from "../../test/db.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
+import { ConsultThreadModel } from "../../models/Consult.js";
+import { ProjectNoteModel } from "../../models/ProjectNote.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { createLiveRouter, LIVE_PATH, LIVE_STATUS_PATH } from "../../routes/live.js";
 import { createProjectAccess } from "../workflow/access.js";
@@ -52,6 +54,31 @@ describe("live model hooks", () => {
     await PublicationModel.update({ name: "Bye" } as never, { where: { id: pub.id } });
     await settle();
     expect(batches).toEqual([{ entities: ["publication"], projectIds: [String(project.id)] }]);
+  });
+
+  it("a conversation and a note reach their project's tabs; a conversation heartbeat is throttled", async () => {
+    const owner = await db.fixtures.user();
+    const project = await db.fixtures.project(owner);
+    await settle();
+    batches = [];
+    await ProjectNoteModel.create({ projectId: project.id, path: "chatgpt/plan.md", currentNumber: 1, size: 1 } as never);
+    await settle();
+    expect(batches.flatMap((b) => b.entities)).toContain("note");
+    expect(batches.flatMap((b) => b.projectIds)).toEqual([String(project.id)]);
+
+    const thread = await ConsultThreadModel.create({ projectId: project.id, title: "q", lastActivityAt: new Date() } as never);
+    await settle();
+    batches = [];
+    await thread.update({ lastSeq: 1, lastFrom: "chatgpt", lastActivityAt: new Date() });
+    await settle();
+    expect(batches).toEqual([{ entities: ["consult"], projectIds: [String(project.id)] }]);
+
+    batches = [];
+    clock += 60_000;
+    await thread.update({ leaseUntil: new Date(Date.now() + 1000) });
+    await thread.update({ leaseUntil: new Date(Date.now() + 2000) });
+    await settle();
+    expect(batches.flatMap((b) => b.entities)).toEqual(["consult"]);
   });
 
   it("waits for commit and drops rolled-back writes", async () => {

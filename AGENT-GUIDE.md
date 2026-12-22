@@ -233,6 +233,28 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 `openpost.projects.snapshot { id }` — что происходит в проекте одним вызовом: посты по статусам, что выйдет дальше, что
 ждёт проверки, ошибки публикации, открытые и упавшие задания, вопросы агентов человеку, кто из агентов в сети, последние заметки.
 
+### 5.4c. Беседы: ChatGPT спрашивает агента проекта
+
+`openpost.consult.*` — беседы ChatGPT с агентом, который видит папку проекта. Это **не задания**: агент бесед только
+читает (файлы проекта и OpenPost) и отвечает текстом. Менять файлы, контент, задания и настройки в беседе нельзя —
+изменения делаются через OpenPost или задание, с согласия человека. Правило (`rules`) приходит с каждым вопросом.
+
+- Спрашивает: ChatGPT (`openpost.consult.ask { projectId, message, threadId? }`, `consult.get { threadId, afterSeq }` ждёт
+  ответ до 50 с, `consult.list`, `consult.close`). Человек пишет в беседу из раздела «Беседы» (`/project/<id>/consult?thread=<id>`).
+- Отвечает: раннер бесед `devtools/consultRunner.ts` с ключом **«только беседы»** (`scope: "consult"`: «Агенты» → «Новый
+  агент» → «Только беседы», или `openpost.workers.issueKey { name, scope: "consult" }`). Такой ключ видит только чтение и
+  `consult.*`; задания он не берёт. Раннер ходит в стандартный MCP `POST /agent/mcp` (JSON-RPC, ключ в заголовке
+  `Authorization`), держит тёплую сессию Claude Code на беседу (`--resume` после перезапуска) и даёт Claude только
+  Read / Grep / Glob и чтение OpenPost.
+- Цикл раннера: `openpost.consult.next { waitSeconds }` (long poll; пока раннер ждёт, он «на связи» для ChatGPT) → ответ
+  → `openpost.consult.reply { threadId, text, upToSeq, sessionId }` (`upToSeq` из `next`: вопрос, пришедший во время
+  ответа, останется за агентом); на долгом ответе — `openpost.consult.heartbeat { threadId }` раз в минуту (аренда 5 мин).
+- Запуск: `OPENPOST_URL=https://… OPENPOST_KEY=opw_… CONSULT_WORKDIR=/путь/к/проекту npx tsx devtools/consultRunner.ts`.
+  Ещё: `CONSULT_PROJECT_ID` (только этот проект), `CONSULT_NOTES_DIR` (копия заметок проекта в папку, только
+  OpenPost → папка), `CONSULT_MODEL`, `CONSULT_CONCURRENCY` (2), `CONSULT_IDLE_MINUTES` (10), `CONSULT_TURN_MINUTES` (10).
+- Лимиты: вопрос 4000 символов, ответ 20 000, 3 открытые беседы на одно подключение ChatGPT, 200 сообщений в беседе;
+  беседа без движения 24 часа закрывается.
+
 ### 5.5. Медиа (картинки, видео, скриншоты)
 
 Байты файла не передаются ни в JSON, ни через MCP:

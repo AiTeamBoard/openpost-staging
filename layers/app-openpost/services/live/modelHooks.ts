@@ -4,10 +4,12 @@ import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
 import { AgentTaskQuestionModel } from "../../models/AgentTaskQuestion.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
+import { ConsultThreadModel } from "../../models/Consult.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { ProjectModel } from "../../models/Project.js";
+import { ProjectNoteModel } from "../../models/ProjectNote.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { RubricModel } from "../../models/Rubric.js";
@@ -27,7 +29,18 @@ import { liveBus, type LiveBus, type LiveEntity } from "./bus.js";
 type AnyModel = any;
 type Attrs = Record<string, unknown>;
 
-const NOISY_FIELDS = new Set(["lastSeenAt", "heartbeatAt", "lockedUntil", "updatedAt", "last_seen_at", "heartbeat_at", "locked_until", "updated_at"]);
+const NOISY_FIELDS = new Set([
+  "lastSeenAt",
+  "heartbeatAt",
+  "lockedUntil",
+  "leaseUntil",
+  "updatedAt",
+  "last_seen_at",
+  "heartbeat_at",
+  "locked_until",
+  "lease_until",
+  "updated_at",
+]);
 const NOISY_THROTTLE_MS = 30_000;
 
 interface Target {
@@ -53,6 +66,10 @@ function targets(): Target[] {
     { model: AgentTaskQuestionModel, entity: "task" },
     { model: ContentPlanModel, entity: "plan" },
     { model: AgentWorkerModel, entity: "worker" },
+    // a new message always moves its thread (lastSeq), so the thread alone is enough
+    { model: ConsultThreadModel, entity: "consult" },
+    // every write moves the note to its new version
+    { model: ProjectNoteModel, entity: "note" },
   ];
 }
 

@@ -59,8 +59,11 @@ describe("GraphQL v2: «Беседы» and the consult key", () => {
   });
 
   it("issueWorkerKey with scope consult makes a conversation runner's key", async () => {
-    const data = await ok(owner, `mutation { issueWorkerKey(name: "Раннер бесед", scope: "consult") { key worker { name scope } } }`);
+    const data = await ok(owner, `mutation { issueWorkerKey(name: "Раннер бесед", scope: "consult") { key mcpUrl worker { name scope } } }`);
     expect(data.issueWorkerKey.worker).toEqual({ name: "Раннер бесед", scope: "consult" });
+    expect(data.issueWorkerKey.mcpUrl).toBe("/agent/mcp");
+    const full = await ok(owner, `mutation { issueWorkerKey(name: "Исполнитель") { mcpUrl worker { scope } } }`);
+    expect(full.issueWorkerKey).toEqual({ mcpUrl: "/mcp", worker: { scope: null } });
     expect((await run(owner, `mutation { issueWorkerKey(name: "x", scope: "root") { key } }`)).errors?.[0]?.extensions?.code).toBe("VALIDATION");
   });
 
