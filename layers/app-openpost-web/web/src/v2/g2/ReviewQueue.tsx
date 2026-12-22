@@ -521,8 +521,8 @@ function QuickReview({
         <FormatBadge network={network} format={v.format} />
         <span className="truncate text-muted-foreground">· {row.group.publication.name}</span>
         <span className="ml-auto text-xs text-muted-foreground">{position}</span>
-        <a href={editorHref(projectId, v)} className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300 hover:underline">
-          Открыть в редакторе <ExternalLink className="h-3 w-3" aria-hidden />
+        <a href={editorHref(projectId, v)} className="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2 text-xs font-medium hover:bg-accent">
+          Редактировать <ExternalLink className="h-3 w-3" aria-hidden />
         </a>
       </div>
       {outdated && <OutdatedLink href={routes.history(projectId, v.publicationId, v.id)} number={v.currentRevisionNumber} />}
@@ -537,9 +537,8 @@ function QuickReview({
             reload={loadFull}
             header={tabs}
             compact
+            readOnly
             focusMediaId={focusMediaId}
-            onSendEdits={(comment, allPlatforms) => decide(() => mutations.requestChanges(v.id, comment, undefined, allPlatforms), `${name}: правки отправлены агенту`)}
-            sendDisabledReason={v.status === "pending_review" ? null : "Отправить правки можно, когда вариант на согласовании."}
           />
         ) : fullError ? (
           <ErrorState message={fullError} onRetry={() => void loadFull()} />

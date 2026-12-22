@@ -27,7 +27,7 @@ import {
   type VideoNoteProps,
 } from "../api";
 import { EmptyState, NativeSelect } from "../ui";
-import { DEFAULT_PROPS, NotesPanel, noteSummary, type NoteDraft } from "./NotesPanel";
+import { DEFAULT_PROPS, KIND_META, NotesPanel, noteSummary, type NoteDraft } from "./NotesPanel";
 import { Player, type Overlay } from "./Player";
 import { fieldBox, fieldNote, platformChecks, VIDEO_PLATFORMS } from "./platform";
 import { clamp, formatTime } from "./time";
@@ -47,6 +47,8 @@ export interface VideoReviewProps {
   header?: React.ReactNode;
   /** Inside the approval queue: smaller player, terser controls, so the decision bar stays in view. */
   compact?: boolean;
+  /** Looking, not editing (approval, preview): no edits panel, no span selection, no notes. The editor is the other screen. */
+  readOnly?: boolean;
   /** Open this video (its revision) — the «Правки» button on a preview. */
   focusMediaId?: string | null;
   /** «Отправить правки агенту» (= На доработку with the open edits); absent → the button is hidden. */
@@ -76,6 +78,7 @@ export function VideoReview({
   reload,
   header,
   compact = false,
+  readOnly = false,
   focusMediaId,
   onSendEdits,
   sendDisabledReason,
@@ -152,7 +155,7 @@ export function VideoReview({
   const platform = VIDEO_PLATFORMS[network];
   const fieldRule = variant.account?.safeFields?.find((f) => f.format === variant.format) ?? null;
   const field = fieldRule ? fieldBox(fieldRule.shape, av?.width ?? 1080, av?.height ?? 1920) : null;
-  const canEdit = !!viewRev && viewRev.id === currentId && REVIEWABLE.has(variant.status);
+  const canEdit = !readOnly && !!viewRev && viewRev.id === currentId && REVIEWABLE.has(variant.status);
   const readOnlyReason = !viewRev
     ? null
     : viewRev.id !== currentId
@@ -398,7 +401,7 @@ export function VideoReview({
       const d = duration || t + 3;
       const start = selection ? selection.start : Math.round(t * 10) / 10;
       const end = selection ? selection.end : kind === "text" || kind === "image" ? Math.min(d, Math.round((t + 3) * 10) / 10) : null;
-      setDraft({ id: null, kind, startSec: start, endSec: end, text: "", assetMediaId: null, asset: null, props: DEFAULT_PROPS[kind], shared: true });
+      setDraft({ id: null, kind, startSec: start, endSec: end, text: "", assetMediaId: null, asset: null, props: DEFAULT_PROPS[kind], shared: false });
       setSelectedId(null);
     },
     [canEdit, video, selection, duration],
@@ -656,8 +659,8 @@ export function VideoReview({
       </div>
 
       <div className="flex min-h-0 flex-col gap-3 lg:flex-row lg:gap-0">
-        {/* edits: on the left, the width is dragged by the handle */}
-        <div className="min-w-0 lg:w-[var(--panel-w)] lg:shrink-0" style={panelStyle}>
+        {/* edits: on the left, the width is dragged by the handle; not in the approval view */}
+        {!readOnly && <div className="min-w-0 lg:w-[var(--panel-w)] lg:shrink-0" style={panelStyle}>
             <NotesPanel
               notes={notes}
               projectId={projectId}
@@ -681,8 +684,8 @@ export function VideoReview({
               peers={variant.videoPeers ?? []}
               {...panelHandlers}
             />
-        </div>
-        <PanelResizer width={panelWidth} onChange={setPanelWidth} />
+        </div>}
+        {!readOnly && <PanelResizer width={panelWidth} onChange={setPanelWidth} />}
 
         {/* player column */}
         <div ref={stageRef} className={cn("flex min-w-0 flex-1 flex-col gap-2", fullscreen && "bg-black p-2")}>
@@ -907,14 +910,29 @@ export function VideoReview({
         edit={viewRev.video ?? null}
         notes={timelineNotes}
         selection={selection}
-        onSelection={setSelection}
+        onSelection={readOnly ? () => undefined : setSelection}
+        selectionActions={
+          canEdit ? (
+            <>
+              {(["comment", "text", "image", "audio", "chunk"] as VideoNoteKind[]).map((k) => {
+                const M = KIND_META[k];
+                return (
+                  <Button key={k} type="button" variant="outline" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => startNote(k)}>
+                    <M.icon className={cn("h-3 w-3", M.tone)} aria-hidden />
+                    {M.label}
+                  </Button>
+                );
+              })}
+            </>
+          ) : undefined
+        }
         onSelectNote={(key) => (key === "draft" ? undefined : setSelectedId(key))}
         onNoteTime={onNoteTime}
         onSceneNote={
           canEdit
             ? (s, label) => {
                 pause();
-                setDraft({ id: null, kind: "comment", startSec: s.start, endSec: s.end, text: `Сцена «${label}»: `, assetMediaId: null, asset: null, props: {}, shared: true });
+                setDraft({ id: null, kind: "comment", startSec: s.start, endSec: s.end, text: `Сцена «${label}»: `, assetMediaId: null, asset: null, props: {}, shared: false });
               }
             : undefined
         }

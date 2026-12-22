@@ -45,6 +45,8 @@ export interface TimelineProps {
   notes: TimelineNote[];
   selection: Selection | null;
   onSelection: (s: Selection | null) => void;
+  /** Buttons for the selected span, shown right above the timeline (the editor's «Замечание», «Текст», …). */
+  selectionActions?: React.ReactNode;
   onSelectNote: (key: string) => void;
   /** Note moved / resized on the timeline (commit). */
   onNoteTime: (key: string, start: number, end: number | null) => void;
@@ -88,6 +90,7 @@ export function Timeline({
   notes,
   selection,
   onSelection,
+  selectionActions,
   onSelectNote,
   onNoteTime,
   onSceneNote,
@@ -394,6 +397,7 @@ export function Timeline({
             Отрезок {formatTime(selection.start)}–{formatTime(selection.end)}
           </span>
         )}
+        {selection && selectionActions && <div className="flex flex-wrap items-center gap-1" data-testid="selection-actions">{selectionActions}</div>}
         <div className="ml-auto flex items-center gap-1">
           <Button type="button" variant="ghost" size="icon" className="h-6 w-6" onClick={() => zoomTo(zoom / 1.5)} disabled={zoom <= 1} aria-label="Уменьшить масштаб">
             <Minus className="h-3.5 w-3.5" />
