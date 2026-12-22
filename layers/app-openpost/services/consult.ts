@@ -1,4 +1,4 @@
-import { Op, Sequelize, UniqueConstraintError, type Transaction } from "sequelize";
+import { Op, Sequelize, UniqueConstraintError } from "sequelize";
 import { AgentWorkerModel } from "../models/AgentWorker.js";
 import { ConsultMessageModel, ConsultThreadModel, type ConsultFrom } from "../models/Consult.js";
 import { ProjectModel } from "../models/Project.js";
@@ -178,37 +178,44 @@ async function authorName(actor: Actor): Promise<string | null> {
   return "system";
 }
 
-/** Appends a message; the thread's lastSeq / lastFrom / activity move with it. */
+/**
+ * Appends a message; the thread's lastSeq / lastFrom / activity move with it. One transaction, the thread first and the
+ * message last: whoever sees the message (waitForAnswer) then reads the thread already moved — never an answer next to
+ * a stale «thinking».
+ */
 async function append(
   thread: ConsultThreadModel,
   from: ConsultFrom,
   actor: Actor,
   text: string,
   extra: Partial<Pick<ConsultThreadModel, "leaseUntil" | "runnerSessionId" | "answeredSeq">> = {},
-  transaction?: Transaction,
 ): Promise<ConsultMessageModel> {
   if (thread.lastSeq >= CONSULT_LIMITS.maxMessages) {
     throw new WorkflowError("CONFLICT", `The conversation has ${CONSULT_LIMITS.maxMessages} messages: close it and start a new one`);
   }
   const seq = thread.lastSeq + 1;
   const now = new Date();
+  const name = await authorName(actor);
   try {
-    const message = await ConsultMessageModel.create(
-      {
-        threadId: thread.id,
-        seq,
-        from,
-        text,
-        authorWorkerId: actor.type === "agent" ? actor.workerId : null,
-        authorUserId: actor.type === "user" ? actor.userId : null,
-        authorName: await authorName(actor),
-      } as never,
-      { transaction },
-    );
-    const asker = from === "worker" ? {} : { lastAskerSeq: seq };
-    await thread.update({ lastSeq: seq, lastFrom: from, lastActivityAt: now, ...asker, ...extra }, { transaction });
-    return message;
+    return await ConsultThreadModel.sequelize!.transaction(async (transaction) => {
+      const asker = from === "worker" ? {} : { lastAskerSeq: seq };
+      await thread.update({ lastSeq: seq, lastFrom: from, lastActivityAt: now, ...asker, ...extra }, { transaction });
+      return ConsultMessageModel.create(
+        {
+          threadId: thread.id,
+          seq,
+          from,
+          text,
+          authorWorkerId: actor.type === "agent" ? actor.workerId : null,
+          authorUserId: actor.type === "user" ? actor.userId : null,
+          authorName: name,
+        } as never,
+        { transaction },
+      );
+    });
   } catch (error) {
+    // Someone appended the same seq meanwhile: the transaction rolled our thread update back; the instance is stale.
+    await thread.reload().catch(() => undefined);
     if (error instanceof UniqueConstraintError) throw new WorkflowError("CONFLICT", "Someone wrote to the conversation at the same time: try again");
     throw error;
   }
@@ -245,18 +252,22 @@ const answeredAfter = async (threadId: string, afterSeq: number) =>
   (await ConsultMessageModel.count({ where: { threadId, from: "worker", seq: { [Op.gt]: afterSeq } } })) > 0;
 
 /**
- * Waits until the agent wrote after `afterSeq`, or nothing is owed, or the thread closed, or time is up — and stops at
- * once when no agent would answer (nobody holds the thread, nobody listens).
+ * Waits until the agent wrote after `afterSeq`, or the thread closed, or time is up — and stops at once when no agent
+ * would answer (nobody holds the thread, nobody listens). Nothing owed from the start (asked again after the answer) —
+ * no wait. During the wait only the agent's message counts: it is written last (append), so the thread read after it
+ * is already up to date.
  */
 async function waitForAnswer(threadId: string, afterSeq: number, waitSeconds: number): Promise<ConsultThreadModel> {
   const until = Date.now() + waitSeconds * 1000;
   let row = (await ConsultThreadModel.findByPk(threadId))!;
-  while (Date.now() < until && row.status === "open" && owesAnswer(row) && !(await answeredAfter(threadId, afterSeq))) {
+  if (!owesAnswer(row)) return row;
+  while (Date.now() < until && row.status === "open" && !(await answeredAfter(threadId, afterSeq))) {
     if (!leased(row) && !(await listenersFor(row.projectId)).length) break;
     await sleep(Math.min(pollMs, Math.max(20, until - Date.now())));
     row = (await ConsultThreadModel.findByPk(threadId))!;
   }
-  return row;
+  // The row above may predate the answer that ended the wait (two reads, two moments): read it again, after the message.
+  return (await ConsultThreadModel.findByPk(threadId))!;
 }
 
 // ---- the asker's side (ChatGPT, a person) -------------------------------------------------------

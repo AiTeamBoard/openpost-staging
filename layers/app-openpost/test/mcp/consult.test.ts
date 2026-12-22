@@ -3,7 +3,7 @@ import type { IMcpCaller, McpServer } from "@nodeknit/app-mcp";
 import { callerOfAgent } from "../../mcp/access.js";
 import { OPENPOST_MCP_TOOLS } from "../../mcp/index.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
-import { ConsultThreadModel } from "../../models/Consult.js";
+import { ConsultMessageModel, ConsultThreadModel } from "../../models/Consult.js";
 import { CONSULT_LIMITS, CONSULT_RULES, postHumanMessage, resetConsultListeners, setConsultPollMs } from "../../services/consult.js";
 import { resetServices } from "../../services/registry.js";
 import { createTestDb } from "../db.js";
@@ -140,6 +140,28 @@ describe("consult: ChatGPT talks to the project's agent", () => {
     expect(asked.thread.state).toBe("answered");
     expect(asked.replies.map((r) => r.text)).toEqual(["Два."]);
   });
+
+  it("the asker never gets an answer next to a stale state, however the reply's writes interleave", async () => {
+    // Hold the agent's message before and after its insert: both windows a waiting asker could fall into.
+    const hold = async (row: { from?: string }) => {
+      if (row.from === "worker") await new Promise((r) => setTimeout(r, 300));
+    };
+    ConsultMessageModel.addHook("beforeCreate", "test-hold", hold);
+    ConsultMessageModel.addHook("afterCreate", "test-hold", hold);
+    try {
+      await call(server, runner, "openpost.consult.next", {});
+      const asking = call(server, chatgpt, "openpost.consult.ask", { projectId: project, message: "Что выйдет завтра?", waitSeconds: 10 }) as Promise<Ask>;
+      let next: Next = null;
+      for (let i = 0; i < 50 && !next; i += 1) next = (await call(server, runner, "openpost.consult.next", { waitSeconds: 1 })) as Next;
+      await call(server, runner, "openpost.consult.reply", { threadId: next!.thread.id, text: "Пост про зерно." });
+      const asked = await asking;
+      expect(asked.replies.map((r) => r.text)).toEqual(["Пост про зерно."]);
+      expect(asked.thread.state).toBe("answered");
+    } finally {
+      ConsultMessageModel.removeHook("beforeCreate", "test-hold");
+      ConsultMessageModel.removeHook("afterCreate", "test-hold");
+    }
+  }, 20_000);
 
   it("the thread sticks to its agent while it is online; another takes it once that one is gone", async () => {
     const asked = (await call(server, chatgpt, "openpost.consult.ask", { projectId: project, message: "Привет", waitSeconds: 0 })) as Ask;
