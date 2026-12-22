@@ -46,9 +46,22 @@ export class ConsultThreadModel extends Model {
   @Column({ type: DataType.INTEGER, allowNull: false, field: "last_seq" })
   declare lastSeq: number;
 
-  /** Who wrote last: chatgpt / human → the agent owes an answer. */
+  /** Who wrote last. */
   @Column({ type: DataType.STRING(16), allowNull: true, field: "last_from" })
   declare lastFrom: ConsultFrom | null;
+
+  /** seq of the last message from ChatGPT or a person. */
+  @Default(0)
+  @Column({ type: DataType.INTEGER, allowNull: false, field: "last_asker_seq" })
+  declare lastAskerSeq: number;
+
+  /**
+   * The agent's answers cover the asker's messages up to this seq. lastAskerSeq > answeredSeq → the agent owes an answer
+   * (a question that came while the agent was answering the previous one stays owed).
+   */
+  @Default(0)
+  @Column({ type: DataType.INTEGER, allowNull: false, field: "answered_seq" })
+  declare answeredSeq: number;
 
   /** The answering agent holds the thread until then (consult.next → consult.reply). */
   @Column({ type: DataType.DATE, allowNull: true, field: "lease_until" })

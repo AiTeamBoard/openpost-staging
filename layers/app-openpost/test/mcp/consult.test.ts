@@ -173,6 +173,26 @@ describe("consult: ChatGPT talks to the project's agent", () => {
     expect(next!.pending).toEqual([expect.objectContaining({ from: "human", text: "Уточню: речь про Telegram" })]);
   });
 
+  it("a question that comes while the agent answers stays owed; heartbeat keeps the thread", async () => {
+    const asked = (await call(server, chatgpt, "openpost.consult.ask", { projectId: project, message: "Первый", waitSeconds: 0 })) as Ask;
+    const first = (await call(server, runner, "openpost.consult.next", {})) as Next & { upToSeq: number };
+    // While it thinks: no other agent and not itself again.
+    expect(await call(server, runner, "openpost.consult.next", {})).toBeNull();
+    resetConsultListeners();
+    expect(await call(server, runner2, "openpost.consult.next", {})).toBeNull();
+    await call(server, runner, "openpost.consult.heartbeat", { threadId: asked.thread.id });
+    expect((await callError(server, runner2, "openpost.consult.heartbeat", { threadId: asked.thread.id })).message).toMatch(/^CONFLICT/);
+
+    await call(server, chatgpt, "openpost.consult.ask", { threadId: asked.thread.id, message: "Второй, пока ты думал", waitSeconds: 0 });
+    await call(server, runner, "openpost.consult.reply", { threadId: asked.thread.id, text: "Ответ на первый", upToSeq: first!.upToSeq });
+    const state = (await call(server, chatgpt, "openpost.consult.get", { threadId: asked.thread.id })) as { thread: Thread };
+    expect(state.thread.state).not.toBe("answered");
+    const again = (await call(server, runner, "openpost.consult.next", {})) as Next;
+    expect(again!.pending.map((m) => m.text)).toEqual(["Второй, пока ты думал"]);
+    await call(server, runner, "openpost.consult.reply", { threadId: asked.thread.id, text: "Ответ на второй" });
+    expect(((await call(server, chatgpt, "openpost.consult.get", { threadId: asked.thread.id })) as { thread: Thread }).thread.state).toBe("answered");
+  });
+
   it("conversations are not tasks", async () => {
     await call(server, chatgpt, "openpost.consult.ask", { projectId: project, message: "Вопрос", waitSeconds: 0 });
     expect(await AgentTaskModel.count({ where: { projectId: project } })).toBe(0);

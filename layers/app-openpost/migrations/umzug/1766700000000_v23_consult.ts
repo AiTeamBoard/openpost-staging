@@ -4,7 +4,8 @@ import { DataTypes } from "sequelize";
  * v23: consult — conversations of an outside agent (ChatGPT) with the project's agent. Not tasks: they never enter the
  * task queue, plans or reports. models/Consult.ts, services/consult.ts.
  * - consult_threads: project_id, opened_by_worker_id (the asking connection), worker_id (the agent answering, sticky),
- *   status open | closed, last_seq, last_from, lease_until, runner_session_id, title
+ *   status open | closed, last_seq, last_from, last_asker_seq / answered_seq (waits for an answer while
+ *   last_asker_seq > answered_seq), lease_until, runner_session_id, title
  * - consult_messages: thread_id, seq, from chatgpt | worker | human, text, author_*
  * - agent_workers.scope: null = a full key; "consult" = reads the project and answers conversations, nothing else
  * Recorded as `app-openpost:v23_consult` — never rename.
@@ -34,6 +35,8 @@ export async function up({ context }: { context: QI }) {
     title: { type: DataTypes.STRING(255), allowNull: true },
     last_seq: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     last_from: { type: DataTypes.STRING(16), allowNull: true },
+    last_asker_seq: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    answered_seq: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     lease_until: { type: DataTypes.DATE, allowNull: true },
     runner_session_id: { type: DataTypes.STRING(255), allowNull: true },
     last_activity_at: { type: DataTypes.DATE, allowNull: false },
@@ -42,7 +45,7 @@ export async function up({ context }: { context: QI }) {
     updated_at: { type: DataTypes.DATE, allowNull: false },
   });
   await context.addIndex("consult_threads", ["project_id", "status"]);
-  await context.addIndex("consult_threads", ["status", "last_from"]);
+  await context.addIndex("consult_threads", ["status", "last_activity_at"]);
   await context.createTable("consult_messages", {
     id: { type: DataTypes.UUID, primaryKey: true, allowNull: false },
     thread_id: {

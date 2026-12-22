@@ -1,4 +1,4 @@
-import { Op, UniqueConstraintError, type Transaction } from "sequelize";
+import { Op, Sequelize, UniqueConstraintError, type Transaction } from "sequelize";
 import { AgentWorkerModel } from "../models/AgentWorker.js";
 import { ConsultMessageModel, ConsultThreadModel, type ConsultFrom } from "../models/Consult.js";
 import { ProjectModel } from "../models/Project.js";
@@ -110,10 +110,14 @@ export function threadUrl(row: Pick<ConsultThreadModel, "id" | "projectId">): st
   return `${publicUrl()}/project/${row.projectId}/consult?thread=${row.id}`;
 }
 
+/** The agent owes an answer to a message of ChatGPT or a person. */
+export const owesAnswer = (row: Pick<ConsultThreadModel, "lastAskerSeq" | "answeredSeq">) => row.lastAskerSeq > row.answeredSeq;
+const leased = (row: Pick<ConsultThreadModel, "leaseUntil">, now = Date.now()) => Boolean(row.leaseUntil && new Date(row.leaseUntil).getTime() > now);
+
 function stateOf(row: ConsultThreadModel, listeners: string[]): ConsultState {
   if (row.status === "closed") return "closed";
-  if (row.lastFrom === "worker" || row.lastFrom === null) return "answered";
-  if (row.leaseUntil && new Date(row.leaseUntil).getTime() > Date.now()) return "thinking";
+  if (!owesAnswer(row)) return "answered";
+  if (leased(row)) return "thinking";
   return listeners.length ? "waiting" : "worker_offline";
 }
 
@@ -180,7 +184,7 @@ async function append(
   from: ConsultFrom,
   actor: Actor,
   text: string,
-  extra: Partial<Pick<ConsultThreadModel, "leaseUntil" | "runnerSessionId">> = {},
+  extra: Partial<Pick<ConsultThreadModel, "leaseUntil" | "runnerSessionId" | "answeredSeq">> = {},
   transaction?: Transaction,
 ): Promise<ConsultMessageModel> {
   if (thread.lastSeq >= CONSULT_LIMITS.maxMessages) {
@@ -201,7 +205,8 @@ async function append(
       } as never,
       { transaction },
     );
-    await thread.update({ lastSeq: seq, lastFrom: from, lastActivityAt: now, ...extra }, { transaction });
+    const asker = from === "worker" ? {} : { lastAskerSeq: seq };
+    await thread.update({ lastSeq: seq, lastFrom: from, lastActivityAt: now, ...asker, ...extra }, { transaction });
     return message;
   } catch (error) {
     if (error instanceof UniqueConstraintError) throw new WorkflowError("CONFLICT", "Someone wrote to the conversation at the same time: try again");
@@ -236,15 +241,18 @@ async function messagesAfter(threadId: string, afterSeq: number): Promise<Consul
   return ConsultMessageModel.findAll({ where: { threadId, seq: { [Op.gt]: afterSeq } }, order: [["seq", "ASC"]] });
 }
 
-/** Waits until somebody other than the asker wrote after `afterSeq`, or the thread closed, or time is up. */
+const answeredAfter = async (threadId: string, afterSeq: number) =>
+  (await ConsultMessageModel.count({ where: { threadId, from: "worker", seq: { [Op.gt]: afterSeq } } })) > 0;
+
+/**
+ * Waits until the agent wrote after `afterSeq`, or nothing is owed, or the thread closed, or time is up — and stops at
+ * once when no agent would answer (nobody holds the thread, nobody listens).
+ */
 async function waitForAnswer(threadId: string, afterSeq: number, waitSeconds: number): Promise<ConsultThreadModel> {
   const until = Date.now() + waitSeconds * 1000;
   let row = (await ConsultThreadModel.findByPk(threadId))!;
-  while (Date.now() < until && row.status === "open" && !(row.lastFrom === "worker" && row.lastSeq > afterSeq)) {
-    // Nobody to answer: don't keep ChatGPT waiting.
-    if (row.lastFrom !== "worker" && !(row.leaseUntil && new Date(row.leaseUntil).getTime() > Date.now())) {
-      if (!(await listenersFor(row.projectId)).length) break;
-    }
+  while (Date.now() < until && row.status === "open" && owesAnswer(row) && !(await answeredAfter(threadId, afterSeq))) {
+    if (!leased(row) && !(await listenersFor(row.projectId)).length) break;
     await sleep(Math.min(pollMs, Math.max(20, until - Date.now())));
     row = (await ConsultThreadModel.findByPk(threadId))!;
   }
@@ -337,11 +345,13 @@ export async function postHumanMessage(actor: UserActor, threadId: string, value
 
 // ---- the answering agent's side ---------------------------------------------------------------
 
-/** May this agent take the thread now? Its own (sticky) thread, a free one, or one whose agent went away. */
+/**
+ * May this agent take the thread now? Not while someone (itself included) is answering it; then its own (sticky)
+ * thread, a free one, or one whose agent went away.
+ */
 function canTake(row: ConsultThreadModel, workerId: string, now: number): boolean {
-  if (!row.workerId || row.workerId === workerId) return true;
-  const leased = row.leaseUntil && new Date(row.leaseUntil).getTime() > now;
-  return !leased && !isListening(row.workerId);
+  if (leased(row, now)) return false;
+  return !row.workerId || row.workerId === workerId || !isListening(row.workerId);
 }
 
 /**
@@ -358,7 +368,10 @@ export async function nextConsult(actor: Actor, opts: { waitSeconds?: unknown; p
   for (;;) {
     listen(actor);
     const now = Date.now();
-    const where: Record<string | symbol, unknown> = { status: "open", lastFrom: { [Op.in]: ["chatgpt", "human"] } };
+    const where: Record<string | symbol, unknown> = {
+      status: "open",
+      [Op.and]: [Sequelize.where(Sequelize.col("last_asker_seq"), Op.gt, Sequelize.col("answered_seq"))],
+    };
     if (scope !== null) where.projectId = { [Op.in]: scope.length ? scope : ["00000000-0000-0000-0000-000000000000"] };
     const candidates = await ConsultThreadModel.findAll({ where, order: [["lastActivityAt", "ASC"]], limit: 20 });
     // Its own threads first: the same session keeps the context.
@@ -371,7 +384,7 @@ export async function nextConsult(actor: Actor, opts: { waitSeconds?: unknown; p
           where: {
             id: row.id,
             status: "open",
-            [Op.or]: [{ leaseUntil: null }, { leaseUntil: { [Op.lt]: new Date(now) } }, { workerId: actor.workerId }],
+            [Op.or]: [{ leaseUntil: null }, { leaseUntil: { [Op.lt]: new Date(now) } }],
           },
         },
       );
@@ -379,15 +392,16 @@ export async function nextConsult(actor: Actor, opts: { waitSeconds?: unknown; p
       const thread = (await ConsultThreadModel.findByPk(row.id))!;
       const project = await ProjectModel.findByPk(thread.projectId, { attributes: ["id", "name"] });
       const messages = await ConsultMessageModel.findAll({ where: { threadId: thread.id }, order: [["seq", "ASC"]] });
-      const lastAnswer = [...messages].reverse().find((m) => m.from === "worker")?.seq ?? 0;
       return {
         thread: await threadDTO(thread),
         project: project ? { id: String(project.id), name: project.name } : null,
         sessionId: thread.runnerSessionId ?? null,
         leaseUntil: thread.leaseUntil ? new Date(thread.leaseUntil).toISOString() : null,
         rules: CONSULT_RULES,
+        /** Pass it back to consult.reply: your answer covers the messages up to here. */
+        upToSeq: thread.lastAskerSeq,
         messages: messages.map(messageDTO),
-        pending: messages.filter((m) => m.seq > lastAnswer).map(messageDTO),
+        pending: messages.filter((m) => m.from !== "worker" && m.seq > thread.answeredSeq).map(messageDTO),
       };
     }
     if (Date.now() >= until) return null;
@@ -395,8 +409,11 @@ export async function nextConsult(actor: Actor, opts: { waitSeconds?: unknown; p
   }
 }
 
-/** The agent's answer to the thread it took. `sessionId`: the runner's session to resume next time. */
-export async function replyConsult(actor: Actor, input: { threadId: string; text: unknown; sessionId?: string | null }) {
+/**
+ * The agent's answer to the thread it took. `upToSeq` (from consult.next): the answer covers the messages up to it —
+ * one that came meanwhile stays owed and comes back with the next consult.next. `sessionId`: the runner's session.
+ */
+export async function replyConsult(actor: Actor, input: { threadId: string; text: unknown; sessionId?: string | null; upToSeq?: number | null }) {
   if (actor.type !== "agent") throw forbidden("consult.reply is for an agent's key");
   const thread = await ConsultThreadModel.findByPk(input.threadId);
   if (!thread) throw notFound("Conversation");
@@ -408,8 +425,27 @@ export async function replyConsult(actor: Actor, input: { threadId: string; text
   const body = text(input.text, CONSULT_LIMITS.maxReply, "text");
   const sessionId = typeof input.sessionId === "string" && input.sessionId.trim() ? input.sessionId.trim().slice(0, 255) : undefined;
   listen(actor);
-  const message = await append(thread, "worker", actor, body, { leaseUntil: null, ...(sessionId ? { runnerSessionId: sessionId } : {}) });
+  const covered = Math.min(input.upToSeq ?? thread.lastAskerSeq, thread.lastAskerSeq);
+  const message = await append(thread, "worker", actor, body, {
+    leaseUntil: null,
+    answeredSeq: Math.max(thread.answeredSeq, covered),
+    ...(sessionId ? { runnerSessionId: sessionId } : {}),
+  });
   return { thread: await threadDTO(thread), message: messageDTO(message) };
+}
+
+/** «Still working on it»: the agent keeps the thread (lease) while a long answer is in the making. */
+export async function heartbeatConsult(actor: Actor, threadId: string) {
+  if (actor.type !== "agent") throw forbidden("consult.heartbeat is for an agent's key");
+  const thread = await ConsultThreadModel.findByPk(threadId);
+  if (!thread) throw notFound("Conversation");
+  await assertProject(actor, thread.projectId);
+  if (thread.workerId !== actor.workerId || thread.status !== "open") {
+    throw new WorkflowError("CONFLICT", "You don't hold this conversation (closed, or another agent took it)");
+  }
+  listen(actor);
+  await thread.update({ leaseUntil: new Date(Date.now() + CONSULT_LIMITS.leaseMs) });
+  return { threadId: String(thread.id), leaseUntil: thread.leaseUntil!.toISOString() };
 }
 
 /** The whole thread for a person (UI): every message. */

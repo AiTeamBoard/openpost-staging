@@ -40,6 +40,7 @@ export const SCOPE_TOOLS: Record<WorkerScope, ReadonlySet<string>> = {
     "openpost.workers.catalog",
     "openpost.consult.next",
     "openpost.consult.reply",
+    "openpost.consult.heartbeat",
   ]),
 };
 

@@ -1,5 +1,5 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
-import { CONSULT_LIMITS, askConsult, closeConsult, getConsult, listConsult, nextConsult, replyConsult } from "../../services/consult.js";
+import { CONSULT_LIMITS, askConsult, closeConsult, getConsult, heartbeatConsult, listConsult, nextConsult, replyConsult } from "../../services/consult.js";
 import { bool, defineTool, idSchema, int, str, uuid } from "../util.js";
 
 /** «Беседы»: an outside agent (ChatGPT) talks to the project's agent. services/consult.ts. */
@@ -132,12 +132,34 @@ export const consultTools: IMcpTool[] = [
         threadId: idSchema("Conversation"),
         text: { type: "string", maxLength: CONSULT_LIMITS.maxReply },
         sessionId: { type: "string", maxLength: 255 },
+        upToSeq: {
+          type: "integer",
+          minimum: 0,
+          description: "upToSeq of consult.next: your answer covers the messages up to it; a newer one stays owed and comes back with consult.next.",
+        },
       },
       required: ["threadId", "text"],
       additionalProperties: false,
     },
     async handler(p, actor) {
-      return replyConsult(actor, { threadId: uuid(p, "threadId", { required: true }), text: p.text, sessionId: str(p, "sessionId", { max: 255 }) });
+      const upToSeq = p.upToSeq === 0 ? 0 : int(p, "upToSeq");
+      return replyConsult(actor, {
+        threadId: uuid(p, "threadId", { required: true }),
+        text: p.text,
+        sessionId: str(p, "sessionId", { max: 255 }),
+        upToSeq: upToSeq ?? null,
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.consult.heartbeat",
+    group: GROUP,
+    workerOnly: true,
+    description: `Still answering: keeps the conversation yours for another ${CONSULT_LIMITS.leaseMs / 60_000} min (ChatGPT sees «thinking»). Call it about once a minute during a long answer.`,
+    inputSchema: { type: "object", properties: { threadId: idSchema("Conversation") }, required: ["threadId"], additionalProperties: false },
+    async handler(p, actor) {
+      return heartbeatConsult(actor, uuid(p, "threadId", { required: true }));
     },
   }),
 ];
