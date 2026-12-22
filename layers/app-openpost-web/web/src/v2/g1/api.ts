@@ -3,6 +3,7 @@
  * shapes the G1 screens read. Schema: layers/app-openpost/graphql/v2/schema.ts.
  */
 import * as React from "react";
+import { RUNNER_FIELDS, type GRunnerInfo, type GWorkerCapability } from "@/v2/exec";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
 import { useLiveRefresh } from "@/lib/live";
 
@@ -259,9 +260,11 @@ export interface WorkerRow {
   connection: "online" | "offline" | "never";
   openTaskCount: number;
   createdAt: string;
+  runner?: GRunnerInfo | null;
+  capabilities?: GWorkerCapability[];
 }
 
-export const WORKER_FIELDS = `id name keyPrefix status allowedProjectIds lastSeenAt connection openTaskCount createdAt`;
+export const WORKER_FIELDS = `id name keyPrefix status allowedProjectIds lastSeenAt connection openTaskCount createdAt ${RUNNER_FIELDS}`;
 
 export interface IssuedKey {
   worker: WorkerRow;

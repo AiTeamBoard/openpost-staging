@@ -78,7 +78,7 @@ You write social-media posts; **humans approve them**; you publish what they app
 ## The loop
 1. \`openpost.tasks.claim\` (optionally \`types\`, \`projectId\`). \`null\` → nothing to do, poll later.
 2. Read the context: task.instructions, project, topic, accounts, variant/currentRevision/lastFeedback, and \`reporting\`.
-3. **Plan**: \`openpost.tasks.plan\` { taskId, stages: [{ key, title }], message } — your real plan for this task (start from \`reporting.suggestedStages\`).
+3. **Plan**: \`openpost.tasks.plan\` { taskId, stages: [{ key, title }], message, exec: { harness, model, effort } } — your real plan for this task (start from \`reporting.suggestedStages\`) and what you really run it on (harness claude | codex | agy…, the model id, effort low | medium | high | xhigh; see \`openpost.workers.catalog\`). The exec goes onto every revision you write with this taskId. Changed model mid-task → send \`exec\` with the next \`tasks.progress\`. Once per session, \`openpost.workers.announce\` who you are (runner = your project/folder) and what you can run.
 4. Do the task, reporting every stage with \`openpost.tasks.progress\` (below):
    - **generate** → (media) → \`openpost.content.publications.create\` { taskId, name, variants: [one: { accountId, content, mediaIds }] } (submit defaults to true) → \`openpost.tasks.complete\` { taskId, result }.
      If the task has \`publicationId\`: \`content.variants.add\`. If it has \`variantId\` (redo): \`content.variants.upsert\` { submit: true }.

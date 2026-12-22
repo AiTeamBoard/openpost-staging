@@ -4,6 +4,7 @@
  * board and the publication editor (after edits went to the agent).
  */
 import * as React from "react";
+import { EXEC_FIELDS, ExecBadge, type GExec } from "@/v2/exec";
 import { AlertTriangle, Bot, CheckCircle2, Circle, CircleDashed, CircleSlash, Info, Loader2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatAgo, formatShortDateTime, shortId } from "@/v2/format";
@@ -216,10 +217,11 @@ export interface GTaskLogEntry {
   actorType: string;
   userId: number | null;
   workerId: string | null;
+  exec?: GExec | null;
   createdAt: string;
 }
 
-export const TASK_LOG_FIELDS = `id attempt kind level stage message percent data actorType userId workerId createdAt`;
+export const TASK_LOG_FIELDS = `id attempt kind level stage message percent data actorType userId workerId exec { ${EXEC_FIELDS} } createdAt`;
 
 export function TaskLog({ entries, workerNames, stageTitles }: { entries: GTaskLogEntry[]; workerNames: Record<string, string>; stageTitles: Record<string, string> }) {
   if (!entries.length) return <p className="text-sm text-muted-foreground">Записей нет.</p>;
@@ -234,7 +236,7 @@ export function TaskLog({ entries, workerNames, stageTitles }: { entries: GTaskL
         const tone =
           e.level === "error" ? "text-red-600 dark:text-red-400" : e.level === "warn" ? "text-amber-600 dark:text-amber-400" : e.kind === "status" ? "text-muted-foreground" : "text-sky-600 dark:text-sky-400";
         const stages = e.kind === "plan" && Array.isArray(e.data?.stages) ? (e.data!.stages as Array<{ key: string; title: string }>) : null;
-        const extra = e.data && !stages ? Object.fromEntries(Object.entries(e.data).filter(([k]) => k !== "stages")) : null;
+        const extra = e.data && !stages ? Object.fromEntries(Object.entries(e.data).filter(([k]) => k !== "stages" && k !== "exec")) : null;
         return (
           <li key={e.id}>
             <div className="flex gap-2 border-l py-1.5 pl-3">
@@ -246,6 +248,7 @@ export function TaskLog({ entries, workerNames, stageTitles }: { entries: GTaskL
                   {e.kind !== "status" && e.percent != null && <span className="text-xs text-muted-foreground">{e.percent}%</span>}
                 </div>
                 {stages && <p className="text-xs text-muted-foreground">План: {stages.map((s) => s.title).join(" → ")}</p>}
+                {e.exec && <ExecBadge exec={e.exec} runner={e.workerId != null ? workerNames[e.workerId] : null} className="mt-0.5" />}
                 {extra && Object.keys(extra).length > 0 && (
                   <details className="text-xs">
                     <summary className="cursor-pointer text-muted-foreground">данные</summary>

@@ -15,10 +15,25 @@ const GROUP = "openpost.tasks";
 const GROUP_DESCRIPTION =
   "Your work queue. Loop: `openpost.tasks.claim` → `openpost.tasks.plan` (your stages) → do the work with " +
   "openpost.content / openpost.review / openpost.publish, reporting every stage with `openpost.tasks.progress` → " +
-  "`openpost.tasks.complete` (or `fail` / `release`). A claim is a lease: progress (or `heartbeat`) keeps it alive, " +
+  "`openpost.tasks.complete` (or `fail` / `release`). Send `exec` (harness · model · effort you really run) in " +
+  "`openpost.tasks.plan`. A claim is a lease: progress (or `heartbeat`) keeps it alive, " +
   "otherwise the task returns to the queue. Humans watch the progress live. See `openpost.help.workflow`.";
 
 const taskIdSchema = { ...idSchema("Task"), description: "Task id (`task.id` from claim/get/list)." };
+
+const execSchema = {
+  type: "object",
+  description:
+    "What you actually run this task on: harness (claude | codex | agy | …), model (the id the harness uses) and " +
+    "effort (low | medium | high | xhigh). Recorded on the task and on every revision you write for it; the human " +
+    "sees it. See `openpost.workers.catalog`.",
+  properties: {
+    harness: { type: ["string", "null"], maxLength: 40 },
+    model: { type: ["string", "null"], maxLength: 200 },
+    effort: { type: ["string", "null"], enum: ["low", "medium", "high", "xhigh", null] },
+  },
+  additionalProperties: false,
+};
 
 function objectParam(p: Params, key: string): Record<string, unknown> | undefined {
   const value = p[key];
@@ -126,7 +141,8 @@ export const tasksTools: IMcpTool[] = [
       "order, e.g. for a video: brief → script → voice → footage → edit → render → upload → submit (start from " +
       "`reporting.suggestedStages` of the claim context and adapt it to the real work; titles in the user's " +
       "language). The human sees the stages as a checklist with progress. Call again to change the plan: stages " +
-      "already done keep their status. Extends the lease like heartbeat. Returns { lockedUntil, progress }.",
+      "already done keep their status. Send `exec` — the harness, model and effort you actually run on (it is reset " +
+      "on every claim and written onto your revisions). Extends the lease like heartbeat. Returns { lockedUntil, progress }.",
     inputSchema: {
       type: "object",
       properties: {
@@ -147,6 +163,7 @@ export const tasksTools: IMcpTool[] = [
         },
         message: { type: "string", description: "One line: your approach («Сделаю 30-сек ролик из 4 сцен с озвучкой»)." },
         stage: { type: "string", description: "Optionally start this stage at once." },
+        exec: execSchema,
       },
       required: ["taskId", "stages", "message"],
       additionalProperties: false,
@@ -156,6 +173,7 @@ export const tasksTools: IMcpTool[] = [
         stages: p.stages as Array<{ key: string; title: string }>,
         message: str(p, "message", { required: true }),
         stage: str(p, "stage", { nullable: true }),
+        exec: p.exec,
       });
     },
   }),
@@ -185,6 +203,7 @@ export const tasksTools: IMcpTool[] = [
         percent: { type: "number", minimum: 0, maximum: 100, description: "Overall progress of the task; omit to count it from stages." },
         level: { type: "string", enum: ["info", "warn", "error"], description: "Default info." },
         data: { type: "object", description: "Small structured details: file names, counts, links (≤ 8 KB)." },
+        exec: { ...execSchema, description: "Only if you switched harness/model/effort mid-task (e.g. a rate-limit fallback)." },
       },
       required: ["taskId", "message"],
       additionalProperties: false,
@@ -197,6 +216,7 @@ export const tasksTools: IMcpTool[] = [
         percent: p.percent == null ? null : Number(p.percent),
         level: oneOf(p, "level", ["info", "warn", "error"] as const) ?? undefined,
         data: objectParam(p, "data") ?? null,
+        exec: p.exec,
       });
     },
   }),

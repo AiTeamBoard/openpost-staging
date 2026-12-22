@@ -1,3 +1,4 @@
+import { effortTitle, execLabel, harnessTitle, modelTitle, readExec, type ExecProfile } from "../../services/exec.js";
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
@@ -701,5 +702,25 @@ export const contentTypes: Record<string, Record<string, Resolver>> = {
 
   Revision: {
     media: authed((_actor, _args, r: RevisionDTO) => mediaOf(r.mediaIds)),
+    authorWorkerName: authed(async (_actor, _args, r: RevisionDTO, context) => {
+      if (r.authorWorkerId == null) return null;
+      const row = await memo(context, `worker:${r.authorWorkerId}`, () => AgentWorkerModel.findByPk(r.authorWorkerId!, { attributes: ["id", "name"] }));
+      return row?.name ?? null;
+    }),
+  },
+
+  TaskLogEntry: {
+    exec: (e: { data: Record<string, unknown> | null }) => readExec(e.data?.exec),
+  },
+
+  ExecProfile: {
+    harnessTitle: (e: ExecProfile) => harnessTitle(e.harness),
+    modelTitle: (e: ExecProfile) => modelTitle(e.harness, e.model),
+    effortTitle: (e: ExecProfile) => effortTitle(e.effort),
+    label: (e: ExecProfile) => execLabel(e),
+  },
+
+  WorkerCapability: {
+    harnessTitle: (c: { harness: string }) => harnessTitle(c.harness) ?? c.harness,
   },
 };

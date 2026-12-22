@@ -49,6 +49,7 @@ function revisionOf(p: Params, prefix = ""): RevisionInput {
     mediaIds: idList(p, "mediaIds") ?? [],
     note: str(p, "note", { nullable: true }) ?? null,
     video: p.video,
+    exec: p.exec,
   };
 }
 
@@ -86,6 +87,17 @@ const revisionProps = {
     description: "Media ids (from `openpost.content.media.uploadSlot` after the PUT) in display order.",
   },
   note: { type: ["string", "null"], description: "Your note to the reviewer: what you did / changed and why." },
+  exec: {
+    type: ["object", "null"],
+    description:
+      "What wrote this text: { harness, model, effort }. Omit with taskId — the exec you sent in `openpost.tasks.plan` is used.",
+    properties: {
+      harness: { type: ["string", "null"], maxLength: 40 },
+      model: { type: ["string", "null"], maxLength: 200 },
+      effort: { type: ["string", "null"], enum: ["low", "medium", "high", "xhigh", null] },
+    },
+    additionalProperties: false,
+  },
   video: {
     type: ["object", "null"],
     description:
@@ -352,6 +364,7 @@ export const contentTools: IMcpTool[] = [
           mediaIds: mediaIds ?? current.mediaIds,
           note: str(p, "note", { nullable: true }) ?? null,
           video: p.video,
+          exec: p.exec,
         },
         { taskId: uuid(p, "taskId") ?? undefined, submit: bool(p, "submit") ?? false, comment: str(p, "comment", { nullable: true }) },
       );

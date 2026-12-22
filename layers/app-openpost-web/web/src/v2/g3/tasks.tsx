@@ -7,6 +7,7 @@ import { formatAgo, isPast, shortId } from "@/v2/format";
 import { routes } from "@/v2/routes";
 import { gql, TASK_FIELDS, type GAccount, type GTask } from "./api";
 import { SOURCE_LABELS } from "./ui";
+import { ExecBadge } from "@/v2/exec";
 
 export const CANCEL_TASK = `mutation G3CancelTask($id: ID!) { cancelTask(id: $id) { ${TASK_FIELDS} } }`;
 export const REASSIGN_TASK = `mutation G3ReassignTask($id: ID!, $workerId: ID) { reassignTask(id: $id, workerId: $workerId) { ${TASK_FIELDS} } }`;
@@ -56,6 +57,7 @@ export function WorkerLabel({ task, className }: { task: GTask; className?: stri
       <Bot className="h-3.5 w-3.5" aria-hidden />
       {task.workerName ?? `#${shortId(task.workerId ?? task.assignedWorkerId)}`}
       {task.status === "pending" && task.assignedWorkerId != null && <span className="text-muted-foreground">(назначен)</span>}
+      {task.exec && <ExecBadge exec={task.exec} runner={task.workerName} />}
     </span>
   );
 }

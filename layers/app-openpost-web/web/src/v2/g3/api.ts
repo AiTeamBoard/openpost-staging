@@ -3,6 +3,7 @@
  * layers/app-openpost/graphql/v2/schema.ts.
  */
 import { asId } from "@/v2/url";
+import { EXEC_FIELDS, RUNNER_FIELDS, type GExec, type GRunnerInfo, type GWorkerCapability } from "@/v2/exec";
 import * as React from "react";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
 import { useLiveRefresh } from "@/lib/live";
@@ -55,6 +56,8 @@ export interface GTask {
   lastActivityAt: string | null;
   /** Agent questions waiting for a human answer. */
   openQuestionCount: number;
+  /** What the runner reported it works on in the current attempt. */
+  exec?: GExec | null;
 }
 
 export interface GTaskStage {
@@ -133,6 +136,8 @@ export interface GWorker {
   lastSeenAt: string | null;
   openTaskCount: number;
   allowedProjectIds: string[];
+  runner?: GRunnerInfo | null;
+  capabilities?: GWorkerCapability[];
 }
 
 export interface GTopic {
@@ -194,7 +199,7 @@ export const ACCOUNT_FIELDS = `id name socialNetwork category url isActive lastP
 
 export const TASK_FIELDS = `id projectId type status title instructions planId publicationId variantId accountIds payload
   runAt workerId assignedWorkerId workerName claimedAt lockedUntil attempt maxAttempts result lastError createdAt finishedAt source
-  lastActivityAt openQuestionCount progress { current percent message updatedAt stages { key title status startedAt finishedAt note } }`;
+  lastActivityAt openQuestionCount exec { ${EXEC_FIELDS} } progress { current percent message updatedAt stages { key title status startedAt finishedAt note } }`;
 
 export const VARIANT_FIELDS = `id publicationId publication { id name scheduledAt topicId } accountId
   account { id name socialNetwork category url } status content mediaIds scheduledAt effectiveScheduledAt currentRevisionNumber
@@ -202,7 +207,7 @@ export const VARIANT_FIELDS = `id publicationId publication { id name scheduledA
 
 export const MEDIA_FIELDS = `id projectId variantId name kind source mimeType size status url previewUrl generationPrompt createdAt`;
 
-export const WORKER_FIELDS = `id name status connection lastSeenAt openTaskCount allowedProjectIds`;
+export const WORKER_FIELDS = `id name status connection lastSeenAt openTaskCount allowedProjectIds ${RUNNER_FIELDS}`;
 
 export const NOTIFICATION_FIELDS = `id key taskId taskTitle kind createdAt projectId publicationId publicationName variantId accountId accountName socialNetwork comment actorType`;
 

@@ -3,6 +3,7 @@
  * Source of truth: layers/app-openpost/graphql/v2/schema.ts.
  */
 import { asId } from "@/v2/url";
+import { EXEC_FIELDS } from "@/v2/exec";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
 import type { AccountPublishMode, ActorType, MediaDTO, ReviewEventDTO, RevisionDTO, VariantStatus } from "@/v2/types";
 import type { VariantFormat } from "@/v2/formats";
@@ -245,7 +246,7 @@ export interface GWorker {
 const MEDIA = `id projectId variantId name kind source mimeType size status url previewUrl generationPrompt createdAt
   av { status error durationSec width height fps hasVideo hasAudio storyboard { url intervalSec count cols rows tileW tileH }
     proxy { url width height size } proxyBuilding }`;
-const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId note video createdAt media { ${MEDIA} }`;
+const REVISION = `id variantId number content title mediaIds authorType authorUserId authorWorkerId authorWorkerName note video exec { ${EXEC_FIELDS} } createdAt media { ${MEDIA} }`;
 const AUDIENCE = `variantId accountId accountName socialNetwork`;
 export const VIDEO_NOTE = `id mediaKind variantId publicationId shared audience { ${AUDIENCE} } revisionId revisionNumber mediaId kind startSec endSec text assetMediaId asset { ${MEDIA} }
   chunk { id name kind } props status sentAt reply resolvedRevisionId newStartSec newEndSec thread { actorType userId workerId text status revisionId at }

@@ -10,13 +10,23 @@ Never put the key in a URL, a file or the log. Full guide: `openpost.help.workfl
 
 Все id (проекты, задания, посты, площадки, медиа и т. д.) — строки UUID, например `"0192f3a1-7c2e-7a41-9b0d-5e6f1a2b3c4d"`; берите их из ответов инструментов и не придумывайте. Номера, записанные до перехода на UUID, инструменты не принимают (исключение — `ownerId`, это пользователь, он остаётся числом).
 
+## You are a runner
+
+The key belongs to a **runner** — the project/folder that holds this loop and starts a harness (Claude Code,
+Codex, Antigravity) over ACP with some model and effort. Once per session, announce it:
+`openpost.workers.announce { runner: { name: "<project/folder>", host, version, defaultExec }, capabilities: [{ harness, models, efforts }] }`.
+Vocabulary: `openpost.workers.catalog` (harness `claude | codex | agy`, effort `low | medium | high | xhigh`).
+
 ## The loop
 
 1. `openpost.tasks.claim` → `null`? Wait 1–5 minutes and claim again.
 2. Read the context: `task`, `project.agentPrompt`, `topic`, `postType`, `accounts[]` (audience — who reads it, write
    for them; language — the audience's; timezone, postTime, publishMode), `variant` / `currentRevision` / `lastFeedback` / `videoNotes`,
    **`chunks` + `chunkRules`** (the project's ready pieces for this task) and **`reporting`**.
-3. **Plan, at once** — `openpost.tasks.plan { taskId, message, stages: [{ key, title }] }`.
+3. **Plan, at once** — `openpost.tasks.plan { taskId, message, stages: [{ key, title }], exec: { harness, model, effort } }`.
+   `exec` is what you **really** run this task on (e.g. `{ "harness": "claude", "model": "opus", "effort": "high" }`).
+   It is written on the task and on every revision you submit with this taskId; the human compares models by it.
+   Switched model mid-task (rate limit fallback)? Send the new `exec` in the next `openpost.tasks.progress`.
    Start from `reporting.suggestedStages` and fit it to the real job. Titles in the user's language.
    - video: Разобрать задание → Сценарий → Озвучка → Видеоряд → Монтаж → Рендер → Загрузка → На проверку
    - text post: Разобрать задание → Написать посты → Картинки → На проверку

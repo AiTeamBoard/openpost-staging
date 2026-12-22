@@ -7,6 +7,7 @@ import { workerKeysService } from "../../services/actorFromRequest.js";
 import { forbidden } from "../../services/workflow/contracts.js";
 import { projectIdsFor } from "../access.js";
 import { defineTool, int, idList, invalid, iso, paging, pagingSchema, str, idItemSchema } from "../util.js";
+import { EFFORTS, ExecInputError, execCatalog, normalizeCapabilities, normalizeRunner, readCapabilities, readRunner } from "../../services/exec.js";
 
 /**
  * Worker identities. Never returns `keyHash`; a plaintext key only once, from issueKey.
@@ -14,7 +15,21 @@ import { defineTool, int, idList, invalid, iso, paging, pagingSchema, str, idIte
  */
 
 const GROUP = "openpost.workers";
-const GROUP_DESCRIPTION = "Worker keys: who am I, which projects I reach, other workers of my owner, issuing a key for a helper agent.";
+const GROUP_DESCRIPTION =
+  "Worker keys: who am I, which projects I reach, other workers of my owner, issuing a key for a helper agent. " +
+  "A worker is a RUNNER — the project/folder that holds the task loop and starts a harness (Claude Code, Codex, " +
+  "Antigravity) over ACP. Announce yourself with `openpost.workers.announce` at start.";
+
+const execSchema = {
+  type: ["object", "null"],
+  description: "harness (claude | codex | agy | …), model (id inside the harness), effort (low | medium | high | xhigh).",
+  properties: {
+    harness: { type: ["string", "null"], maxLength: 40 },
+    model: { type: ["string", "null"], maxLength: 200 },
+    effort: { type: ["string", "null"], enum: [...EFFORTS, null] },
+  },
+  additionalProperties: false,
+};
 
 function workerDTO(row: AgentWorkerModel) {
   return {
@@ -26,6 +41,8 @@ function workerDTO(row: AgentWorkerModel) {
     allowedProjectIds: toIdArray(row.allowedProjectIds),
     lastSeenAt: iso(row.lastSeenAt),
     createdAt: iso(row.createdAt),
+    runner: readRunner(row.runner),
+    capabilities: readCapabilities(row.capabilities),
   };
 }
 
@@ -57,6 +74,79 @@ export const workersTools: IMcpTool[] = [
         allProjects: ids === null,
         projects: projectList,
       };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.workers.announce",
+    group: GROUP,
+    workerOnly: true,
+    description:
+      "Call at start (and whenever it changes): tell OpenPost who runs this key and what it can run. `runner` is the " +
+      "project/folder holding the task loop (name, host, version, and your own defaultExec — what you run when a task " +
+      "asks for nothing); `capabilities` lists the harnesses you can start over ACP with their models and efforts " +
+      "(see `openpost.workers.catalog` for the usual ids; others are fine). Idempotent: replaces what was announced " +
+      "before. Humans see it on «Агенты». Returns the worker.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runner: {
+          type: "object",
+          properties: {
+            name: { type: "string", maxLength: 255, description: "Project/folder of the runner, e.g. `smm-content`." },
+            host: { type: "string", maxLength: 255, description: "Machine it runs on." },
+            version: { type: "string", maxLength: 64 },
+            defaultExec: execSchema,
+          },
+          required: ["name"],
+          additionalProperties: false,
+        },
+        capabilities: {
+          type: "array",
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              harness: { type: "string", maxLength: 40, description: "claude | codex | agy | …" },
+              models: { type: "array", maxItems: 50, items: { type: "string", maxLength: 200 }, description: "Model ids; empty = any." },
+              efforts: { type: "array", items: { type: "string", enum: [...EFFORTS] } },
+            },
+            required: ["harness"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["runner"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      if (actor.type !== "agent") throw invalid("announce is for a worker key");
+      let runner;
+      let capabilities;
+      try {
+        runner = normalizeRunner(p.runner, new Date());
+        capabilities = normalizeCapabilities(p.capabilities);
+      } catch (e) {
+        if (e instanceof ExecInputError) throw invalid(e.message);
+        throw e;
+      }
+      if (!runner.name) throw invalid("runner.name is required: the project/folder that runs the task loop");
+      const row = await AgentWorkerModel.findByPk(actor.workerId);
+      if (!row) throw invalid("Worker not found");
+      await row.update({ runner, capabilities });
+      return { worker: workerDTO(row) };
+    },
+  }),
+
+  defineTool({
+    name: "openpost.workers.catalog",
+    group: GROUP,
+    description:
+      "Harnesses, model ids and effort levels with their titles — the vocabulary for `exec` " +
+      "({ harness, model, effort }) in announce, tasks.plan and content tools. Advisory: other ids are accepted.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    async handler() {
+      return execCatalog();
     },
   }),
 

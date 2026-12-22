@@ -36,6 +36,14 @@ export class AgentWorkerModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false, field: "allowed_project_ids" })
   declare allowedProjectIds: string[];
 
+  /** What the runner (project/folder holding the task loop) told about itself: { name, host, version, defaultExec, reportedAt }. */
+  @Column({ type: DataType.JSON, allowNull: true })
+  declare runner: Record<string, unknown> | null;
+
+  /** Harnesses it can run: [{ harness, models[], efforts[] }]; null/empty = unknown. */
+  @Column({ type: DataType.JSON, allowNull: true })
+  declare capabilities: unknown[] | null;
+
   @Column({ type: DataType.DATE, allowNull: true, field: "last_seen_at" })
   declare lastSeenAt: Date | null;
 

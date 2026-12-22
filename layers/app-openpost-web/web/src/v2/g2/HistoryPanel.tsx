@@ -1,4 +1,5 @@
 import * as React from "react";
+import { ExecBadge } from "@/v2/exec";
 import { asId, setUrlModels, setUrlParams, urlId } from "@/v2/url";
 import { Bot, Check, History as HistoryIcon, Loader2, RotateCcw, User } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -22,6 +23,12 @@ export interface HistoryPanelProps {
 }
 
 /** UI-v2 §9: revisions, a diff between any two of them, and the variant journal. */
+/** « · Opus» after a revision number in the compare selects: which model wrote it. */
+function revisionModel(r: { exec?: { modelTitle: string | null; model: string | null } | null }): string {
+  const m = r.exec?.modelTitle ?? r.exec?.model;
+  return m ? ` · ${m}` : "";
+}
+
 export function HistoryPanel({ variant, account, mediaById, userNames, workerNames, onRestore, wide }: HistoryPanelProps) {
   const revisions = React.useMemo(() => [...variant.revisions].sort((a, b) => a.number - b.number), [variant.revisions]);
   const currentId = variant.currentRevisionId ?? revisions[revisions.length - 1]?.id ?? null;
@@ -97,6 +104,7 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
                 <span className="whitespace-nowrap font-medium">Ревизия {r.number}</span>
                 <AuthorIcon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
                 <span className="truncate text-xs text-muted-foreground">{authorLabel(r)}</span>
+                {r.authorType === "agent" && <ExecBadge exec={r.exec} runner={authorLabel(r)} missing className="min-w-0" />}
                 <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
                   {r.id === variant.approvedRevisionId && (
                     <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-300" title="Утверждённая ревизия">
@@ -131,6 +139,7 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
             .map((r) => (
               <option key={r.id} value={r.id}>
                 Ревизия {r.number}
+                {revisionModel(r)}
               </option>
             ))}
         </NativeSelect>
@@ -139,6 +148,7 @@ export function HistoryPanel({ variant, account, mediaById, userNames, workerNam
           {revisions.map((r) => (
             <option key={r.id} value={r.id}>
               Ревизия {r.number}
+              {revisionModel(r)}
             </option>
           ))}
         </NativeSelect>

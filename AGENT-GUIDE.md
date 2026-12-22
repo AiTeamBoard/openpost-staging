@@ -342,7 +342,11 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 ### 5.8. Ход работы: план и отчёты (обязательно)
 
 1. **Сразу после claim** — свой план этапов для этого задания (по `reporting.suggestedStages`, но под
-   реальную работу; названия на языке пользователя):
+   реальную работу; названия на языке пользователя) и `exec` — на чём раннер **на самом деле** выполняет
+   задание: харнесс (`claude`, `codex`, `agy`…), модель и уровень (`low` / `medium` / `high` / `xhigh`).
+   OpenPost записывает его на задание и на каждую ревизию с этим `taskId`, человек видит «Claude Code · Opus ·
+   Глубоко» в истории ревизий и на карточке задания. Если модель сменилась по ходу (упёрлись в лимит), пришлите
+   новый `exec` в следующем `tasks.progress`. Словарь — `openpost.workers.catalog`.
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{
@@ -356,7 +360,8 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
     {"key": "render",  "title": "Рендер"},
     {"key": "upload",  "title": "Загрузка"},
     {"key": "submit",  "title": "На проверку"}
-  ]}' $OP/mcp/call/openpost.tasks.plan
+  ],
+  "exec": {"harness": "claude", "model": "opus", "effort": "high"}}' $OP/mcp/call/openpost.tasks.plan
 ```
 
 2. **В начале каждого этапа** — `openpost.tasks.progress` `{ taskId, stage, message }`. Предыдущий
@@ -413,7 +418,20 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 
 Полный список: `GET $OP/mcp`, схемы группы: `GET $OP/mcp/group/<группа>`.
 
-## 8. Подключение Claude Code (или другого LLM-агента)
+## 8. Подключение раннера (Claude Code, Codex или другого LLM-агента)
+
+Ключ выдаётся **раннеру** — проекту или папке, которая крутит цикл заданий и запускает харнесс (Claude Code,
+Codex, Antigravity) через ACP. Называйте ключ по раннеру (`smm-content`, «smm-content — ноутбук Анны»), а не
+по харнессу: харнесс и модель раннер может сменить, и OpenPost запишет это сам. При старте раннер сообщает о
+себе:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $OPENPOST_KEY" -H "Content-Type: application/json" -d '{
+  "runner": {"name": "smm-content", "host": "anna-mac", "version": "1.0",
+             "defaultExec": {"harness": "claude", "model": "sonnet", "effort": "medium"}},
+  "capabilities": [{"harness": "claude", "models": ["opus", "sonnet"], "efforts": ["low", "medium", "high", "xhigh"]}]
+}' $OP/mcp/call/openpost.workers.announce
+```
 
 Агенту нужен доступ к HTTP: `curl` в shell или свой HTTP-инструмент. Положите ключ в переменную
 окружения, а не в промпт или файл в репозитории:
@@ -432,13 +450,15 @@ export OPENPOST_KEY=opw_xxxxxxxx
 Ты — агент OpenPost. API: $OP/mcp, вызов: POST $OP/mcp/call/<tool> с JSON-телом и
 заголовком `Authorization: Bearer $OPENPOST_KEY` (ключ никогда не клади в URL и не выводи в лог).
 
-1. Один раз: openpost.workers.me и openpost.help.workflow. Выполняй гайд из help.workflow.
+1. Один раз: openpost.workers.me, openpost.workers.announce (кто раннер и что умеет) и openpost.help.workflow.
+   Выполняй гайд из help.workflow.
 2. Цикл: openpost.tasks.claim → result null? подожди 2 минуты и повтори.
 3. Выполняй project.agentPrompt, topic.prompt и accounts[].postingDescription; пиши для аудитории аккаунта и на её языке.
 4. Вопросы человеку — только через openpost.tasks.ask. Вопрос отпускает задание: не жди ответа в цикле,
    сохрани сделанное и бери другое задание. Ответ придёт в `questions` при следующем claim этого задания.
    Никогда не спрашивай в своём чате или терминале.
-5. Сразу после claim — openpost.tasks.plan (свои этапы, см. reporting.suggestedStages), затем
+5. Сразу после claim — openpost.tasks.plan (свои этапы, см. reporting.suggestedStages, и exec —
+   харнесс, модель и уровень, на которых реально работаешь), затем
    openpost.tasks.progress в начале каждого этапа и раз в несколько минут на долгих. Это обязательно:
    человек следит за ходом работы. progress продлевает аренду. LEASE_LOST → брось задание.
 6. Ничего не одобряй и не публикуй без задания publish; публикуй только currentRevision.
@@ -451,4 +471,5 @@ export OPENPOST_KEY=opw_xxxxxxxx
 - [ ] Ключ выдан на нужные проекты, `openpost.workers.me` их показывает.
 - [ ] В проекте заполнен `agentPrompt`, у аккаунтов заданы `postingDescription`, аудитория (с языком), часовой пояс и `publishMode`.
 - [ ] Есть задания: от контент-плана по cron, созданные вручную в интерфейсе или через `openpost.tasks.create`.
-- [ ] Агент присылает план (`tasks.plan`) и отчёты (`tasks.progress`) по каждому заданию и закрывает его.
+- [ ] Агент присылает план (`tasks.plan`, с `exec`) и отчёты (`tasks.progress`) по каждому заданию и закрывает его.
+- [ ] Раннер вызвал `openpost.workers.announce`: на странице «Агенты» видны раннер и его харнессы.

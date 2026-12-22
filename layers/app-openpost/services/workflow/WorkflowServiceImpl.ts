@@ -35,7 +35,8 @@ import { notesOfVariant, openNotesBrief, visibleWhere } from "../video/notes.js"
 import { normalizeFeedbackReport } from "./feedback.js";
 import { ChunkModel } from "../../models/Chunk.js";
 import { CHUNK_RULES, CHUNK_TASK_TYPES, chunkIdsInput, chunkNotesOf, chunkRequestsInput, pickChunks, pinsOf, resolvePins } from "../chunks.js";
-import { applyProgress, isVideoTask, normalizeProgressInput, notesMedia, parseProgress, reportingInstructions } from "./progress.js";
+import { applyProgress, execInput, isVideoTask, normalizeProgressInput, notesMedia, parseProgress, reportingInstructions } from "./progress.js";
+import { readExec, sameExec, type ExecProfile } from "../exec.js";
 import {
   ENV_DEFAULTS,
   WorkflowError,
@@ -161,6 +162,7 @@ export async function tryClaimTask(
       heartbeatAt: now,
       lockedUntil,
       progress: null,
+      exec: null,
       attempt: literal("attempt + 1"),
     },
     {
@@ -487,7 +489,18 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     const mediaIds = Array.isArray(input.mediaIds) ? input.mediaIds.map(String) : [];
     if (mediaIds.some((id) => !isId(id))) throw validation("mediaIds must be ids (uuid)");
     if (input.content.trim() === "" && mediaIds.length === 0) throw validation("content or media is required", { field: "content" });
-    return { ...input, mediaIds, video: normalizeRevisionVideo(input.video) };
+    return { ...input, mediaIds, video: normalizeRevisionVideo(input.video), exec: execInput(input.exec) };
+  }
+
+  /**
+   * What wrote a revision: the exec given with it, else what the agent reported on the task it
+   * holds (`tasks.plan`). Humans write without one.
+   */
+  async function revisionExec(t: Transaction, actor: Actor, given: unknown, taskId: string | null | undefined): Promise<ExecProfile | null> {
+    if (given) return given as ExecProfile;
+    if (actor.type !== "agent" || taskId == null) return null;
+    const task = await AgentTaskModel.findByPk(taskId, { attributes: ["id", "exec"], transaction: t });
+    return readExec(task?.exec);
   }
 
   function assertCan(variant: PostVariantModel, to: VariantStatus, actorType: ActorType) {
@@ -1233,6 +1246,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         authorUserId: f.userId,
         authorWorkerId: f.workerId,
         note: rev.note ?? null,
+        exec: await revisionExec(t, actor, rev.exec, opts.taskId),
       },
       { transaction: t },
     );
@@ -1434,18 +1448,23 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         const now = clock();
         const progress = applyProgress(parseProgress(task.progress), input, now);
         const lockedUntil = leaseUntil(now);
+        const exec = (input.exec as ExecProfile | undefined) ?? null;
+        const execChanged = exec !== null && !sameExec(readExec(task.exec), exec);
         const [affected] = await AgentTaskModel.update(
-          { progress, lockedUntil, heartbeatAt: now },
+          { progress, lockedUntil, heartbeatAt: now, ...(execChanged ? { exec } : {}) },
           { where: { id: task.id, status: "claimed", workerId: actor.workerId }, transaction: t },
         );
         if (affected !== 1) throw new WorkflowError("LEASE_LOST", "This worker no longer holds the task", { taskId: idOf(task.id) });
+        // The log keeps the history per attempt: the exec lands on the plan entry and on every change.
+        const extra = exec && (input.stages || execChanged) ? { exec } : null;
+        const base = input.stages ? { ...(input.data ?? {}), stages: input.stages } : (input.data ?? null);
         await appendLog(t, task, actor, {
           kind: input.stages ? "plan" : "progress",
           level: input.level,
           stage: input.stage ?? null,
           message: input.message,
           percent: progress.percent,
-          data: input.stages ? { ...(input.data ?? {}), stages: input.stages } : (input.data ?? null),
+          data: extra ? { ...(base ?? {}), ...extra } : base,
         });
         return { lockedUntil: lockedUntil.toISOString(), progress };
       });
@@ -1873,6 +1892,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             authorUserId: f.userId,
             authorWorkerId: f.workerId,
             note: rev.note ?? null,
+            exec: await revisionExec(t, actor, rev.exec, opts.taskId),
           },
           { transaction: t },
         );

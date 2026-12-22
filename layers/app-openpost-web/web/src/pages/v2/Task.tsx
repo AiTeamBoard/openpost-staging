@@ -1,5 +1,6 @@
 /* 6. Карточка задания (UI-v2 §6). Route /p/:projectId/tasks/:taskId */
 import { asId } from "@/v2/url";
+import { ExecBadge } from "@/v2/exec";
 import { formatLabel, normalizeFormat } from "@/v2/formats";
 import * as React from "react";
 import { AlertTriangle, Ban, CheckCheck, ChevronDown, ExternalLink, Link2, RotateCcw, Shuffle } from "lucide-react";
@@ -170,6 +171,18 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
             {task.workerName ?? (task.assignedWorkerId != null ? `#${shortId(task.assignedWorkerId)}` : "любой")}
             {task.status === "pending" && task.assignedWorkerId != null && <span className="text-muted-foreground"> (назначен)</span>}
             {currentWorker && <span className="text-muted-foreground"> · {CONNECTION_LABELS[currentWorker.connection] ?? currentWorker.connection}</span>}
+            {currentWorker?.runner?.name && currentWorker.runner.name !== task.workerName && (
+              <span className="block text-xs text-muted-foreground">раннер: {currentWorker.runner.name}</span>
+            )}
+          </Item>
+          <Item label="Модель">
+            {task.exec ? (
+              <ExecBadge exec={task.exec} runner={task.workerName} />
+            ) : task.workerId != null && task.attempt > 0 ? (
+              <ExecBadge exec={null} missing />
+            ) : (
+              "—"
+            )}
           </Item>
           <Item label="Взял">
             {task.claimedAt ? `${formatShortDateTime(task.claimedAt)} (${formatAgo(task.claimedAt, now)})` : "—"}

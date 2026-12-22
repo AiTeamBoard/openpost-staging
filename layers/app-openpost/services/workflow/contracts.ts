@@ -36,6 +36,7 @@ import type { VideoNoteDTO } from "../video/notes.js";
 import type { TaskLogKind, TaskLogLevel } from "../../models/AgentTaskLog.js";
 import type { QuestionAnswer, QuestionOption, QuestionStatus } from "../../models/AgentTaskQuestion.js";
 import type { ProgressInput, ReportingInstructions, TaskProgress } from "./progress.js";
+import type { ExecProfile } from "../exec.js";
 import type { TaskChunk } from "../chunks.js";
 
 // ---- actors ------------------------------------------------------------------------------
@@ -161,6 +162,8 @@ export interface RevisionInput {
   note?: string | null;
   /** Video edit data (scenes, subtitles) shown on the review timeline. Unvalidated input. */
   video?: unknown;
+  /** What wrote it: { harness, model, effort }. Unvalidated input; omitted = the exec of the task (taskId). */
+  exec?: unknown;
 }
 
 export interface VariantDTO {
@@ -206,6 +209,8 @@ export interface RevisionDTO {
   note: string | null;
   /** Video edit data from the agent: scenes and subtitles on the timeline. */
   video: RevisionVideo | null;
+  /** What wrote it (harness · model · effort); null = not recorded (humans, older revisions). */
+  exec: ExecProfile | null;
   createdAt: string;
 }
 
@@ -273,6 +278,8 @@ export interface TaskDTO {
   progress: TaskProgress | null;
   /** Last sign of life from the holder (claim, heartbeat or progress). */
   lastActivityAt: string | null;
+  /** What the runner reported it works on in the current attempt; null until `tasks.plan` with exec. */
+  exec: ExecProfile | null;
 }
 
 /** A question the agent asked a human on a task. */

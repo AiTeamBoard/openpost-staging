@@ -1,5 +1,6 @@
 // Screen 17 «Агенты» (UI-v2 §17): workers and their MCP keys. Agent G1.
 import * as React from "react";
+import { ExecBadge, capabilitiesText } from "@/v2/exec";
 import { Bot, KeyRound, Loader2, MoreHorizontal, Pause, Play, Plus, RotateCw, ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -97,7 +98,7 @@ function IssueDialog({
             <DialogTitle>Новый агент</DialogTitle>
             <DialogDescription>Агент подключается к OpenPost по MCP с этим ключом: берёт задания, готовит и публикует посты.</DialogDescription>
           </DialogHeader>
-          <Field label="Имя" htmlFor="agent-name" hint="Например, по машине или назначению: agent-01, «Ноутбук SMM».">
+          <Field label="Имя" htmlFor="agent-name" hint="По раннеру — проекту или папке, которая берёт задания: smm-content, «smm-content — ноутбук Анны». Не по харнессу: Claude Code или Codex раннер может сменить.">
             <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} required autoFocus aria-invalid={badField === "name" || undefined} />
           </Field>
           <fieldset className="space-y-2">
@@ -263,7 +264,7 @@ export default function AgentsPage(props: V2ServerProps) {
         <EmptyState
           icon={Bot}
           title="Агентов пока нет"
-          description="Агент — программа на вашем компьютере или сервере (например, Claude Code), которая подключается по MCP, готовит посты и публикует их. Выдайте ему ключ."
+          description="Агент — это раннер: проект или папка на вашем компьютере или сервере, которая подключается по MCP, берёт задания и запускает для них харнесс (Claude Code, Codex, Antigravity) с нужной моделью. Выдайте раннеру ключ."
           action={
             <Button onClick={() => setIssueOpen(true)}>
               <KeyRound className="mr-1.5 h-4 w-4" aria-hidden /> Выдать ключ
@@ -276,6 +277,7 @@ export default function AgentsPage(props: V2ServerProps) {
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th scope="col" className="px-3 py-2 font-medium">Имя</th>
+                <th scope="col" className="px-3 py-2 font-medium">Раннер</th>
                 <th scope="col" className="px-3 py-2 font-medium">Связь</th>
                 <th scope="col" className="px-3 py-2 font-medium">Последний контакт</th>
                 <th scope="col" className="px-3 py-2 font-medium">В работе</th>
@@ -296,6 +298,9 @@ export default function AgentsPage(props: V2ServerProps) {
                     <td className="px-3 py-3">
                       <div className="font-medium text-foreground">{w.name}</div>
                       <div className="font-mono text-xs text-muted-foreground">{w.keyPrefix}…</div>
+                    </td>
+                    <td className="max-w-[16rem] px-3 py-3">
+                      <RunnerCell worker={w} />
                     </td>
                     <td className="px-3 py-3">
                       <span className={cn("inline-flex items-center gap-1.5", conn.text)}>
@@ -380,5 +385,35 @@ export default function AgentsPage(props: V2ServerProps) {
         }}
       />
     </V2Page>
+  );
+}
+
+/** What the runner said about itself (workers.announce): project/folder, host, harnesses, own default. */
+function RunnerCell({ worker }: { worker: WorkerRow }) {
+  const runner = worker.runner;
+  const caps = capabilitiesText(worker.capabilities);
+  if (!runner && !caps) {
+    return (
+      <span className="text-xs text-muted-foreground" title="Раннер ещё не вызвал openpost.workers.announce">
+        не сообщил о себе
+      </span>
+    );
+  }
+  return (
+    <div className="space-y-1 text-xs">
+      {runner?.name && (
+        <div className="truncate text-foreground" title={[runner.name, runner.host, runner.version].filter(Boolean).join(" · ")}>
+          {runner.name}
+          {runner.host && <span className="text-muted-foreground"> · {runner.host}</span>}
+        </div>
+      )}
+      {caps && <div className="line-clamp-2 text-muted-foreground" title={caps}>{caps}</div>}
+      {runner?.defaultExec && (
+        <div className="flex items-center gap-1 text-muted-foreground">
+          <span>свой дефолт:</span>
+          <ExecBadge exec={runner.defaultExec} runner={runner.name} />
+        </div>
+      )}
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { readExec } from "../exec.js";
 import type { AgentTaskModel } from "../../models/AgentTask.js";
 import type { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
 import type { AgentTaskQuestionModel } from "../../models/AgentTaskQuestion.js";
@@ -79,6 +80,7 @@ export function toTaskDTO(t: AgentTaskModel): TaskDTO {
     finishedAt: iso(t.finishedAt),
     progress: parseProgress(t.progress),
     lastActivityAt: iso(t.heartbeatAt ?? t.claimedAt),
+    exec: readExec(t.exec),
   };
 }
 
@@ -135,6 +137,7 @@ export function toRevisionDTO(r: VariantRevisionModel): RevisionDTO {
     authorWorkerId: idOrNull(r.authorWorkerId),
     note: r.note ?? null,
     video: revisionVideoOf(r.video),
+    exec: readExec(r.exec),
     createdAt: iso(r.createdAt)!,
   };
 }

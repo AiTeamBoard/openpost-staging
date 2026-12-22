@@ -6,6 +6,7 @@
 import type { TaskType } from "../../models/enums.js";
 import { TASK_LOG_LEVELS, type TaskLogLevel } from "../../models/AgentTaskLog.js";
 import { WorkflowError } from "./contracts.js";
+import { ExecInputError, normalizeExec, type ExecProfile } from "../exec.js";
 
 export const STAGE_STATUSES = ["pending", "active", "done", "skipped", "failed"] as const;
 export type StageStatus = (typeof STAGE_STATUSES)[number];
@@ -48,6 +49,18 @@ export interface ProgressInput {
   level?: TaskLogLevel;
   /** Small structured detail (file names, counts, links). */
   data?: Record<string, unknown> | null;
+  /** What the runner actually works on: harness · model · effort. Unvalidated input; null = unchanged. */
+  exec?: unknown;
+}
+
+/** normalizeExec with a workflow VALIDATION error. */
+export function execInput(value: unknown, field = "exec"): ExecProfile | null {
+  try {
+    return normalizeExec(value, field);
+  } catch (e) {
+    if (e instanceof ExecInputError) throw invalid(e.message);
+    throw e;
+  }
 }
 
 export const MAX_STAGES = 30;
@@ -105,6 +118,8 @@ export function normalizeProgressInput(raw: ProgressInput): ProgressInput {
     if (JSON.stringify(raw.data).length > MAX_DATA_BYTES) throw invalid(`data is larger than ${MAX_DATA_BYTES} bytes`);
     out.data = raw.data;
   }
+  const exec = execInput(raw.exec);
+  if (exec) out.exec = exec;
   return out;
 }
 

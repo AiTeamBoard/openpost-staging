@@ -57,7 +57,7 @@ Everything except the users goes through the real APIs (GraphQL v2 as the person
 - topics «Новости продукта», «Кейсы клиентов», «Советы рестораторам»; post types «Новость», «Короткое видео»;
 - chunks: text signature, demo link, logo picture, 4-second intro video, brand voice prompt (with format bindings);
 - content plans: an active weekly one (Mon, Thu 10:00) and a paused monthly one;
-- worker keys «Claude Code — ноутбук Анны» and «Видео-агент»;
+- worker keys «smm-content — ноутбук Анны» and «Видео-агент»;
 - media library: 5 videos (vertical 9:16 clips of 4–15 s and a 30 s 16:9 one; test pattern, running
   timecode, sine tone; H.264/AAC, faststart) and 4 pictures (JPG/PNG);
 - publications with variants in **every status**: `draft`, `generating` (Дзен: the agent holds a revise

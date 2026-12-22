@@ -531,6 +531,8 @@ async function seedRestoApp(anna: Person, agent: Agent, video: Agent): Promise<v
       header: "Формат",
       question: "Делать поздравление или акцию к 8 марта?",
       options: [{ label: "Поздравление" }, { label: "Акция" }],
+      // Waits holding the task (a question lets go of it by default), so it can go on after the answer.
+      release: false,
     });
     await anna.gql(`mutation($id: ID!, $s: [String!], $t: String) { answerTaskQuestion(id: $id, selected: $s, text: $t) { id } }`, { id: q.id, s: ["Акция"], t: "Скидка 10% на внедрение" });
     await agent.progress(ctx.task.id, "media", "Не удалось сгенерировать картинку: сервис недоступен", { level: "error", stageStatus: "failed" });
@@ -595,7 +597,7 @@ async function seedMain(): Promise<void> {
   await createUsers(MAIN_USERS);
   const anna = await Person.signIn("anna@example.com", "anna-dev-2026");
   const bob = await Person.signIn("bob@example.com", "bob-dev-2026");
-  const agent = new Agent("claude", await anna.workerKey("Claude Code — ноутбук Анны"));
+  const agent = new Agent("claude", await anna.workerKey("smm-content — ноутбук Анны"));
   const video = new Agent("video", await anna.workerKey("Видео-агент"));
   await seedRestoApp(anna, agent, video);
   await seedDelivery(anna, agent);

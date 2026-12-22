@@ -1,3 +1,4 @@
+import { readCapabilities, readRunner } from "../../services/exec.js";
 import { variantFormatsOf } from "../../services/formats.js";
 import type { AccountModel } from "../../models/Account.js";
 import type { AgentWorkerModel } from "../../models/AgentWorker.js";
@@ -123,5 +124,7 @@ export function workerDTO(row: AgentWorkerModel, now = Date.now()) {
     connection: lastSeen === null ? "never" : now - lastSeen <= ONLINE_WINDOW_MS ? "online" : "offline",
     ownerId: numOrNull(row.ownerId),
     createdAt: iso(row.createdAt)!,
+    runner: readRunner(row.runner),
+    capabilities: readCapabilities(row.capabilities),
   };
 }

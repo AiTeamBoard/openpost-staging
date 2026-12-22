@@ -685,6 +685,46 @@ describe("workers", () => {
   });
 });
 
+describe("exec: harness · model · effort", () => {
+  it("revisions, tasks, log entries and workers carry what the runner reported, with titles", async () => {
+    const w = await world();
+    const workerRow = await AgentWorkerModel.create({
+      ownerId: w.userId,
+      name: "smm-content",
+      keyPrefix: "opw_test",
+      keyHash: randomBytes(16).toString("hex"),
+      runner: { name: "smm-content", host: "mac", version: "1", defaultExec: { harness: "claude", model: "sonnet" }, reportedAt: new Date().toISOString() },
+      capabilities: [{ harness: "codex", models: [], efforts: [] }],
+    });
+    const agent: AgentActor = { type: "agent", workerId: String(workerRow.id), ownerId: w.userId, allowedProjectIds: [] };
+    const wf = createWorkflowService();
+    const user = { type: "user" as const, userId: w.userId, isAdmin: false };
+    const task = await wf.createTask(user, { projectId: w.projectId, type: "generate", title: "Exec", accountIds: [w.vkId] });
+    const ctx = await wf.claimTask(agent, { projectId: w.projectId });
+    expect(ctx?.task.id).toBe(task.id);
+    await wf.reportProgress(agent, task.id, { message: "go", stages: [{ key: "a", title: "A" }], exec: { harness: "claude", model: "opus", effort: "high" } });
+    const pub = await wf.createPublication(agent, { projectId: w.projectId, name: "Exec", taskId: task.id, submit: true, variants: [{ accountId: w.vkId, revision: { content: "VK" } }] });
+
+    const data = await ok(
+      w.userId,
+      `query($pub: ID!, $task: ID!) {
+        publication(id: $pub) { variants { revisions { authorWorkerName exec { harness model effort harnessTitle modelTitle effortTitle label } } } }
+        task(id: $task) { task { exec { label } } log { kind exec { model } } }
+        workers { name runner { name host defaultExec { label } } capabilities { harness harnessTitle } }
+      }`,
+      { pub: pub.id, task: task.id },
+    );
+    const [rev] = data.publication.variants[0].revisions;
+    expect(rev.authorWorkerName).toBe("smm-content");
+    expect(rev.exec).toEqual({ harness: "claude", model: "opus", effort: "high", harnessTitle: "Claude Code", modelTitle: "Opus", effortTitle: "Глубоко", label: "Claude Code · Opus · Глубоко" });
+    expect(data.task.task.exec.label).toBe("Claude Code · Opus · Глубоко");
+    expect(data.task.log.find((e: { kind: string }) => e.kind === "plan").exec.model).toBe("opus");
+    const worker = data.workers.find((x: { name: string }) => x.name === "smm-content");
+    expect(worker.runner).toEqual({ name: "smm-content", host: "mac", defaultExec: { label: "Claude Code · Sonnet" } });
+    expect(worker.capabilities).toEqual([{ harness: "codex", harnessTitle: "Codex" }]);
+  });
+});
+
 describe("media", () => {
   it("lists project media and gives upload hints", async () => {
     const w = await world();

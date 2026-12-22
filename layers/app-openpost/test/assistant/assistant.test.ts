@@ -122,7 +122,7 @@ describe("what the assistant never does", () => {
     "openpost.tasks.claim", "openpost.tasks.heartbeat", "openpost.tasks.plan", "openpost.tasks.progress", "openpost.tasks.ask",
     "openpost.tasks.question", "openpost.tasks.complete", "openpost.tasks.fail", "openpost.tasks.release",
     "openpost.publish.done", "openpost.publish.scheduled", "openpost.publish.failed",
-    "openpost.workers.me", "openpost.workers.issueKey",
+    "openpost.workers.me", "openpost.workers.issueKey", "openpost.workers.announce",
   ];
 
   it("has no worker-loop tool in its catalogue, while a worker and the admin key keep them", async () => {

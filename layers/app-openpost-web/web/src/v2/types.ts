@@ -1,3 +1,4 @@
+import type { GExec } from "./exec";
 /*
  * Front-end mirror of the v2 enums and workflow DTOs.
  *
@@ -214,6 +215,9 @@ export interface RevisionDTO {
   note: string | null;
   /** Video edit data from the agent (seconds). */
   video?: RevisionVideo | null;
+  /** What wrote it: harness · model · effort; null = not recorded. */
+  exec?: GExec | null;
+  authorWorkerName?: string | null;
   createdAt: string;
 }
 

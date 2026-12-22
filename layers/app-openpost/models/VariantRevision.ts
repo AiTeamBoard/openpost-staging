@@ -48,6 +48,10 @@ export class VariantRevisionModel extends Model {
   @Column({ type: DataType.JSON, allowNull: true })
   declare video: RevisionVideo | null;
 
+  /** What wrote it: { harness, model, effort } (services/exec.ts); null = not recorded. */
+  @Column({ type: DataType.JSON, allowNull: true })
+  declare exec: Record<string, unknown> | null;
+
   /** Agent's note on what changed. */
   @Column({ type: DataType.TEXT, allowNull: true })
   declare note: string | null;

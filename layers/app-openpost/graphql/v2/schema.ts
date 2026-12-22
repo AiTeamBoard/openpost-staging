@@ -476,6 +476,42 @@ type Task {
   openQuestionCount: Int!
   "What the task is about: its variant (or the first one of its publication) — platform, format, text, media for the list card."
   variant: Variant
+  "What the runner reported it works on in the current attempt (tasks.plan); null = not reported."
+  exec: ExecProfile
+}
+
+"Who did the work: harness (ACP agent) · model · thinking effort. Titles come from the advisory catalogue; unknown ids are shown as is."
+type ExecProfile {
+  "claude | codex | agy | …"
+  harness: String
+  model: String
+  "low | medium | high | xhigh"
+  effort: String
+  "Claude Code, Codex, Antigravity…"
+  harnessTitle: String
+  modelTitle: String
+  "Быстро | Обычно | Глубоко | Максимально"
+  effortTitle: String
+  "«Claude Code · Opus · Глубоко»"
+  label: String
+}
+
+"What a runner (the project/folder holding the task loop) told about itself (workers.announce)."
+type RunnerInfo {
+  name: String
+  host: String
+  version: String
+  "The runner's own default when a task asks for nothing."
+  defaultExec: ExecProfile
+  reportedAt: String
+}
+
+type WorkerCapability {
+  harness: String!
+  harnessTitle: String!
+  "Empty = any / unknown."
+  models: [String!]!
+  efforts: [String!]!
 }
 
 type TaskStage {
@@ -545,6 +581,8 @@ type TaskLogEntry {
   actorType: String!
   userId: Int
   workerId: ID
+  "On plan entries (and when it changed): what the runner reported it works on in this attempt."
+  exec: ExecProfile
   createdAt: String!
 }
 
@@ -650,6 +688,10 @@ type Revision {
   note: String
   "Video edit data from the agent: {scenes: [{start, end, label}], subtitles: [{start, end, text}]} (seconds)."
   video: JSON
+  "What wrote it: harness · model · effort; null = not recorded (a human, or written before v21)."
+  exec: ExecProfile
+  "Name of the authoring worker (runner)."
+  authorWorkerName: String
   createdAt: String!
 }
 
@@ -1015,6 +1057,10 @@ type Worker {
   openTaskCount: Int!
   ownerId: Int
   createdAt: String!
+  "What the runner said about itself (workers.announce); null = never announced."
+  runner: RunnerInfo
+  "Harnesses it can run; empty = unknown."
+  capabilities: [WorkerCapability!]!
 }
 
 "The plaintext key is shown once."
