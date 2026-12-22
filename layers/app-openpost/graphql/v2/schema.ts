@@ -1061,6 +1061,8 @@ type Worker {
   runner: RunnerInfo
   "Harnesses it can run; empty = unknown."
   capabilities: [WorkerCapability!]!
+  "null = a full key; consult = a key for the conversation runner: reads the project and answers ChatGPT's conversations, nothing else."
+  scope: String
 }
 
 "The plaintext key is shown once."
@@ -1298,7 +1300,8 @@ extend type Mutation {
   reopenVideoNote(id: ID!, comment: String): VideoNote!
   replyVideoNote(id: ID!, text: String!): VideoNote!
 
-  issueWorkerKey(name: String!, allowedProjectIds: [ID!]): IssuedWorkerKey!
+  "scope: consult = a key for the conversation runner (devtools/consultRunner.ts): reads the project and answers conversations only."
+  issueWorkerKey(name: String!, allowedProjectIds: [ID!], scope: String): IssuedWorkerKey!
   rotateWorkerKey(id: ID!): IssuedWorkerKey!
   setWorkerStatus(id: ID!, status: String!): Worker!
 }

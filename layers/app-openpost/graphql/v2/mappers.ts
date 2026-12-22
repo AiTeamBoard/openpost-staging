@@ -124,6 +124,8 @@ export function workerDTO(row: AgentWorkerModel, now = Date.now()) {
     connection: lastSeen === null ? "never" : now - lastSeen <= ONLINE_WINDOW_MS ? "online" : "offline",
     ownerId: numOrNull(row.ownerId),
     createdAt: iso(row.createdAt)!,
+    /** null = a full key; consult = the conversation runner's key (reads, answers conversations). */
+    scope: row.scope ?? null,
     runner: readRunner(row.runner),
     capabilities: readCapabilities(row.capabilities),
   };

@@ -53,7 +53,7 @@ import {
   storiesConfigured,
 } from "../../services/senderSettings.js";
 import { cronFromSchedule, scheduleFromCron, type PlanSchedule } from "../../services/scheduler/PlanSchedulerImpl.js";
-import { WorkflowError, notFound, type UserActor } from "../../services/workflow/contracts.js";
+import { WORKER_SCOPES, WorkflowError, notFound, type UserActor } from "../../services/workflow/contracts.js";
 import { iso, toTaskDTO } from "../../services/workflow/dto.js";
 import {
   authed,
@@ -611,6 +611,7 @@ export const configMutations: Record<string, Resolver> = {
     const { workerId, key } = await services().workerKeys.issue(actor, {
       name: name ?? "",
       allowedProjectIds: ids(args.allowedProjectIds, "allowedProjectIds") ?? [],
+      scope: oneOf(args.scope ?? undefined, WORKER_SCOPES, "scope") ?? null,
     });
     return issued(await loadWorker(actor, workerId), key);
   }),
