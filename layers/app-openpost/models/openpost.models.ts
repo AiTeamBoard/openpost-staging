@@ -5,6 +5,7 @@ import { AgentTaskQuestionModel } from "./AgentTaskQuestion.js";
 import { AgentWorkerModel } from "./AgentWorker.js";
 import { AudienceModel } from "./Audience.js";
 import { ChunkModel, ChunkVersionModel } from "./Chunk.js";
+import { ConsultMessageModel, ConsultThreadModel } from "./Consult.js";
 import { ContentPlanModel } from "./ContentPlan.js";
 import { MediaFileModel } from "./MediaFile.js";
 import { OauthGrantModel } from "./OauthGrant.js";
@@ -48,6 +49,8 @@ const OPENPOST_INTERNAL_MODELS = [
   OauthGrantModel,
   ProjectNoteModel,
   ProjectNoteVersionModel,
+  ConsultThreadModel,
+  ConsultMessageModel,
 ];
 
 export const ALL_OPENPOST_MODELS = [...OPENPOST_ADMIN_MODELS, ...OPENPOST_INTERNAL_MODELS];

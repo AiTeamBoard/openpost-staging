@@ -3,6 +3,7 @@ import { McpToolError, type IMcpContext, type IMcpTool } from "@nodeknit/app-mcp
 import { getServices, type OpenPostServices } from "../services/registry.js";
 import { WorkflowError, type Actor } from "../services/workflow/contracts.js";
 import { actorOf, isAssistantCaller } from "./access.js";
+import { scopeAllows, scopeOfActor, scopeOfCaller } from "./scopes.js";
 
 /** Shared plumbing of the OpenPost MCP tools: error mapping, param checks, DTO helpers. */
 
@@ -54,11 +55,16 @@ export function defineTool(
   const { handler, workerOnly, ...rest } = def;
   return {
     ...rest,
-    ...(workerOnly ? { access: (caller) => !isAssistantCaller(caller) } : {}),
+    // Hidden from the catalogue of whoever may not call it: the person's assistant (workerOnly), a scoped key.
+    access: (caller) => (!workerOnly || !isAssistantCaller(caller)) && scopeAllows(scopeOfCaller(caller), def.name),
     mode: "user",
     async handler(params, ctx) {
       try {
         const actor = actorOf(ctx);
+        const scope = scopeOfActor(actor);
+        if (!scopeAllows(scope, def.name)) {
+          throw new WorkflowError("FORBIDDEN", `This key (scope ${scope}) may not call ${def.name}: it reads the project and answers conversations only`);
+        }
         const input = params && typeof params === "object" && !Array.isArray(params) ? (params as Params) : {};
         return await handler(input, actor, ctx);
       } catch (error) {

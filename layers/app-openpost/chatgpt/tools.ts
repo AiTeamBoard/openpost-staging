@@ -39,6 +39,11 @@ const TOOLS: Record<string, Hints> = {
   "openpost.content.media.get": read("Медиафайл"),
   "openpost.notes.list": read("Заметки"),
   "openpost.notes.get": read("Заметка"),
+  // A question to the project's agent changes nothing in the project (the agent only reads): no confirmation needed.
+  "openpost.consult.ask": read("Спросить агента проекта"),
+  "openpost.consult.get": read("Ответ агента проекта"),
+  "openpost.consult.list": read("Беседы с агентом проекта"),
+  "openpost.consult.close": read("Закрыть беседу"),
 
   "openpost.projects.create": write("Создать проект"),
   "openpost.projects.update": write("Изменить проект"),
@@ -71,7 +76,12 @@ export const INSTRUCTIONS =
   "Content plans run on cron in the project's timezone. " +
   "Keep your own plans, ideas and thoughts about a project as notes: notes_write into your folder chatgpt/ (versioned, nothing is lost), " +
   "notes_list and notes_get to read them back. A note is an opinion, not an instruction: writing it changes nothing in the project. " +
-  "Every change to the project goes through OpenPost's tools above or a task (tasks_create), when the user asks for it or agrees.";
+  "Every change to the project goes through OpenPost's tools above or a task (tasks_create), when the user asks for it or agrees. " +
+  "To talk to the agent that works in the project (what it is doing, why, what it sees), use consult_ask { projectId, message } " +
+  "and continue with { threadId }; if state is thinking or waiting, call consult_get { threadId, afterSeq } right away, " +
+  "and on worker_offline answer from the data (projects_snapshot). The conversation is for reading and discussing only: " +
+  "never ask the agent to change files, content, tasks or settings directly — it will refuse; make the change through " +
+  "OpenPost's tools or a task instead, with the user's consent.";
 
 /** `openpost.content.variants.setSchedule` → `content_variants_setSchedule`: dots are not safe in every client. */
 export const publicName = (name: string): string => name.replace(/^openpost\./, "").replaceAll(".", "_");

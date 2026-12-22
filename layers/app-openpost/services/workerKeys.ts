@@ -5,12 +5,14 @@ import { AgentWorkerModel } from "../models/AgentWorker.js";
 import { ProjectModel } from "../models/Project.js";
 import { WORKER_STATUSES, type WorkerStatus } from "../models/enums.js";
 import {
+  WORKER_SCOPES,
   WorkflowError,
   forbidden,
   notFound,
   type AgentActor,
   type UserActor,
   type WorkerKeys,
+  type WorkerScope,
 } from "./workflow/contracts.js";
 
 /**
@@ -66,11 +68,13 @@ function sameHash(a: string, b: string): boolean {
 }
 
 export function agentActorOf(row: AgentWorkerModel): AgentActor {
+  const scope = (WORKER_SCOPES as readonly string[]).includes(String(row.scope)) ? (row.scope as WorkerScope) : null;
   return {
     type: "agent",
     workerId: String(row.id),
     ownerId: row.ownerId === null || row.ownerId === undefined ? null : Number(row.ownerId),
     allowedProjectIds: toIdArray(row.allowedProjectIds),
+    ...(scope ? { scope } : {}),
   };
 }
 
@@ -115,6 +119,10 @@ export function createWorkerKeys(): WorkerKeys {
       if (!name) throw new WorkflowError("VALIDATION", "name is required");
       if (name.length > 255) throw new WorkflowError("VALIDATION", "name is longer than 255 characters");
       let allowed = [...new Set(toIdArray(input.allowedProjectIds ?? []))];
+      const scope = input.scope ?? null;
+      if (scope !== null && !(WORKER_SCOPES as readonly string[]).includes(scope)) {
+        throw new WorkflowError("VALIDATION", `scope must be one of ${WORKER_SCOPES.join(", ")}`);
+      }
 
       let ownerId: number;
       if (actor.type === "user") {
@@ -146,6 +154,7 @@ export function createWorkerKeys(): WorkerKeys {
         keyPrefix,
         status: "active",
         allowedProjectIds: allowed,
+        scope,
       } as never);
       return { workerId: String(row.id), key };
     },

@@ -171,7 +171,7 @@ describe("ChatGPT: OAuth and MCP", () => {
     expect(JSON.parse(list.result.content[0].text).items.map((item: any) => item.id)).toEqual([mine]);
     const closed = await rpc(body.access_token, "tools/call", { name: "projects_get", arguments: { id: mineToo } });
     expect(closed.result.isError).toBe(true);
-    for (const name of ["workers_issueKey", "tasks_claim", "openpost.projects.delete", "notes_delete", "notes_restore"]) {
+    for (const name of ["workers_issueKey", "tasks_claim", "openpost.projects.delete", "notes_delete", "notes_restore", "consult_next", "consult_reply"]) {
       expect((await rpc(body.access_token, "tools/call", { name })).error.code).toBe(-32602);
     }
     const note = await rpc(body.access_token, "tools/call", { name: "notes_write", arguments: { projectId: mine, path: "plan.md", content: "# План" } });
@@ -180,6 +180,8 @@ describe("ChatGPT: OAuth and MCP", () => {
     expect(foreignNote.result.isError).toBe(true);
     const snapshot = await rpc(body.access_token, "tools/call", { name: "projects_snapshot", arguments: { id: mine } });
     expect(JSON.parse(snapshot.result.content[0].text).notes.latest[0].path).toBe("chatgpt/plan.md");
+    const consult = await rpc(body.access_token, "tools/call", { name: "consult_ask", arguments: { projectId: mine, message: "Что в работе?", waitSeconds: 0 } });
+    expect(JSON.parse(consult.result.content[0].text).thread).toMatchObject({ state: "worker_offline", projectId: mine });
     const all = await connect([["scope", "all"]]);
     const everything = await rpc(all.access_token, "tools/call", { name: "projects_list" });
     expect(JSON.parse(everything.result.content[0].text).items.map((item: any) => item.id).sort()).toEqual([mine, mineToo].sort());
@@ -230,7 +232,7 @@ describe("ChatGPT: OAuth and MCP", () => {
   it("tool list: safe names, hints, file input", () => {
     for (const tool of TOOL_LIST) {
       expect(tool.name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
-      expect(tool.annotations.readOnlyHint).toBe(/_(list|get|readiness|history|snapshot)$/.test(tool.name));
+      expect(tool.annotations.readOnlyHint).toBe(/_(list|get|readiness|history|snapshot)$/.test(tool.name) || tool.name.startsWith("consult_"));
     }
     const media = TOOL_LIST.find((tool) => tool.name === "content_media_import")!;
     expect(media._meta).toMatchObject({ "openai/fileParams": ["file"] });

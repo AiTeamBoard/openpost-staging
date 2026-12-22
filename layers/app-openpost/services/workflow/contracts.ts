@@ -61,7 +61,12 @@ export interface AgentActor {
   ownerId: number | null;
   /** Empty = all of the owner's projects. */
   allowedProjectIds: string[];
+  /** "consult" = a conversation runner's key: reads and answers conversations only (mcp/scopes.ts). Absent = full. */
+  scope?: WorkerScope | null;
 }
+
+export const WORKER_SCOPES = ["consult"] as const;
+export type WorkerScope = (typeof WORKER_SCOPES)[number];
 
 export interface SystemActor {
   type: "system";
@@ -700,7 +705,10 @@ export interface PlanScheduler {
 
 export interface WorkerKeys {
   /** Returns the plaintext key ONCE. */
-  issue(actor: UserActor | AgentActor, input: { name: string; allowedProjectIds?: string[] }): Promise<{ workerId: string; key: string }>;
+  issue(
+    actor: UserActor | AgentActor,
+    input: { name: string; allowedProjectIds?: string[]; scope?: WorkerScope | null },
+  ): Promise<{ workerId: string; key: string }>;
   rotate(actor: UserActor, workerId: string): Promise<{ key: string }>;
   setStatus(actor: UserActor, workerId: string, status: "active" | "paused" | "revoked"): Promise<void>;
   /** For the MCP caller resolver: active worker by key, touches lastSeenAt. */

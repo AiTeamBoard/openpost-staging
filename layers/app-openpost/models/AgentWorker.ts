@@ -44,6 +44,13 @@ export class AgentWorkerModel extends Model {
   @Column({ type: DataType.JSON, allowNull: true })
   declare capabilities: unknown[] | null;
 
+  /**
+   * null = a full key. "consult" = a conversation runner: reads the project and answers ChatGPT's conversations
+   * (openpost.consult.next / reply), nothing else (mcp/scopes.ts).
+   */
+  @Column({ type: DataType.STRING(16), allowNull: true })
+  declare scope: string | null;
+
   @Column({ type: DataType.DATE, allowNull: true, field: "last_seen_at" })
   declare lastSeenAt: Date | null;
 

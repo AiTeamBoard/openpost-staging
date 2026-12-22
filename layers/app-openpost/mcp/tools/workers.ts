@@ -4,9 +4,9 @@ import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ProjectModel } from "../../models/Project.js";
 import { toIdArray } from "../../services/workerKeys.js";
 import { workerKeysService } from "../../services/actorFromRequest.js";
-import { forbidden } from "../../services/workflow/contracts.js";
+import { WORKER_SCOPES, forbidden } from "../../services/workflow/contracts.js";
 import { projectIdsFor } from "../access.js";
-import { defineTool, int, idList, invalid, iso, paging, pagingSchema, str, idItemSchema } from "../util.js";
+import { defineTool, int, idList, invalid, iso, oneOf, paging, pagingSchema, str, idItemSchema } from "../util.js";
 import { EFFORTS, ExecInputError, execCatalog, normalizeCapabilities, normalizeRunner, readCapabilities, readRunner } from "../../services/exec.js";
 
 /**
@@ -43,6 +43,8 @@ function workerDTO(row: AgentWorkerModel) {
     createdAt: iso(row.createdAt),
     runner: readRunner(row.runner),
     capabilities: readCapabilities(row.capabilities),
+    /** null = a full key; consult = the conversation runner's key (reads, answers conversations). */
+    scope: row.scope ?? null,
   };
 }
 
@@ -202,6 +204,11 @@ export const workersTools: IMcpTool[] = [
           description: "Projects the new key may access. Empty or omitted = all of the owner's projects (only if you are unrestricted).",
         },
         ownerId: { type: "integer", minimum: 1, description: "Admin key only (required there): the user who owns the new key." },
+        scope: {
+          type: "string",
+          enum: [...WORKER_SCOPES],
+          description: "consult = a key for the conversation runner: reads the project and answers ChatGPT's conversations, nothing else.",
+        },
       },
       required: ["name"],
       additionalProperties: false,
@@ -210,18 +217,19 @@ export const workersTools: IMcpTool[] = [
       const name = str(p, "name", { required: true, max: 255 });
       const allowedProjectIds = idList(p, "allowedProjectIds") ?? [];
       const ownerId = int(p, "ownerId");
+      const scope = oneOf(p, "scope", WORKER_SCOPES) ?? null;
       const keys = workerKeysService();
 
       let issued: { workerId: string; key: string };
       if (actor.type === "system") {
         if (!ownerId) throw invalid("ownerId is required with the admin key");
         // On behalf of that owner: allowedProjectIds must be the owner's projects.
-        issued = await keys.issue({ type: "user", userId: ownerId, isAdmin: false }, { name, allowedProjectIds });
+        issued = await keys.issue({ type: "user", userId: ownerId, isAdmin: false }, { name, allowedProjectIds, scope });
       } else {
         if (ownerId !== undefined && !(actor.type === "agent" && ownerId === actor.ownerId)) {
           throw forbidden("ownerId is for the admin key only");
         }
-        issued = await keys.issue(actor, { name, allowedProjectIds });
+        issued = await keys.issue(actor, { name, allowedProjectIds, scope });
       }
       const row = await AgentWorkerModel.findByPk(issued.workerId, { attributes: { exclude: ["keyHash"] } });
       return {
