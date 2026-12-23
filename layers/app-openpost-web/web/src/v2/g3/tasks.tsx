@@ -6,16 +6,43 @@ import { NetworkIcon } from "@/components/v2";
 import { formatAgo, isPast, shortId } from "@/v2/format";
 import { routes } from "@/v2/routes";
 import { gql, TASK_FIELDS, type GAccount, type GTask } from "./api";
-import { SOURCE_LABELS } from "./ui";
+import { ConfirmDialog, SOURCE_LABELS } from "./ui";
 import { ExecBadge } from "@/v2/exec";
 
 export const CANCEL_TASK = `mutation G3CancelTask($id: ID!) { cancelTask(id: $id) { ${TASK_FIELDS} } }`;
+export const DISMISS_TASK = `mutation G3DismissTask($id: ID!) { dismissTask(id: $id) { id status } }`;
 export const REASSIGN_TASK = `mutation G3ReassignTask($id: ID!, $workerId: ID) { reassignTask(id: $id, workerId: $workerId) { ${TASK_FIELDS} } }`;
 export const COMPLETE_TASK = `mutation G3CompleteTask($id: ID!, $result: JSON) { completeTask(id: $id, result: $result) { ${TASK_FIELDS} } }`;
 export const CREATE_TASK = `mutation G3CreateTask($input: CreateTaskInput!) { createTask(input: $input) { ${TASK_FIELDS} } }`;
 const RETRY_PUBLISH = `mutation G3TaskRetryPublish($variantId: ID!) { retryPublish(variantId: $variantId) { id openTaskId } }`;
 
 const SOURCE_ICONS = { plan: CalendarClock, auto: Zap, human: User } as const;
+
+export function TaskCloseDialog({ task, open, onOpenChange, onChanged }: {
+  task: GTask;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChanged: () => void;
+}) {
+  const dismiss = task.status === "failed";
+  const action = dismiss ? "Отклонить задание" : "Отменить задание";
+  const note = dismiss
+    ? "Задание перейдёт в «Отменено». Ошибка сохранится в истории."
+    : task.status === "claimed"
+      ? "Сервер отзовёт задание у агента."
+      : "Задание будет снято с очереди.";
+  const publicationNote = (task.type === "publish" || task.type === "verify") && (dismiss || task.status === "claimed")
+    ? " Если пост уже отправлен на площадку, проверьте его там."
+    : "";
+  return (
+    <ConfirmDialog open={open} onOpenChange={onOpenChange} title={`${action}?`}
+      description={`«${task.title}». ${note}${publicationNote}`} confirmLabel={action} destructive
+      onConfirm={async () => {
+        await gql(dismiss ? DISMISS_TASK : CANCEL_TASK, { id: task.id });
+        onChanged();
+      }} />
+  );
+}
 
 export function SourceBadge({ source, className }: { source: string; className?: string }) {
   const Icon = SOURCE_ICONS[source as keyof typeof SOURCE_ICONS] ?? Hand;

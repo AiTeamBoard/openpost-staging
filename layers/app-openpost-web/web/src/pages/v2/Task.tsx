@@ -28,7 +28,7 @@ import {
   type GWorker,
 } from "@/v2/g3/api";
 import {
-  CANCEL_TASK,
+  TaskCloseDialog,
   COMPLETE_TASK,
   HUMAN_TASK_TYPES,
   isLeaseStale,
@@ -512,25 +512,14 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
             {busy === "retry" ? <Spinner /> : <RotateCcw aria-hidden />} Повторить
           </Button>
         )}
-        {open && (
+        {(open || task.status === "failed") && (
           <Button size="sm" variant="outline" className="text-red-700 dark:text-red-300" disabled={!!busy} onClick={() => setCancelOpen(true)}>
-            <Ban aria-hidden /> Отменить
+            <Ban aria-hidden /> {task.status === "failed" ? "Отклонить" : "Отменить"}
           </Button>
         )}
       </div>
       {error && <span className="max-w-sm text-right text-xs text-red-700 dark:text-red-300">{error}</span>}
-      <ConfirmDialog
-        open={cancelOpen}
-        onOpenChange={setCancelOpen}
-        title="Отменить задание?"
-        description={task.status === "claimed" ? "Агент сейчас работает над заданием; он получит отказ при следующем обращении." : "Задание не будет выполнено."}
-        confirmLabel="Отменить задание"
-        destructive
-        onConfirm={async () => {
-          await gql(CANCEL_TASK, { id: task.id });
-          onChanged();
-        }}
-      />
+      <TaskCloseDialog task={task} open={cancelOpen} onOpenChange={setCancelOpen} onChanged={onChanged} />
       <ConfirmDialog
         open={completeOpen}
         onOpenChange={setCompleteOpen}

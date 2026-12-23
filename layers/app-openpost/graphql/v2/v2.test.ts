@@ -10,6 +10,7 @@ import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
+import { MediaFileModel } from "../../models/MediaFile.js";
 import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { createLocalDiskStorage, createMediaService } from "../../services/media/index.js";
 import { resetServices, setServices } from "../../services/registry.js";
@@ -454,6 +455,64 @@ describe("tasks", () => {
     expect(card.task.publication).toBeNull();
     const cancelled = await ok(w.userId, `mutation($id: ID!) { cancelTask(id: $id) { status } }`, { id: task.id });
     expect(cancelled.cancelTask.status).toBe("cancelled");
+  });
+
+  it("filters history and platforms before paginating and sorts in either direction", async () => {
+    const w = await world();
+    const day = 86_400_000;
+    const now = Date.now();
+    const recent = new Date(now - day);
+    const twoDaysAgo = new Date(now - 2.5 * day);
+    const old = new Date(now - 5 * day);
+    await AgentTaskModel.bulkCreate([
+      { title: "A completed yesterday", accountIds: [w.vkId], type: "publish", status: "done", finishedAt: recent },
+      { title: "B published earlier", accountIds: [w.vkId], type: "publish", status: "done", finishedAt: twoDaysAgo },
+      { title: "C completed earlier", accountIds: [w.vkId], type: "generate", status: "done", finishedAt: twoDaysAgo },
+      { title: "D completed last week", accountIds: [w.vkId], type: "generate", status: "done", finishedAt: old },
+      { title: "E still waiting", accountIds: [w.tgId, w.vkId], type: "generate", status: "pending", assignedWorkerId: w.agent.workerId },
+      { title: "F still failed", accountIds: [w.vkId], type: "publish", status: "failed", finishedAt: old },
+      { title: "G another platform", accountIds: [w.tgId], type: "publish", status: "done", finishedAt: recent },
+    ].map((task) => ({ ...task, projectId: w.projectId, runAt: old })));
+
+    const list = async (filter: Record<string, unknown>) => (await ok(
+      w.userId,
+      `query($filter: TaskFilterInput!) { tasks(filter: $filter) { total items { title source } } }`,
+      { filter: { projectId: w.projectId, socialNetwork: "vk", sortBy: "title", ...filter } },
+    )).tasks;
+    const visible = { historyDays: 3, publishedDays: 2 };
+    expect(await list({ ...visible, limit: 1, offset: 1 })).toEqual({
+      total: 4, items: [{ title: "C completed earlier", source: "human" }],
+    });
+    expect(await list({ ...visible, sortDirection: "desc", limit: 1 })).toEqual({
+      total: 4, items: [{ title: "F still failed", source: "auto" }],
+    });
+    expect((await list({ historyDays: 30 })).total).toBe(6);
+    expect((await list({ source: "auto", from: new Date(now - 3 * day).toISOString(), before: new Date(now - 2 * day).toISOString() })).items).toEqual([
+      { title: "B published earlier", source: "auto" },
+    ]);
+    expect((await list({ workerId: w.agent.workerId })).total).toBe(0);
+    expect((await list({ effectiveWorkerId: w.agent.workerId, needsAttention: true })).items).toEqual([
+      { title: "E still waiting", source: "human" },
+    ]);
+  });
+
+  it("dismisses only a failed task and keeps the error and image reference", async () => {
+    const w = await world();
+    const other = await world();
+    const media = await MediaFileModel.create({
+      projectId: w.projectId, name: "Cover", mimeType: "image/png", fileUrl: "/cover.png",
+    });
+    const task = await AgentTaskModel.create({
+      projectId: w.projectId, type: "generate", status: "failed", title: "Prepare cover",
+      lastError: "Generation failed", finishedAt: new Date(), runAt: new Date(),
+      payload: { referenceMediaIds: [media.id] },
+    });
+    const dismiss = `mutation($id: ID!) { dismissTask(id: $id) { status lastError finishedAt thumbnailUrl } }`;
+    expect(await errCode(other.userId, dismiss, { id: task.id })).toBe("NOT_FOUND");
+    expect((await ok(w.userId, dismiss, { id: task.id })).dismissTask).toEqual({
+      status: "cancelled", lastError: task.lastError, finishedAt: task.finishedAt!.toISOString(), thumbnailUrl: `/media/${media.id}`,
+    });
+    expect(await errCode(w.userId, dismiss, { id: task.id })).toBe("INVALID_TRANSITION");
   });
 });
 

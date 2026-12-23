@@ -60,6 +60,7 @@ import {
   type WorkflowService,
 } from "./contracts.js";
 import { iso, jsonArray, jsonObject, num, numOrNull, toEventDTO, toPublicationDTO, toRevisionDTO, toTaskDTO, toQuestionDTO, toTaskLogDTO, toVariantDTO, idOf, idOrNull } from "./dto.js";
+import { taskListConditions } from "./taskFilters.js";
 
 export interface WorkflowServiceOptions {
   now?: () => Date;
@@ -1370,8 +1371,16 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (filter.status?.length) where.status = { [Op.in]: filter.status.filter((s) => TASK_STATUSES.includes(s)) };
       if (filter.type?.length) where.type = { [Op.in]: filter.type };
       if (filter.workerId != null) where.workerId = filter.workerId;
+      const conditions = taskListConditions(filter, db(), clock());
+      if (conditions.length) where[Op.and] = conditions;
       const { limit, offset } = pageOf(filter.limit, filter.offset);
-      const { rows, count } = await AgentTaskModel.findAndCountAll({ where, order: [["runAt", "ASC"], ["id", "ASC"]], limit, offset });
+      const direction = filter.sortDirection === "desc" ? "DESC" : "ASC";
+      const { rows, count } = await AgentTaskModel.findAndCountAll({
+        where,
+        order: [[filter.sortBy ?? "runAt", direction], ["id", direction]],
+        limit,
+        offset,
+      });
       return { items: rows.map(toTaskDTO), total: count };
     },
 
@@ -1646,6 +1655,20 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         await finishTask(t, actor, task, { status: "cancelled", finishedAt: clock(), lockedUntil: null }, { manage: true });
         await returnPublishingVariant(t, task, actor, "task cancelled");
         await returnGeneratingVariant(t, task, "task cancelled", true);
+        return task;
+      });
+      return toTaskDTO(task);
+    },
+
+    async dismissTask(actor, taskId) {
+      assertHuman(actor);
+      const task = await runTx(async (t) => {
+        const task = await loadTask(actor, taskId, t);
+        if (task.status !== "failed") {
+          throw new WorkflowError("INVALID_TRANSITION", `Task is ${task.status}`, { status: task.status });
+        }
+        await task.update({ status: "cancelled" }, { transaction: t });
+        await logStatus(t, task, actor, "cancelled", "задание с ошибкой отклонено");
         return task;
       });
       return toTaskDTO(task);

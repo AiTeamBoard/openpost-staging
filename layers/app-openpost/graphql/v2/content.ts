@@ -13,6 +13,7 @@ import { RubricModel } from "../../models/Rubric.js";
 import { VariantRevisionModel } from "../../models/VariantRevision.js";
 import {
   CONTENT_FORMATS,
+  SOCIAL_NETWORKS,
   TASK_STATUSES,
   TASK_TYPES,
   VARIANT_FORMATS,
@@ -25,9 +26,11 @@ import { CONVERSIONS, REFRAMES, type Conversion, type Reframe } from "../../serv
 import { isVariantFormat } from "../../services/formats.js";
 import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
 import { findPostType, postTypeSnapshot } from "../../services/postTypes.js";
-import { notFound, type CreateTaskInput, type PublicationDTO, type RevisionDTO, type TaskContext, type TaskDTO, type UserActor, type VariantDTO } from "../../services/workflow/contracts.js";
+import { notFound, TASK_SOURCES, TASK_SORT_FIELDS, TASK_SORT_DIRECTIONS, type CreateTaskInput, type PublicationDTO, type RevisionDTO, type TaskContext, type TaskDTO, type UserActor, type VariantDTO } from "../../services/workflow/contracts.js";
 import { iso, toEventDTO, toRevisionDTO, toTaskDTO, idOf, idOrNull } from "../../services/workflow/dto.js";
 import { variantDTOsFor } from "../../services/workflow/WorkflowServiceImpl.js";
+import { taskSource } from "../../services/workflow/taskFilters.js";
+import { isId } from "../../models/ids.js";
 import {
   authed,
   date,
@@ -122,11 +125,28 @@ const PUBLISH_TASKS = ["publish", "verify"];
 export const contentQueries: Record<string, Resolver> = {
   tasks: authed(async (actor, args) => {
     const f = (args.filter ?? {}) as Record<string, unknown>;
+    const from = date(f.from, "from") ?? undefined;
+    const before = date(f.before, "before") ?? undefined;
+    if (from && before && from >= before) throw invalid("Укажите конец диапазона позже начала", { field: "before" });
+    for (const field of ["historyDays", "publishedDays"] as const) {
+      const days = f[field] as number | null | undefined;
+      if (days != null && (days < 1 || days > 3650)) throw invalid(`${field} must be between 1 and 3650`, { field });
+    }
     return wf().listTasks(actor, {
       projectId: optId(f.projectId, "projectId") ?? undefined,
       status: listOf(f.status, TASK_STATUSES, "status"),
       type: listOf(f.type, TASK_TYPES, "type"),
       workerId: optId(f.workerId, "workerId") ?? undefined,
+      effectiveWorkerId: optId(f.effectiveWorkerId, "effectiveWorkerId") ?? undefined,
+      source: oneOf(f.source, TASK_SOURCES, "source"),
+      socialNetwork: oneOf(f.socialNetwork, SOCIAL_NETWORKS, "socialNetwork"),
+      needsAttention: f.needsAttention === true,
+      historyDays: (f.historyDays as number | null) ?? undefined,
+      publishedDays: (f.publishedDays as number | null) ?? undefined,
+      from,
+      before,
+      sortBy: oneOf(f.sortBy, TASK_SORT_FIELDS, "sortBy"),
+      sortDirection: oneOf(f.sortDirection, TASK_SORT_DIRECTIONS, "sortDirection"),
       limit: (f.limit as number | undefined) ?? undefined,
       offset: (f.offset as number | undefined) ?? undefined,
     });
@@ -431,6 +451,7 @@ export const contentMutations: Record<string, Resolver> = {
   ),
 
   cancelTask: authed((actor, args) => wf().cancelTask(actor, id(args.id))),
+  dismissTask: authed((actor, args) => wf().dismissTask(actor, id(args.id))),
   answerTaskQuestion: authed((actor, args) => {
     if (actor.type !== "user") throw notFound("Question");
     const selected = Array.isArray(args.selected) ? (args.selected as unknown[]).map(String) : [];
@@ -601,7 +622,25 @@ async function mediaOf(mediaIds: string[], projectId?: string) {
 
 export const contentTypes: Record<string, Record<string, Resolver>> = {
   Task: {
-    source: (t: TaskDTO) => (t.planId != null ? "plan" : ["revise", "publish", "verify", "unschedule", "check_feedback"].includes(t.type) ? "auto" : "human"),
+    source: taskSource,
+    thumbnailUrl: authed(async (_actor, _args, task: TaskDTO, context) => {
+      const variant = task.variantId != null
+        ? await memo(context, `thumb:variant:${task.variantId}`, () =>
+            PostVariantModel.findByPk(task.variantId!, { attributes: ["mediaIds"] }))
+        : task.publicationId != null
+          ? await memo(context, `thumb:pub:${task.publicationId}`, () =>
+              PostVariantModel.findOne({ where: { publicationId: task.publicationId }, attributes: ["mediaIds"], order: [["id", "ASC"]] }))
+          : null;
+      const refs = task.payload?.referenceMediaIds;
+      const ids = [...new Set([...(variant?.mediaIds ?? []), ...(Array.isArray(refs) ? refs : [])].filter(isId))];
+      const media = await memo(context, `thumb:media:${task.projectId}:${ids.join(",")}`, () => mediaOf(ids, task.projectId));
+      for (const item of media) {
+        if (item.status !== "ready") continue;
+        if (item.kind === "image") return item.previewUrl ?? item.url;
+        if (item.kind === "video" && item.previewUrl) return item.previewUrl;
+      }
+      return null;
+    }),
     openQuestionCount: authed((_actor, _args, t: TaskDTO) => AgentTaskQuestionModel.count({ where: { taskId: t.id, status: "open" } })),
     variant: authed(async (actor, _args, t: TaskDTO, context) => {
       try {

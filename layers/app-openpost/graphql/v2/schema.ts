@@ -468,6 +468,8 @@ type Task {
   finishedAt: String
   "plan (from a content plan) | auto (revise/publish/verify/unschedule created by a decision, check_feedback by the account's schedule) | human"
   source: String!
+  "An image or video poster from the related post or task references."
+  thumbnailUrl: String
   "The agent's stage plan and where it is now; null until it reports (reset on every claim)."
   progress: TaskProgress
   "Last sign of life from the holder (claim, heartbeat or progress)."
@@ -591,11 +593,37 @@ type TaskPage {
   total: Int!
 }
 
+enum TaskSortField {
+  runAt
+  title
+  status
+}
+
+enum TaskSortDirection {
+  asc
+  desc
+}
+
 input TaskFilterInput {
   projectId: ID
   status: [String!]
   type: [String!]
   workerId: ID
+  "The worker who took the task or, if nobody took it, the assigned worker."
+  effectiveWorkerId: ID
+  source: String
+  socialNetwork: String
+  needsAttention: Boolean
+  "Limit the age of done and cancelled tasks."
+  historyDays: Int
+  "Limit the age of successful publish tasks."
+  publishedDays: Int
+  "Inclusive lower bound on completion time (or runAt for an open task)."
+  from: String
+  "Exclusive upper bound on completion time (or runAt for an open task)."
+  before: String
+  sortBy: TaskSortField
+  sortDirection: TaskSortDirection
   limit: Int
   offset: Int
 }
@@ -1256,6 +1284,8 @@ extend type Mutation {
   "After the prototype is approved: a task for some of its waiting platforms."
   continuePrototype(publicationId: ID!, accountIds: [ID!]!): Task!
   cancelTask(id: ID!): Task!
+  "Human only: dismiss a failed task, keeping its error in task history."
+  dismissTask(id: ID!): Task!
   "workerId null = anyone may take it."
   reassignTask(id: ID!, workerId: ID): Task!
   completeTask(id: ID!, result: JSON): Task!

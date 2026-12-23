@@ -438,11 +438,25 @@ export interface ScheduledInput {
   note?: string | null;
 }
 
+export const TASK_SOURCES = ["plan", "auto", "human"] as const;
+export const TASK_SORT_FIELDS = ["runAt", "title", "status"] as const;
+export const TASK_SORT_DIRECTIONS = ["asc", "desc"] as const;
+
 export interface TaskFilter {
   projectId?: string;
   status?: TaskStatus[];
   type?: TaskType[];
   workerId?: string;
+  effectiveWorkerId?: string;
+  source?: (typeof TASK_SOURCES)[number];
+  socialNetwork?: string;
+  needsAttention?: boolean;
+  historyDays?: number;
+  publishedDays?: number;
+  from?: Date;
+  before?: Date;
+  sortBy?: (typeof TASK_SORT_FIELDS)[number];
+  sortDirection?: (typeof TASK_SORT_DIRECTIONS)[number];
   limit?: number;
   offset?: number;
 }
@@ -520,6 +534,7 @@ export interface WorkflowService {
   failTask(actor: Actor, taskId: string, error: string, opts?: { retry?: boolean }): Promise<TaskDTO>;
   releaseTask(actor: AgentActor, taskId: string): Promise<TaskDTO>;
   cancelTask(actor: Actor, taskId: string): Promise<TaskDTO>;
+  dismissTask(actor: Actor, taskId: string): Promise<TaskDTO>;
   reassignTask(actor: Actor, taskId: string, workerId: string | null): Promise<TaskDTO>;
   /** Fails expired publish tasks for human review. Requeues other expired tasks while attempts remain. */
   expireLeases(now?: Date): Promise<number>;
