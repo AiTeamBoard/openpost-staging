@@ -210,6 +210,40 @@ describe("video notes: review → revise → answers", () => {
     await expectCode(workflow.requestChanges(w.user, variantId, " "), "VALIDATION");
   });
 
+  it("cancel unsent edits: a new one is deleted, a reopened one goes back to the agent's answer", async () => {
+    const w = await world();
+    const access = createProjectAccess();
+    const workflow = createWorkflowService({ access });
+    const notes = createVideoNotesService({ access });
+    const clip = await w.media("video", "cancel.mp4");
+    const pub = await workflow.createPublication(w.user, {
+      projectId: w.projectId,
+      name: "Отмена",
+      variants: [{ accountId: w.shortsId, revision: { content: "s", mediaIds: [clip] } }],
+      submit: true,
+    });
+    const variantId = pub.variants[0].id;
+    const answered = await notes.add(w.user, variantId, { kind: "comment", startSec: 1, text: "темно" });
+    await notes.resolve(w.user, answered.id, { status: "declined", reply: "так задумано" });
+    await notes.reopen(w.user, answered.id, "всё же осветлить");
+    await notes.add(w.user, variantId, { kind: "comment", startSec: 2, text: "передумал" });
+    expect((await notes.unsent(w.user, w.projectId))[0]).toMatchObject({ variantId, count: 2 });
+
+    await expectCode(notes.discardUnsent(w.agent as never, [variantId]), "FORBIDDEN");
+    expect(await notes.discardUnsent(w.user, [variantId, variantId])).toBe(2);
+    expect(await notes.unsent(w.user, w.projectId)).toEqual([]);
+    const after = await notes.list(w.user, variantId);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id: answered.id, status: "declined" });
+    expect(after[0].thread.map((m) => m.status)).toEqual(["declined", "reopened", "declined"]);
+
+    // sent edits are not drafts: cancelling leaves them with the agent
+    const sent = await notes.add(w.user, variantId, { kind: "comment", startSec: 3, text: "обрезать конец" });
+    await workflow.requestChanges(w.user, variantId, "");
+    expect(await notes.discardUnsent(w.user, [variantId])).toBe(0);
+    expect((await notes.list(w.user, variantId)).map((n) => n.id)).toContain(sent.id);
+  });
+
   it("sending without «все площадки» goes to this variant only", async () => {
     const w = await world();
     const access = createProjectAccess();

@@ -1295,6 +1295,8 @@ extend type Mutation {
   addVideoNote(variantId: ID!, input: VideoNoteInput!): VideoNote!
   updateVideoNote(id: ID!, input: VideoNoteInput!): VideoNote!
   deleteVideoNote(id: ID!): Boolean!
+  "Cancel the unsent edits of these variants (the task list): new ones are deleted, reopened ones return to the agent's answer. Returns how many."
+  discardEdits(variantIds: [ID!]!): Int!
   "Close a note yourself: done | declined."
   resolveVideoNote(id: ID!, status: String!, reply: String): VideoNote!
   reopenVideoNote(id: ID!, comment: String): VideoNote!

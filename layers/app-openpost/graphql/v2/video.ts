@@ -50,6 +50,11 @@ export const videoMutations: Record<string, Resolver> = {
     await notes().remove(actor, id(args.id));
     return true;
   }),
+  discardEdits: authed((actor, args) => {
+    const variantIds = Array.isArray(args.variantIds) ? (args.variantIds as unknown[]).map((v) => id(v, "variantId")) : [];
+    if (!variantIds.length) throw invalid("variantIds is required", { field: "variantIds" });
+    return notes().discardUnsent(actor, variantIds);
+  }),
   resolveVideoNote: authed((actor, args) =>
     notes().resolve(actor, id(args.id), {
       status: oneOf(args.status, ["done", "declined"] as const, "status")!,

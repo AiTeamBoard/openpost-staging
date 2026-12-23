@@ -164,6 +164,11 @@ export interface VideoNotesService {
   update(actor: UserActor, noteId: string, input: VideoNoteInput): Promise<VideoNoteDTO>;
   /** Human only, open notes only. */
   remove(actor: UserActor, noteId: string): Promise<void>;
+  /**
+   * Human only: cancel the unsent edits of variants waiting for review (the «Правки к отправке» list).
+   * A new edit is deleted; a reopened one goes back to the agent's answer. → how many edits.
+   */
+  discardUnsent(actor: UserActor, variantIds: string[]): Promise<number>;
   /** Agent (holding a task on the variant) or human: open → done / declined. */
   resolve(actor: Actor, noteId: string, input: ResolveInput): Promise<VideoNoteDTO>;
   /** Human: done / declined → open, with an optional comment. */
@@ -776,6 +781,48 @@ export function createVideoNotesService(deps: { access: ProjectAccess; now?: () 
           throw new WorkflowError("CONFLICT", "The note already has an answer: it stays in the history");
         }
         await note.destroy({ transaction: t });
+      });
+    },
+
+    async discardUnsent(actor, variantIds) {
+      assertHuman(actor);
+      return runTx(async (t) => {
+        let count = 0;
+        for (const variantId of [...new Set(variantIds)]) {
+          const { variant } = await loadVariant(actor, variantId, t);
+          // Sent or approved meanwhile: the list no longer shows it, leave its edits alone.
+          if (variant.status !== "pending_review") continue;
+          const drafts = await VideoNoteModel.findAll({
+            where: { variantId: variant.id, status: "open", sentAt: null },
+            transaction: t,
+            lock: t.LOCK.UPDATE,
+          });
+          for (const note of drafts) {
+            count += 1;
+            const thread = threadOf(note.thread);
+            const answer = [...thread].reverse().find((m) => m.status === "done" || m.status === "declined");
+            if (!answer) {
+              await note.destroy({ transaction: t });
+              continue;
+            }
+            const status = answer.status as Exclude<VideoNoteStatus, "open">;
+            const revisionId = answer.revisionId ?? null;
+            const comment = "Переоткрытие отменено";
+            note.set({ status, resolvedRevisionId: revisionId, thread: [...thread, message(actor, comment, { status, revisionId })] });
+            await note.save({ transaction: t });
+            await journal(t, {
+              variantId: idOf(variant.id),
+              action: "note_resolved",
+              from: variant.status,
+              to: variant.status,
+              actor,
+              revisionId,
+              comment,
+              data: { noteId: idOf(note.id), status, startSec: Number(note.startSec), endSec: note.endSec == null ? null : Number(note.endSec) },
+            });
+          }
+        }
+        return count;
       });
     },
 

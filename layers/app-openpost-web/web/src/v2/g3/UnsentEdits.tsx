@@ -1,10 +1,11 @@
 /* «Правки к отправке»: варианты на согласовании, у которых правки поставлены, но не отправлены агенту. Сверху списка заданий. */
 import * as React from "react";
-import { Loader2, Send } from "lucide-react";
+import { Loader2, Send, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { routes } from "@/v2/routes";
+import { ConfirmDialog } from "@/v2/g1/ui";
 import { errorText, gql, useGql } from "@/v2/g3/api";
 
 interface UnsentItem {
@@ -19,6 +20,8 @@ interface UnsentItem {
 const UNSENT = `query G3Unsent($projectId: ID!) { unsentEdits(projectId: $projectId) { variantId publicationId publicationName accountName socialNetwork count } }`;
 const SEND = `mutation G3SendEdits($variantIds: [ID!]!, $comment: String, $allPlatforms: Boolean) { sendEdits(variantIds: $variantIds, comment: $comment, allPlatforms: $allPlatforms) { id status } }`;
 
+const DISCARD = `mutation G3DiscardEdits($variantIds: [ID!]!) { discardEdits(variantIds: $variantIds) }`;
+
 const plural = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "правка" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "правки" : "правок");
 
 export function UnsentEdits({ projectId }: { projectId: string }) {
@@ -28,6 +31,7 @@ export function UnsentEdits({ projectId }: { projectId: string }) {
   const [comment, setComment] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [confirming, setConfirming] = React.useState(false);
 
   // Keep only the rows that still exist (a send or a live refresh removes them).
   React.useEffect(() => {
@@ -64,6 +68,13 @@ export function UnsentEdits({ projectId }: { projectId: string }) {
     }
   };
 
+  const discard = async () => {
+    await gql(DISCARD, { variantIds: [...picked] });
+    setError(null);
+    setPicked(new Set());
+    q.reload();
+  };
+
   return (
     <section aria-label="Правки к отправке" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/30">
       <div className="flex flex-wrap items-center gap-3 border-b border-amber-200 px-4 py-2 dark:border-amber-800">
@@ -94,6 +105,10 @@ export function UnsentEdits({ projectId }: { projectId: string }) {
       </ul>
       <div className="flex flex-wrap items-center gap-2 border-t border-amber-200 px-4 py-2 dark:border-amber-800">
         <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Общий комментарий (необязательно)" className="h-8 min-w-48 flex-1 text-xs" />
+        <Button size="sm" variant="outline" disabled={!picked.size || busy} onClick={() => setConfirming(true)}>
+          <Trash2 aria-hidden />
+          Отменить выбранные
+        </Button>
         <Button size="sm" disabled={!picked.size || busy} onClick={send}>
           {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
           Отправить выбранные{picked.size ? ` (${picked.size}: ${total} ${plural(total)})` : ""}
@@ -104,6 +119,19 @@ export function UnsentEdits({ projectId }: { projectId: string }) {
           {error}
         </p>
       )}
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={`Отменить правки (${total})?`}
+        description={
+          <p>
+            Неотправленные правки выбранных вариантов удалятся, общие — на всех площадках. Переоткрытые вернутся к прежнему ответу агента. Вернуть удалённое нельзя.
+          </p>
+        }
+        confirmLabel="Отменить правки"
+        destructive
+        onConfirm={discard}
+      />
     </section>
   );
 }
