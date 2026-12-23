@@ -48,7 +48,7 @@
 | `PUT /devices/me/push` | да | `{token}` — FCM-токен этой установки → `{ok, enabled}` (`enabled: false` — на сервере нет ключа FCM; токен всё равно сохраняется) |
 | `DELETE /devices/me/push` | да | перестать присылать уведомления на это устройство (вход остаётся) → `{ok: true}` |
 | `GET /me` | да | `{user, rights, device, projects, server}` |
-| `GET /media/:id/url?variant=original\|preview\|storyboard` | да | подписанная ссылка для плеера: `{url, path, expiresAt, mimeType, kind}` |
+| `GET /media/:id/url?variant=original\|preview\|storyboard\|play` | да | подписанная ссылка для плеера: `{url, path, expiresAt, variant, mimeType, kind}`; `play` — лёгкая копия, если она готова, иначе оригинал; `variant` в ответе — что подписано на самом деле |
 | `GET /live/url` | да | подписанная ссылка на `/graphql/live` для `EventSource` браузера |
 | `POST /assistant/session` | да | первый вопрос ассистенту — можно ли этому человеку и где маршруты: `{transport: "mobile-proxy", model, title, base}` (см. «Ассистент») |
 | `GET/POST/DELETE /assistant/agent/<маршрут>` | да | маршруты агента для чата (статус, история, диалоги, запуск, SSE) от имени человека; ответы агента как есть (см. «Ассистент») |
@@ -124,7 +124,8 @@ GET /api/mobile/media/<id>/url   (Authorization: Bearer opm_…)
 - `sig` = HMAC-SHA256 от `path \n deviceId \n exp` ключом, выведенным из `SECRET`. Подпись покрывает точный путь:
   ссылка открывает **один файл** (или `/preview`, `/storyboard` этого файла, если их и просили), ни токена, ни
   ключа в адресе нет.
-- Срок — `MOBILE_SIGNED_URL_TTL_SECONDS` (600 с). Устройство проверяется на каждом запросе: выход, «Отключить»
+- Срок — `MOBILE_SIGNED_URL_TTL_SECONDS` (600 с), для `variant=play` — `MOBILE_PLAY_URL_TTL_SECONDS` (3600 с): просмотр ставят
+  на паузу и перематывают, а плеер докачивает по той же ссылке. Устройство проверяется на каждом запросе: выход, «Отключить»
   или смена пароля гасят ссылки сразу. Истёкшая / чужая / изменённая → 401; приложение просто берёт новую.
 - `Range` работает как обычно (`206`, `Content-Range`, `Accept-Ranges: bytes`). Файл чужого проекта → 404 уже на
   `/url`. Для нативного плеера можно не подписывать, а слать заголовок `Authorization` прямо на `/media/<id>`.
@@ -328,6 +329,7 @@ cookie `adminizer_jwt` и отдаёт его ответ как есть. Еди
 | `CAPTCHA_POW_DIFFICULTY` | `3000` | сложность PoW, мс |
 | `MOBILE_PAIRING_TTL_SECONDS` | `300` | срок кода подключения |
 | `MOBILE_SIGNED_URL_TTL_SECONDS` | `600` | срок подписанной ссылки |
+| `MOBILE_PLAY_URL_TTL_SECONDS` | `3600` | срок ссылки для просмотра (`variant=play`) |
 | `MOBILE_API_ALLOW_HTTP` | — | `true` — разрешить вход по http в проде |
 | `FCM_SERVICE_ACCOUNT` | — | ключ сервисного аккаунта Firebase (JSON целиком или путь к файлу); без него push выключен |
 

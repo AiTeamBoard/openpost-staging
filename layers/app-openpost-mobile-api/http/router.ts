@@ -21,7 +21,7 @@ import {
 import { ERROR_STATUS, MobileError } from "../lib/errors.js";
 import { pushConfigured } from "../lib/push/index.js";
 import { consumePairingCode, linkPairingDevice } from "../lib/pairing.js";
-import { signPath } from "../lib/signedUrl.js";
+import { playUrlTtlSeconds, signPath } from "../lib/signedUrl.js";
 import { Op } from "sequelize";
 import { assistantAvailable, openAssistantSession, SessionError, type OpenedSession } from "../../app-openpost/assistant/session.js";
 import { AGENT_PROXY_BASE, proxyAgent } from "./assistantProxy.js";
@@ -368,10 +368,6 @@ export function createMobileApiRouter(deps: MobileRouterDeps = {}): Router {
   });
 
   /**
-   * `GET /media/:id/url?variant=original|preview|storyboard` → `{url, expiresAt}`: a link the player opens
-   * without headers. The file must be visible to the person (404 otherwise).
-   */
-  /**
    * Opens adminizer's session for the person behind the device token. The same check as the web door
    * (`openAssistantSession`): the assistant must be on, and the person's group must carry its right.
    * Throws MobileError: 401 dead token, 403 not allowed, 503 off.
@@ -425,6 +421,11 @@ export function createMobileApiRouter(deps: MobileRouterDeps = {}): Router {
     }
   });
 
+  /**
+   * `GET /media/:id/url?variant=original|preview|storyboard|play` → `{url, expiresAt, variant}`: a link the player
+   * opens without headers. The file must be visible to the person (404 otherwise). `play` = whatever starts fastest:
+   * the light copy when it is ready, else the original; `variant` in the answer says which one was signed.
+   */
   router.get("/media/:id/url", async (req, res) => {
     const lang = langOf(req);
     try {
@@ -434,16 +435,18 @@ export function createMobileApiRouter(deps: MobileRouterDeps = {}): Router {
       const row = await loadUserRow(Number(user.id));
       const actor: UserActor = { type: "user", userId: Number(user.id), isAdmin: Boolean(row?.isAdministrator) };
       const media = await getServices().media.get(actor, id);
-      const variant = String(req.query.variant ?? "original");
-      if (!["original", "preview", "storyboard"].includes(variant)) {
-        throw new MobileError("invalid", "variant: original | preview | storyboard");
+      const asked = String(req.query.variant ?? "original");
+      if (!["original", "preview", "storyboard", "play"].includes(asked)) {
+        throw new MobileError("invalid", "variant: original | preview | storyboard | play");
       }
+      const variant = asked === "play" ? (media.kind === "video" && media.av?.proxy ? "preview" : "original") : asked;
       const path = variant === "original" ? `/media/${media.id}` : `/media/${media.id}/${variant}`;
-      const signed = signPath(path, String(device.id));
+      const signed = signPath(path, String(device.id), asked === "play" ? { ttlSeconds: playUrlTtlSeconds() } : {});
       send(res, {
         url: `${serverUrlOf(req)}${signed.url}`,
         path: signed.url,
         expiresAt: signed.expiresAt.toISOString(),
+        variant,
         mimeType: media.mimeType,
         kind: media.kind,
       });

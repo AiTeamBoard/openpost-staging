@@ -22,6 +22,9 @@ import {
  * Background processing of uploaded video / audio (ffmpeg): duration and size (probe), a filmstrip
  * sprite for the review timeline (storyboard) and the sound wave (waveform). The result lives in
  * `media_files.metadata.av`; derived files under `<MEDIA_ROOT>/.derived/<mediaId>/`.
+ * Two queues: the size and a poster of every new file at once (under a second each — what lists and the feed
+ * show), then the long steps, one file at a time: the filmstrip and the wave, then the light playback copy.
+ * One at a time on purpose: ffmpeg takes every core, so side by side each of them only ends later (measured).
  * Frames for the agent and the UI are cut on request and cached there too.
  *
  * Local disk only (needs MediaStorage.localPath). VIDEO_PROCESSING=off disables it.
@@ -83,6 +86,9 @@ const framePath = (key: string, ms: number, width: number, crop?: FrameCrop) =>
   `${derivedDir(key)}/frames/${ms}_${width}${crop ? `_${crop}` : ""}.jpg`;
 
 export const FRAME_WIDTHS = [160, 320, 640, 1280] as const;
+const POSTER_WIDTH = 640;
+/** Files probed at once. */
+const QUICK_AT_ONCE = 2;
 
 const exists = (file: string) => access(file).then(() => true, () => false);
 
@@ -111,9 +117,19 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
   const log = deps.log ?? ((msg: string, err?: unknown) => console.warn(`[openpost/video] ${msg}`, err ?? ""));
   const enabled = () => process.env.VIDEO_PROCESSING !== "off" && typeof storage.localPath === "function";
 
-  const queue: string[] = [];
+  /** What the first step found, for the long ones. */
+  interface Prepared {
+    mediaId: string;
+    file: string;
+    key: string;
+    info: ProbeResult;
+  }
+
+  const fresh: string[] = [];
+  const prepared: Prepared[] = [];
   const queued = new Set<string>();
-  let running: Promise<void> | null = null;
+  const quick = new Set<Promise<void>>();
+  let long: Promise<void> | null = null;
 
   /** Small semaphore so a burst of frame requests doesn't start dozens of ffmpeg processes. */
   let frameSlots = 2;
@@ -142,15 +158,64 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
     await row.update({ metadata, ...extra });
   }
 
-  async function processOne(mediaId: string): Promise<AvMeta | null> {
+  /** Cut one frame (or take the cached one); simultaneous requests for the same frame share one ffmpeg. */
+  async function cutFrame(row: MediaFileModel, sec: number, width: number, crop?: FrameCrop): Promise<string> {
+    const ms = Math.round(sec * 1000);
+    const rel = framePath(derivedKeyOf(String(row.id), row.metadata), ms, width, crop);
+    const pending = frameInFlight.get(rel);
+    if (pending) return pending;
+    const out = local(rel);
+    const job = (async () => {
+      if (await exists(out)) return out;
+      return withFrameSlot(async () => {
+        await mkdir(path.dirname(out), { recursive: true });
+        await frame(local(row.storagePath!), ms / 1000, out, width, crop);
+        if (!(await exists(out))) throw new WorkflowError("NOT_FOUND", "No frame at this time");
+        return out;
+      });
+    })().finally(() => frameInFlight.delete(rel));
+    frameInFlight.set(rel, job);
+    return job;
+  }
+
+  async function failed(mediaId: string, e: unknown): Promise<AvMeta> {
+    const error = e instanceof Error ? e.message : String(e);
+    log(`processing media ${mediaId} failed`, error);
+    const av: AvMeta = { status: "failed", error: error.slice(0, 500), version: AV_META_VERSION, processedAt: now().toISOString() };
+    await writeMeta(mediaId, av).catch(() => undefined);
+    return av;
+  }
+
+  /** The quick step: the size, the length and a poster. Null = nothing to process, or it failed (written down). */
+  async function prepare(mediaId: string): Promise<Prepared | null> {
     if (!enabled()) return null;
     const row = await MediaFileModel.findByPk(mediaId);
     if (!row || row.status !== "ready" || !row.storagePath || (row.kind !== "video" && row.kind !== "audio")) return null;
     const file = local(row.storagePath);
-    const key = derivedKeyOf(mediaId, row.metadata);
     await writeMeta(mediaId, { status: "running", version: AV_META_VERSION });
     try {
       const info = await probe(file);
+      // A video without a poster gets one from its own frame (shown in previews and the library). Cut now, so that
+      // the first person to open the list doesn't wait for ffmpeg; if that fails, it is cut when somebody asks.
+      const extra: Record<string, unknown> = {};
+      if (info.hasVideo && !row.previewUrl) {
+        const t = Math.min(1, info.durationSec / 2).toFixed(2);
+        await cutFrame(row, Number(t), POSTER_WIDTH).catch((e) => log(`poster of media ${mediaId} failed`, e));
+        extra.previewUrl = `/media/${mediaId}/frame?t=${t}&w=${POSTER_WIDTH}`;
+      }
+      await writeMeta(mediaId, { status: "running", version: AV_META_VERSION, ...info }, extra);
+      return { mediaId, file, key: derivedKeyOf(mediaId, row.metadata), info };
+    } catch (e) {
+      await failed(mediaId, e);
+      return null;
+    }
+  }
+
+  /** The long steps: the filmstrip and the wave (the review can start), then the light copy. */
+  async function finish({ mediaId, file, key, info }: Prepared): Promise<AvMeta | null> {
+    // Deleted while it waited for its turn.
+    if (!(await MediaFileModel.findByPk(mediaId, { attributes: ["id"] }))) return null;
+    try {
       let board: StoryboardInfo | null = null;
       if (info.hasVideo && info.durationSec > 0) {
         board = storyboardLayout(info.durationSec, info.width, info.height);
@@ -181,10 +246,8 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
         waveform: wave,
         proxy: wantProxy ? { status: "building" } : null,
       };
-      // A video without a poster gets one from its own frame (shown in previews and the library).
-      const extra = info.hasVideo && !row.previewUrl ? { previewUrl: `/media/${mediaId}/frame?t=${Math.min(1, info.durationSec / 2).toFixed(2)}&w=640` } : {};
       // The review can start now (with the original); the light copy follows.
-      await writeMeta(mediaId, av, extra);
+      await writeMeta(mediaId, av);
       if (wantProxy) {
         const out = local(proxyPath(key));
         try {
@@ -198,31 +261,46 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
       }
       return av;
     } catch (e) {
-      const error = e instanceof Error ? e.message : String(e);
-      log(`processing media ${mediaId} failed`, error);
-      const av: AvMeta = { status: "failed", error: error.slice(0, 500), version: AV_META_VERSION, processedAt: now().toISOString() };
-      await writeMeta(mediaId, av).catch(() => undefined);
-      return av;
+      return failed(mediaId, e);
     }
   }
 
+  async function processOne(mediaId: string): Promise<AvMeta | null> {
+    const found = await prepare(mediaId);
+    if (found) return finish(found);
+    const av = avMetaOf((await MediaFileModel.findByPk(mediaId, { attributes: ["id", "metadata"] }))?.metadata);
+    return av?.status === "failed" ? av : null;
+  }
+
   function pump() {
-    if (running) return;
-    running = (async () => {
-      while (queue.length) {
-        const id = queue.shift()!;
-        try {
-          await processOne(id);
-        } catch (e) {
+    while (fresh.length && quick.size < QUICK_AT_ONCE) {
+      const id = fresh.shift()!;
+      const job: Promise<void> = prepare(id)
+        .catch((e) => {
           log(`processing media ${id} crashed`, e);
-        } finally {
-          queued.delete(id);
-        }
-      }
-    })().finally(() => {
-      running = null;
-      if (queue.length) pump();
-    });
+          return null;
+        })
+        .then((found) => {
+          if (found) prepared.push(found);
+          else queued.delete(id);
+          quick.delete(job);
+          pump();
+        });
+      quick.add(job);
+    }
+    if (!long && prepared.length) {
+      const next = prepared.shift()!;
+      long = finish(next)
+        .then(
+          () => undefined,
+          (e) => log(`processing media ${next.mediaId} crashed`, e),
+        )
+        .then(() => {
+          queued.delete(next.mediaId);
+          long = null;
+          pump();
+        });
+    }
   }
 
   async function loadForFrame(mediaId: string) {
@@ -237,7 +315,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
     enqueue(mediaId) {
       if (!enabled() || queued.has(mediaId)) return;
       queued.add(mediaId);
-      queue.push(mediaId);
+      fresh.push(mediaId);
       pump();
     },
 
@@ -261,7 +339,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
     },
 
     async idle() {
-      while (running) await running;
+      while (quick.size || long) await Promise.all([...quick, long]);
     },
 
     process: processOne,
@@ -273,20 +351,7 @@ export function createVideoProcessor(deps: { storage: MediaStorage; now?: () => 
       let t = Number.isFinite(atSec) && atSec > 0 ? atSec : 0;
       // The last frame starts a bit before the end; asking past it yields no picture.
       if (duration && duration > 0) t = Math.min(t, Math.max(0, duration - 0.05));
-      const ms = Math.round(t * 1000);
-      const rel = framePath(derivedKeyOf(mediaId, row.metadata), ms, w, crop);
-      const out = local(rel);
-      if (await exists(out)) return out;
-      const pending = frameInFlight.get(rel);
-      if (pending) return pending;
-      const job = withFrameSlot(async () => {
-        await mkdir(path.dirname(out), { recursive: true });
-        await frame(local(row.storagePath!), ms / 1000, out, w, crop);
-        if (!(await exists(out))) throw new WorkflowError("NOT_FOUND", "No frame at this time");
-        return out;
-      }).finally(() => frameInFlight.delete(rel));
-      frameInFlight.set(rel, job);
-      return job;
+      return cutFrame(row, t, w, crop);
     },
 
     async storyboardFile(mediaId) {

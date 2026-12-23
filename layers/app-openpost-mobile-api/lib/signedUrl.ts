@@ -25,6 +25,15 @@ export function signedUrlTtlSeconds(): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 600;
 }
 
+/**
+ * Links for the full-screen viewer (`variant=play`) live longer: a person pauses, scrolls back and seeks, and an
+ * expired link would stop the player at the next Range request. Still one file for one device, checked every time.
+ */
+export function playUrlTtlSeconds(): number {
+  const n = Number(process.env.MOBILE_PLAY_URL_TTL_SECONDS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 3600;
+}
+
 function key(): Buffer {
   return createHmac("sha256", requireSecret("SECRET")).update("openpost-mobile-signed-url-v1").digest();
 }
@@ -38,9 +47,13 @@ export function isSignable(path: string): boolean {
 }
 
 /** `path?d=…&exp=…&sig=…` (extra query parameters, e.g. `t`/`w` of a frame, go after and are not signed). */
-export function signPath(path: string, deviceId: string, now = Date.now()): { url: string; expiresAt: Date } {
+export function signPath(
+  path: string,
+  deviceId: string,
+  { now = Date.now(), ttlSeconds = signedUrlTtlSeconds() }: { now?: number; ttlSeconds?: number } = {},
+): { url: string; expiresAt: Date } {
   if (!isSignable(path)) throw new Error(`Not signable: ${path}`);
-  const exp = Math.floor(now / 1000) + signedUrlTtlSeconds();
+  const exp = Math.floor(now / 1000) + ttlSeconds;
   const query = new URLSearchParams({ d: deviceId, exp: String(exp), sig: signature(path, deviceId, exp) });
   return { url: `${path}?${query}`, expiresAt: new Date(exp * 1000) };
 }
@@ -60,7 +73,7 @@ export async function userOfSignedRequest(req: Request): Promise<AuthUser | null
   if (!deviceId || !sig || !Number.isInteger(exp)) return null;
   const now = Math.floor(Date.now() / 1000);
   // Expired, or further ahead than any link this server signs.
-  if (exp < now || exp > now + signedUrlTtlSeconds() + 60) return null;
+  if (exp < now || exp > now + Math.max(signedUrlTtlSeconds(), playUrlTtlSeconds()) + 60) return null;
   const expected = Buffer.from(signature(path, deviceId, exp));
   const given = Buffer.from(sig);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;

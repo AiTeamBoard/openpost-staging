@@ -7,6 +7,7 @@
  *
  * Skip with E2E=0 (boots in ~10 s).
  */
+import { mkdir, writeFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import Puzzle from "crypto-puzzle";
@@ -284,6 +285,51 @@ describe.skipIf(!ENABLED)("mobile API (/api/mobile)", () => {
 
     await sleep((SIGNED_TTL + 1.2) * 1000);
     expect((await fetch(url, { headers: { Range: "bytes=0-9" } })).status).toBe(401);
+  }, 30_000);
+
+  it("variant=play: the light copy when it is ready, else the original; the link lives long enough to watch", async () => {
+    const token = await tokenOf("viewer@openpost.io", "viewer");
+    const id = await upload(token, viewerProjectId, "clip.png");
+    const play = async () => {
+      const res = await api("GET", `/media/${id}/url?variant=play`, { token });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return res.body.result as { url: string; path: string; variant: string; expiresAt: string };
+    };
+    const setAv = (kind: string, proxy: unknown) =>
+      db.query("UPDATE media_files SET kind = ?, metadata = ? WHERE id = ?", {
+        replacements: [kind, JSON.stringify({ av: { status: "done", version: 2, hasVideo: true, proxy } }), id],
+      });
+
+    // A picture, a video with no copy, a video whose copy is still being made: the original.
+    expect(await play()).toMatchObject({ variant: "original", path: expect.stringMatching(new RegExp(`^/media/${id}\\?d=`)) });
+    await setAv("video", null);
+    expect((await play()).variant).toBe("original");
+    await setAv("video", { status: "building" });
+    expect((await play()).variant).toBe("original");
+
+    // The copy is ready: its address, and it answers Range.
+    await setAv("video", { status: "ready", width: 540, height: 960, size: 11 });
+    const copy = path.join(app.tmp, "media", ".derived", id, "preview.mp4");
+    await mkdir(path.dirname(copy), { recursive: true });
+    await writeFile(copy, "0123456789a");
+    const ready = await play();
+    expect(ready.variant).toBe("preview");
+    expect(ready.path).toMatch(new RegExp(`^/media/${id}/preview\\?d=`));
+    const part = await fetch(ready.url, { headers: { Range: "bytes=2-5" } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-type")).toContain("video/mp4");
+    expect(await part.text()).toBe("2345");
+
+    // An hour for watching, though the ordinary links of this server live SIGNED_TTL seconds; still one file.
+    const left = new Date(ready.expiresAt).getTime() - Date.now();
+    expect(left).toBeGreaterThan(3_500_000);
+    expect(left).toBeLessThanOrEqual(3_600_000);
+    expect((await fetch(ready.url.replace("/preview", ""))).status).toBe(401);
+    const plain = await api("GET", `/media/${id}/url`, { token });
+    expect(plain.body.result.variant).toBe("original");
+    expect(new Date(plain.body.result.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(SIGNED_TTL * 1000);
+
+    expect((await api("GET", `/media/${id}/url?variant=nope`, { token })).status).toBe(400);
   }, 30_000);
 
   it("logout revokes the device: GraphQL, /me and its signed links → 401", async () => {
