@@ -489,29 +489,32 @@ describe("WorkflowService: tasks, claims and leases", () => {
     await expectCode(svc.completeTask(w.user, task.id), "INVALID_TRANSITION");
   });
 
-  it("expired publish lease returns the variant to approved; exhausted attempts fail it", async () => {
+  it("an expired publish lease requires a human to check the platform before retrying", async () => {
     const { svc, advance, clock } = makeService();
     const w = await world();
     const { vk } = await pendingPublication(svc, w);
     const a = await svc.approve(w.user, vk.id, vk.currentRevisionId!);
     await AgentTaskModel.update({ maxAttempts: 2 }, { where: { id: a.openTaskId! } });
 
-    await svc.claimTask(w.agent, { types: ["publish"] });
+    const claimed = await svc.claimTask(w.agent, { types: ["publish"], projectId: w.projectId });
+    expect(claimed?.task.id).toBe(a.openTaskId);
     expect((await PostVariantModel.findByPk(vk.id))?.status).toBe("publishing");
     advance(61);
     expect(await svc.expireLeases(new Date(clock.ms))).toBeGreaterThanOrEqual(1);
-    expect((await PostVariantModel.findByPk(vk.id))?.status).toBe("approved");
 
-    await svc.claimTask(w.agent, { types: ["publish"] });
-    advance(61);
-    expect(await svc.expireLeases(new Date(clock.ms))).toBeGreaterThanOrEqual(1);
-    expect((await AgentTaskModel.findByPk(a.openTaskId!))?.status).toBe("failed");
-    const v = await PostVariantModel.findByPk(vk.id);
-    expect(v?.status).toBe("failed");
-    expect(v?.needsHuman).toBe(true);
-    expect(await actions(vk.id)).toEqual([
-      "created", "submitted", "approved", "publish_started", "publish_returned", "publish_started", "publish_failed",
-    ]);
+    const { task, variant } = await svc.getTask(w.user, a.openTaskId!);
+    expect(task).toMatchObject({
+      status: "failed", attempt: 1, workerId: null, lockedUntil: null, lastError: expect.stringContaining("проверьте площадку"),
+    });
+    expect(variant).toMatchObject({ status: "failed", needsHuman: true, errorReason: task.lastError, lastRunTaskId: task.id });
+    expect(await actions(vk.id)).toEqual(["created", "submitted", "approved", "publish_started", "publish_failed"]);
+    expect(await svc.claimTask(w.agent2, { types: ["publish"], projectId: w.projectId })).toBeNull();
+    await expectCode(svc.retryPublish(w.agent, vk.id), "FORBIDDEN");
+
+    const retry = await svc.retryPublish(w.user, vk.id);
+    expect(retry.openTaskId).not.toBe(task.id);
+    const next = await svc.claimTask(w.agent2, { types: ["publish"], projectId: w.projectId });
+    expect(next?.task.id).toBe(retry.openTaskId);
   });
 
   it("failTask with retry goes back to pending until maxAttempts; release returns a task", async () => {

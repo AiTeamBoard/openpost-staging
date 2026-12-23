@@ -521,7 +521,7 @@ export interface WorkflowService {
   releaseTask(actor: AgentActor, taskId: string): Promise<TaskDTO>;
   cancelTask(actor: Actor, taskId: string): Promise<TaskDTO>;
   reassignTask(actor: Actor, taskId: string, workerId: string | null): Promise<TaskDTO>;
-  /** Returns expired leases to pending; publishing variants go back to approved. Called by the scheduler tick. */
+  /** Fails expired publish tasks for human review. Requeues other expired tasks while attempts remain. */
   expireLeases(now?: Date): Promise<number>;
 
   // content

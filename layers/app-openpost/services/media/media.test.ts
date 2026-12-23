@@ -49,13 +49,15 @@ async function expectCode(p: Promise<unknown>, code: WorkflowError["code"]) {
 }
 
 describe("LocalDiskStorage", () => {
+  let testDir: string;
   let root: string;
   let storage: MediaStorage;
   beforeAll(async () => {
-    root = await mkdtemp(path.join(os.tmpdir(), "op-media-"));
+    testDir = await mkdtemp(path.join(os.tmpdir(), "op-media-"));
+    root = path.join(testDir, "media");
     storage = createLocalDiskStorage(root);
   });
-  afterAll(async () => { await rm(root, { recursive: true, force: true }); });
+  afterAll(async () => { await rm(testDir, { recursive: true, force: true }); });
 
   it("streams a write and reads it back, including ranges", async () => {
     const data = Buffer.from("0123456789".repeat(1000));
@@ -89,12 +91,13 @@ describe("LocalDiskStorage", () => {
   });
 
   it("rejects path traversal and absolute paths", async () => {
-    for (const bad of ["../x", "1/../../x", "a/./b", "/etc/passwd", "\\x", "C:\\x", "", "a\0b"]) {
+    const outsideRoot = path.join(testDir, "x");
+    for (const bad of ["../x", "1/../../x", "a/./b", outsideRoot, "\\x", "C:\\x", "", "a\0b"]) {
       await expectCode(storage.put(bad, bytes(1), { maxBytes: 10 }), "VALIDATION");
       await expectCode(storage.get(bad), "VALIDATION");
       await expectCode(storage.remove(bad), "VALIDATION");
     }
-    expect(existsSync(path.join(path.dirname(root), "x"))).toBe(false);
+    expect(existsSync(outsideRoot)).toBe(false);
   });
 });
 

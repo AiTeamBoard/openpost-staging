@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { IMcpCaller, McpServer } from "@nodeknit/app-mcp";
+import type { Model } from "sequelize";
 import { callerOfAgent } from "../../mcp/access.js";
 import { OPENPOST_MCP_TOOLS } from "../../mcp/index.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
@@ -143,8 +144,8 @@ describe("consult: ChatGPT talks to the project's agent", () => {
 
   it("the asker never gets an answer next to a stale state, however the reply's writes interleave", async () => {
     // Hold the agent's message before and after its insert: both windows a waiting asker could fall into.
-    const hold = async (row: { from?: string }) => {
-      if (row.from === "worker") await new Promise((r) => setTimeout(r, 300));
+    const hold = async (row: Model) => {
+      if (row.get("from") === "worker") await new Promise((r) => setTimeout(r, 300));
     };
     ConsultMessageModel.addHook("beforeCreate", "test-hold", hold);
     ConsultMessageModel.addHook("afterCreate", "test-hold", hold);

@@ -119,8 +119,8 @@ export const tasksTools: IMcpTool[] = [
     workerOnly: true,
     description:
       "Extend the lease of a task you hold; returns the new `lockedUntil`. Call it periodically during long work " +
-      "(image/video generation, slow uploads). Error `LEASE_LOST` means the task was returned to the queue or taken " +
-      "by another worker — stop working on it and do not submit results for it.",
+      "(image/video generation, slow uploads). Error `LEASE_LOST` means your hold on the task ended. Stop work. " +
+      "If the lease of a publish task expires, a human checks the platform before retrying.",
     inputSchema: {
       type: "object",
       properties: { taskId: taskIdSchema },

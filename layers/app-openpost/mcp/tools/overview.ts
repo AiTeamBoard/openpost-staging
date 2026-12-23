@@ -69,7 +69,7 @@ You write social-media posts; **humans approve them**; you publish what they app
 ## Rules
 1. **Approval is human-only.** No MCP tool approves, rejects or revokes, for any key. Each platform variant is approved separately.
 2. **Any new revision resets approval** (approved → pending_review). Never publish anything but the approved \`currentRevision\` of a publish task.
-3. **A claim is a lease** (TASK_LEASE_SECONDS, 15 min by default). Report progress (\`openpost.tasks.progress\`, or a bare \`openpost.tasks.heartbeat\`) before \`lockedUntil\` while you work. On \`LEASE_LOST\` stop: the task went back to the queue or to someone else. Can't do it → \`tasks.release\`; broken → \`tasks.fail\`.
+3. **A claim is a lease** (TASK_LEASE_SECONDS, 15 min by default). Report progress (\`openpost.tasks.progress\`, or a bare \`openpost.tasks.heartbeat\`) before \`lockedUntil\` while you work. On \`LEASE_LOST\`, stop work on the task. An expired publish lease requires a human to check the platform before retrying. Can't do it → \`tasks.release\`; broken → \`tasks.fail\`.
 4. Follow \`project.agentPrompt\`, the topic's \`prompt\`/\`expectedOutput\`, each account's \`postingDescription\` and the task's \`chunks\` (every \`required\` one is used).
 5. A **scheduled** post is frozen: a new revision from you is \`CONFLICT\` ("ask the human"). Only a human takes it back (you then get an \`unschedule\` task).
 6. **Report your progress — always.** A human watches every task live. Plan your stages right after the claim and report each stage (see «Progress» below). A task with no plan and no progress looks stuck («агент молчит»).

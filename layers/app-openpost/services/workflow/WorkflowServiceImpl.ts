@@ -808,7 +808,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     });
   }
 
-  /** publishing → approved after the publish task was returned (lease expiry, release, retryable fail, cancel). */
+  /** publishing → approved after the publish task was returned. */
   async function returnPublishingVariant(t: Transaction, task: AgentTaskModel, actor: Actor, reason: string) {
     if (task.type !== "publish" || task.variantId == null) return;
     const variant = await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
@@ -821,7 +821,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
   }
 
   /**
-   * publishing → failed when the publish task is out of attempts; scheduled → failed when its
+   * publishing → failed when the publish task ends without a confirmed result; scheduled → failed when its
    * verify task failed for good (nobody confirmed the post went out: a human must look).
    */
   async function failPublishingVariant(t: Transaction, task: AgentTaskModel, actor: Actor, reason: string) {
@@ -1694,19 +1694,25 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       let count = 0;
       for (const candidate of expired) {
         const done = await runTx(async (t) => {
+          // The worker may already have posted, or queued the post on the platform.
+          const expiredPublish = candidate.type === "publish";
           const exhausted = num(candidate.attempt) >= num(candidate.maxAttempts);
+          const terminal = expiredPublish || exhausted;
+          const publishWarning = "Агент потерял связь при публикации. Пост мог выйти или попасть в отложку. Перед повтором проверьте площадку.";
+          const lastError = expiredPublish ? publishWarning : exhausted ? "lease expired, no attempts left" : "lease expired";
+          const status = terminal ? "failed" : "pending";
+          // Clear the holder of an expired publish lease so the runner stops. The claim stays in the task log.
+          const ownership = terminal && !expiredPublish ? {} : { workerId: null };
           const [affected] = await AgentTaskModel.update(
-            exhausted
-              ? { status: "failed", finishedAt: now, lockedUntil: null, lastError: "lease expired, no attempts left" }
-              : { status: "pending", workerId: null, claimedAt: null, lockedUntil: null, lastError: "lease expired" },
+            { status, lockedUntil: null, lastError, ...ownership, ...(terminal ? { finishedAt: now } : { claimedAt: null }) },
             { where: { id: candidate.id, status: "claimed", lockedUntil: { [Op.lt]: now } }, transaction: t },
           );
           if (affected !== 1) return false;
           const task = (await AgentTaskModel.findByPk(candidate.id, { transaction: t }))!;
-          await logStatus(t, task, system, exhausted ? "failed" : "pending", exhausted ? "аренда истекла, попытки кончились" : "агент не выходил на связь, аренда истекла");
-          if (exhausted) await failPublishingVariant(t, task, system, "Lease expired, no attempts left");
-          else await returnPublishingVariant(t, task, system, "lease expired");
-          await returnGeneratingVariant(t, task, exhausted ? "lease expired, no attempts left" : "lease expired", exhausted);
+          const logReason = expiredPublish ? publishWarning : exhausted ? "аренда истекла, попытки кончились" : "агент не выходил на связь, аренда истекла";
+          await logStatus(t, task, system, status, logReason);
+          if (terminal) await failPublishingVariant(t, task, system, expiredPublish ? publishWarning : "Lease expired, no attempts left");
+          await returnGeneratingVariant(t, task, lastError, terminal);
           return true;
         });
         if (done) count++;
