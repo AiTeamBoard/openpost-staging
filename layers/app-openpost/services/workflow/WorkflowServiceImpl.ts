@@ -36,7 +36,19 @@ import { normalizeFeedbackReport } from "./feedback.js";
 import { ChunkModel } from "../../models/Chunk.js";
 import { CHUNK_RULES, CHUNK_TASK_TYPES, chunkIdsInput, chunkNotesOf, chunkRequestsInput, pickChunks, pinsOf, resolvePins } from "../chunks.js";
 import { applyProgress, execInput, isVideoTask, normalizeProgressInput, notesMedia, parseProgress, reportingInstructions } from "./progress.js";
-import { readExec, sameExec, type ExecProfile } from "../exec.js";
+import { ExecInputError, normalizeExec, readExec, sameExec, type ExecProfile } from "../exec.js";
+import {
+  TEXT_CHUNK_KINDS,
+  ideasQuestion,
+  madeByTask,
+  normalizeSkills,
+  planHistory,
+  selectionOf,
+  selectionRules,
+  selectionState,
+  MAX_IDEAS,
+  type Selection,
+} from "../contentIdeas.js";
 import {
   ENV_DEFAULTS,
   WorkflowError,
@@ -504,6 +516,28 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     return readExec(task?.exec);
   }
 
+  /** The first pass of an ideas run is plain text: pictures and video come with the reformat. */
+  function assertTextOnly(revision: RevisionInput) {
+    const rev = normalizeRevision(revision);
+    if (rev.mediaIds.length || rev.video) {
+      throw validation("This run writes text only; media is made later from the approved text", { field: "mediaIds" });
+    }
+  }
+
+  /** An ideas run ends with the chosen texts written, or with the human wanting none. */
+  async function assertIdeasDone(t: Transaction, task: AgentTaskModel, selection: Selection, result: Record<string, unknown>) {
+    const state = await selectionState(idOf(task.id), selection, t);
+    if (!state.answered) throw validation("Ask which ideas to take (openpost.tasks.ask { kind: \"ideas\" }) and write them first");
+    const written = await PublicationModel.count({ where: { originTaskId: task.id }, transaction: t });
+    if (!written && !state.declined) throw validation("Write the chosen posts with this taskId before completing the task");
+    if (!selection.ask && selection.ideas > selection.picks) {
+      const dropped = Array.isArray(result.dropped) ? result.dropped : [];
+      if (!dropped.some((d) => typeof jsonObject(d).title === "string")) {
+        throw validation("List the ideas you did not take: result.dropped [{ title, reason }]", { field: "dropped" });
+      }
+    }
+  }
+
   function assertCan(variant: PostVariantModel, to: VariantStatus, actorType: ActorType) {
     if (!canTransition(variant.status, to, actorType)) throw invalidTransition(variant.status, to, actorType);
   }
@@ -548,6 +582,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       payload?: Record<string, unknown>;
       runAt?: Date;
       assignedWorkerId?: string | null;
+      requestedExec?: ExecProfile | null;
     },
   ): Promise<AgentTaskModel> {
     const f = actorFields(actor);
@@ -568,6 +603,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           keep: pinsOf(payload.chunks),
           notes: chunkNotesOf(payload.chunkNotes),
           explicitOnly: !CHUNK_TASK_TYPES.includes(fields.type),
+          ...(selectionOf(payload) ? { kinds: TEXT_CHUNK_KINDS } : {}),
         },
         t,
       );
@@ -587,6 +623,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         payload,
         runAt: fields.runAt ?? clock(),
         assignedWorkerId: fields.assignedWorkerId ?? null,
+        requestedExec: fields.requestedExec ?? null,
         attempt: 0,
         createdByUserId: f.userId,
         createdByWorkerId: f.workerId,
@@ -626,8 +663,14 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
 
   /** The publication's prototype tasks (cancelled ones no longer count) and the tasks made after them. */
   async function prototypeTasks(publicationId: string, t?: Transaction) {
+    // One ideas run writes several posts, so it is found from the post; it counts whatever became of it.
+    const publication = await PublicationModel.findByPk(publicationId, { attributes: ["id", "originTaskId"], transaction: t });
+    const byPost: WhereOptions = { publicationId, status: { [Op.ne]: "cancelled" } };
     const tasks = await AgentTaskModel.findAll({
-      where: { publicationId, type: "generate", status: { [Op.ne]: "cancelled" } },
+      where: {
+        type: "generate",
+        [Op.or]: publication?.originTaskId ? [byPost, { id: publication.originTaskId }] : [byPost],
+      },
       order: [["id", "ASC"]],
       transaction: t,
     });
@@ -743,24 +786,30 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     const question = nonEmpty(input?.question, "question");
     if (question.length > 4000) throw validation("question is longer than 4000 characters", { field: "question" });
     const header = typeof input.header === "string" && input.header.trim() ? input.header.trim().slice(0, 64) : null;
+    const kind = input.kind ?? null;
+    if (kind !== null && kind !== "ideas") throw validation("kind must be \"ideas\" or omitted", { field: "kind" });
     const raw = input.options ?? [];
     if (!Array.isArray(raw)) throw validation("options must be an array", { field: "options" });
-    if (raw.length > 8) throw validation("at most 8 options", { field: "options" });
+    const max = kind === "ideas" ? MAX_IDEAS : 8;
+    if (raw.length > max) throw validation(`at most ${max} options`, { field: "options" });
+    if (kind === "ideas" && raw.length < 1) throw validation("list the ideas as options", { field: "options" });
     const seen = new Set<string>();
     const options: QuestionOption[] = raw.map((o, i) => {
       const label = nonEmpty(o?.label, `options[${i}].label`).slice(0, 200);
       if (seen.has(label)) throw validation(`option «${label}» is repeated`, { field: "options" });
       seen.add(label);
       const description = typeof o?.description === "string" && o.description.trim() ? o.description.trim().slice(0, 1000) : null;
-      return { label, description };
+      const recommended = kind === "ideas" && (o as { recommended?: unknown }).recommended === true;
+      return { label, description, ...(recommended ? { recommended } : {}) };
     });
     return {
+      kind,
       question,
       header,
       options,
-      multiSelect: options.length > 0 && input.multiSelect === true,
-      // Without options the human can only write.
-      allowOther: options.length === 0 || input.allowOther !== false,
+      multiSelect: options.length > 0 && (kind === "ideas" || input.multiSelect === true),
+      // Without options the human can only write; about ideas they may always add their own.
+      allowOther: kind === "ideas" || options.length === 0 || input.allowOther !== false,
     };
   }
 
@@ -1149,6 +1198,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     if (!lastFeedback && task.type === "revise") lastFeedback = task.instructions ?? null;
     const chunks = await resolvePins(pinsOf(payload.chunks));
     const videoNotes = variant ? await notesOfVariant(idOf(variant.id), ["open"], jsonArray(payload.videoNoteIds)) : [];
+    const selection = task.type === "generate" ? selectionOf(payload) : null;
+    const skills = Array.isArray(payload.skills) ? payload.skills.filter((s): s is string => typeof s === "string") : [];
+    // Only a run that makes new posts needs what came before: not a redo, not another platform of one post.
+    const newContent = task.type === "generate" && task.planId != null && task.variantId == null && task.publicationId == null;
 
     return {
       task: toTaskDTO(task),
@@ -1184,7 +1237,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         formats: formatsOf(a.socialNetwork),
         // Formats whose picture the platform crops: {short: {shape, x, y, w, h, px, guide}} — compose the video by it.
         safeFields: safeFieldsOf(a.socialNetwork),
-        format: variantFormatsOf(payload.variantFormats)[String(a.id)] ?? null,
+        // A text-only run writes a plain post; the plan's formats apply when the text is reformatted.
+        format: selection ? ("post" as const) : (variantFormatsOf(payload.variantFormats)[String(a.id)] ?? null),
       })),
       variant: variant ? await variantDTO(variant) : null,
       currentRevision: currentRevision ? toRevisionDTO(currentRevision) : null,
@@ -1197,8 +1251,25 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       // With review notes, what they are on decides (a cover on a YouTube variant is still a picture).
       reporting: reportingInstructions(
         task.type,
-        videoNotes.length ? notesMedia(videoNotes) : { video: isVideoTask(payload, variant?.format ?? null, false), image: false },
+        videoNotes.length
+          ? notesMedia(videoNotes)
+          : { video: !selection && isVideoTask(payload, variant?.format ?? null, false), image: false, ideas: !!selection },
       ),
+      skills,
+      runNote: typeof payload.runNote === "string" ? payload.runNote : null,
+      selection: selection ? await selectionContext(idOf(task.id), selection, skills) : null,
+      history: newContent ? await planHistory(idOf(project.id), idOf(task.planId), idOf(task.id)) : null,
+    };
+  }
+
+  async function selectionContext(taskId: string, selection: Selection, skills: string[]): Promise<NonNullable<TaskContext["selection"]>> {
+    const state = await selectionState(taskId, selection);
+    return {
+      ...selection,
+      howTo: selectionRules(selection, skills),
+      answered: state.answered,
+      limit: state.limit,
+      made: await madeByTask(taskId),
     };
   }
 
@@ -1302,6 +1373,20 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.topicId != null) payload.topicId = String(input.topicId);
       if (input.formats) payload.formats = input.formats;
       delete payload.prototype; // only prototypeAccountId sets it
+      delete payload.selection; // only the validated input sets it
+      if (input.selection) {
+        if (input.type !== "generate" || input.variantId != null || publicationId != null) {
+          throw validation("Ideas are offered for new posts only", { field: "selection" });
+        }
+        payload.selection = { ideas: input.selection.ideas, picks: input.selection.picks, ask: input.selection.ask };
+      }
+      let requestedExec: ExecProfile | null = null;
+      try {
+        requestedExec = normalizeExec(input.requestedExec);
+      } catch (e) {
+        if (e instanceof ExecInputError) throw validation(e.message, { field: "exec" });
+        throw e;
+      }
       delete payload.chunks; // pinned by insertTask
       delete payload.chunkIds; // only the validated input sets it
       delete payload.chunkNotes; // only the validated input sets it
@@ -1354,6 +1439,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           payload,
           runAt: input.runAt,
           assignedWorkerId: input.assignedWorkerId ?? null,
+          requestedExec,
         }),
       );
       return toTaskDTO(task);
@@ -1486,6 +1572,14 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const row = await runTx(async (t) => {
         const task = await loadTask(actor, taskId, t);
         assertHolder(actor, task);
+        if (q.kind === "ideas") {
+          const selection = selectionOf(task.payload);
+          if (!selection?.ask) throw validation("This task does not ask which ideas to take", { field: "kind" });
+          if (q.options.length > selection.ideas) throw validation(`Offer at most ${selection.ideas} ideas`, { field: "options" });
+          if (q.options.filter((o) => o.recommended).length > selection.picks) {
+            throw validation(`Mark at most ${selection.picks} ideas as recommended`, { field: "options" });
+          }
+        }
         const now = clock();
         await AgentTaskModel.update(
           { lockedUntil: leaseUntil(now), heartbeatAt: now },
@@ -1599,8 +1693,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           await completeVerify(t, actor, task, result ?? {});
           return task;
         }
+        const selection = task.type === "generate" ? selectionOf(task.payload) : null;
+        if (actor.type === "agent" && selection) await assertIdeasDone(t, task, selection, result ?? {});
         // Without the publication (taskId) the approval would never reach the other platforms.
-        if (actor.type === "agent" && task.type === "generate" && task.publicationId == null && prototypeOf(task.payload)) {
+        if (actor.type === "agent" && task.type === "generate" && task.publicationId == null && !selection && prototypeOf(task.payload)) {
           throw validation("Create the prototype publication with this taskId before completing the task", { taskId: idOf(task.id) });
         }
         const stored = task.type === "check_feedback" ? { ...normalizeFeedbackReport(result ?? {}) } : result ?? {};
@@ -1760,21 +1856,58 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       await assertTopic(projectId, input.topicId);
       for (const v of input.variants) await assertMedia(projectId, normalizeRevision(v.revision).mediaIds);
       let taskPayload: unknown = null;
+      let origin: AgentTaskModel | null = null;
+      let selection: Selection | null = null;
       if (input.taskId != null) {
         const task = await loadTask(actor, input.taskId);
         taskPayload = task.payload;
         if (idOf(task.projectId) !== projectId) throw validation("Task belongs to another project");
+        // The run a post comes from: its plan's history and, later, the post's other platforms.
+        if (task.type === "generate" && task.variantId == null && task.publicationId == null) {
+          origin = task;
+          selection = selectionOf(task.payload);
+        }
         const prototype = prototypeOf(task.payload);
         if (actor.type === "agent" && prototype && accountIds.some((id) => id !== prototype.accountId)) {
           throw validation("This task is a prototype: write only its account", { prototypeAccountId: prototype.accountId });
         }
       }
-      const formats = input.variants.map((v) => chosenFormat(actor, taskPayload, String(v.accountId), v.format));
+      if (selection && actor.type === "agent") {
+        const source = jsonArray(origin!.accountIds).map(String);
+        if (accountIds.length !== 1 || !source.includes(accountIds[0])) {
+          throw validation("This run writes text for its Telegram account only", { accountIds: source });
+        }
+        assertTextOnly(input.variants[0].revision);
+        const format = input.variants[0].format;
+        if (format && format !== "post") throw validation("This run writes plain posts", { field: "format" });
+      }
+      const formats = input.variants.map((v) =>
+        selection ? ("post" as const) : chosenFormat(actor, taskPayload, String(v.accountId), v.format),
+      );
       const submit = input.submit !== false;
 
       const publication = await runTx(async (t) => {
+        if (selection && actor.type === "agent") {
+          // Under the task's row lock: two creations can't both take the last place.
+          await loadTask(actor, origin!.id, t);
+          const state = await selectionState(idOf(origin!.id), selection, t);
+          if (!state.answered) {
+            throw new WorkflowError("CONFLICT", "Ask which ideas to take first: openpost.tasks.ask { kind: \"ideas\" }", {});
+          }
+          const made = await madeByTask(idOf(origin!.id), t);
+          if (made.length >= state.limit) {
+            throw new WorkflowError("CONFLICT", `This run may hold ${state.limit} post(s) and they are written`, { made });
+          }
+        }
         const publication = await PublicationModel.create(
-          { projectId, name, rubricId: input.topicId ?? null, scheduledAt: input.scheduledAt ?? null },
+          {
+            projectId,
+            name,
+            rubricId: input.topicId ?? null,
+            scheduledAt: input.scheduledAt ?? null,
+            planId: origin?.planId ?? null,
+            originTaskId: origin?.id ?? null,
+          },
           { transaction: t },
         );
         for (const [i, v] of input.variants.entries()) {
@@ -1785,7 +1918,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             taskId: input.taskId ?? null,
           });
         }
-        if (input.taskId != null) {
+        // An ideas run holds several posts (publications.origin_task_id), so it points at none of them.
+        if (input.taskId != null && !selection) {
           await AgentTaskModel.update(
             { publicationId: publication.id },
             { where: { id: input.taskId, publicationId: null }, transaction: t },
@@ -1822,15 +1956,18 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         if (!found.state.approved) throw new WorkflowError("CONFLICT", "The prototype is not approved yet", {});
         const wrong = ids.filter((id) => !found.state.waitingAccountIds.includes(id));
         if (wrong.length) throw validation(`Not waiting for a task: ${wrong.join(", ")}`, { field: "accountIds" });
-        const { prototype: _held, ...payload } = jsonObject(found.origin.payload);
+        // What belonged to the run that wrote the text (ideas, note, skills) stays with it.
+        const { prototype: _held, selection: _ideas, runNote: _note, skills: _skills, ...payload } = jsonObject(found.origin.payload);
         const name = await accountName(found.state.accountId, t);
+        const textOnly = jsonArray(found.variant!.mediaIds).length === 0 && selectionOf(found.origin.payload) !== null;
         return insertTask(t, actor, {
           projectId: idOf(row.projectId),
           type: "generate",
           title: `Следующие площадки: ${row.name}`,
           instructions: [
-            `Прототип утверждён: вариант «${name}» этой публикации. Сделай выбранные площадки по нему: тот же замысел, ` +
-              "подача и медиа, с учётом формата, аудитории и языка каждой площадки.",
+            `Прототип утверждён: вариант «${name}» этой публикации. Сделай выбранные площадки по нему: тот же замысел ` +
+              (textOnly ? "и подача. У основы только текст: медиа под каждую площадку сделай сам" : "подача и медиа") +
+              ", с учётом формата, аудитории и языка каждой площадки.",
             found.origin.instructions,
           ]
             .filter(Boolean)
@@ -1844,6 +1981,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             prototypeRevisionId: idOrNull(found.variant!.approvedRevisionId),
           },
           assignedWorkerId: idOrNull(found.origin.assignedWorkerId),
+          requestedExec: readExec(found.origin.requestedExec),
         });
       });
       return toTaskDTO(task);
@@ -1897,6 +2035,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           if (task.variantId != null && idOf(task.variantId) !== idOf(variant.id)) throw validation("Task is for another variant");
           if (task.variantId == null && task.publicationId != null && idOf(task.publicationId) !== idOf(publication.id)) {
             throw validation("Task is for another publication");
+          }
+          if (task.variantId == null && selectionOf(task.payload)) {
+            if (idOrNull(publication.originTaskId) !== idOf(task.id)) throw validation("Task is for another publication");
+            if (actor.type === "agent") assertTextOnly(input);
           }
           if (actor.type === "agent") assertHolder(actor, task);
         }

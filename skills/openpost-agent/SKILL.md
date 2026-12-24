@@ -43,6 +43,19 @@ Vocabulary: `openpost.workers.catalog` (harness `claude | codex | agy`, effort `
    Can't do it → `tasks.release`. Broken → `tasks.fail { error, retry }`.
 6. Back to 1.
 
+## Plans that offer ideas first
+
+A `generate` task with `selection` in its context: **follow `selection.howTo`**.
+- Run the plan's `skills` first (e.g. a feed collector) and take the ideas from what they bring. A skill you don't have →
+  `openpost.tasks.progress { level: "warn" }`, don't pretend you ran it.
+- Read `history` (taken, rejected and why, rewritten, passed over) and `runNote`. Guess what will be chosen; repeat nothing.
+- Ask once: `openpost.tasks.ask { taskId, kind: "ideas", question, options: [{ label, description, recommended }] }` — `selection.ideas`
+  options. The task is released; finish your turn.
+- Claimed again: one publication per chosen idea (and the human's own), on the task's Telegram account, **text only**, each with its own
+  `scheduledAt`. Then `tasks.complete`. Other platforms and media are made later from the approved text.
+- Stages: `sources` → `ideas` → `write` → `submit` (they are in `reporting.suggestedStages`).
+- `task.requestedExec` is the harness · model · effort the human asked for; report what you really run in `tasks.plan { exec }`.
+
 ## Video: compose for the frame the platform shows (safe field)
 
 Some platforms show only part of the frame. It is in `accounts[].safeFields` of the task (per format: `shape`, box in % and

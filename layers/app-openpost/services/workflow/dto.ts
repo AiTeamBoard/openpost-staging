@@ -81,6 +81,7 @@ export function toTaskDTO(t: AgentTaskModel): TaskDTO {
     progress: parseProgress(t.progress),
     lastActivityAt: iso(t.heartbeatAt ?? t.claimedAt),
     exec: readExec(t.exec),
+    requestedExec: readExec(t.requestedExec),
   };
 }
 
@@ -93,6 +94,7 @@ export function toQuestionDTO(q: AgentTaskQuestionModel): TaskQuestionDTO {
     taskId: idOf(q.taskId),
     projectId: idOf(q.projectId),
     workerId: idOrNull(q.workerId),
+    kind: q.kind ?? null,
     header: q.header ?? null,
     question: q.question,
     options: Array.isArray(options) ? options : [],

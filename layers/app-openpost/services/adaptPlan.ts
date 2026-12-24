@@ -146,7 +146,13 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
   };
 
   // The publication's tasks: the post type, and the chunks pinned there.
-  const tasks = await AgentTaskModel.findAll({ where: { publicationId: input.publicationId }, attributes: ["payload"], order: [["id", "ASC"]] });
+  const tasks = await AgentTaskModel.findAll({
+    where: {
+      [Op.or]: [{ publicationId: input.publicationId }, ...(publication.originTaskId ? [{ id: publication.originTaskId }] : [])],
+    },
+    attributes: ["payload"],
+    order: [["id", "ASC"]],
+  });
   const pinned = new Set<string>();
   for (const t of tasks) {
     const payload = (t.payload ?? {}) as Record<string, unknown>;

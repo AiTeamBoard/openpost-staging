@@ -46,7 +46,7 @@ import { CONNECTION_LABELS, ConfirmDialog, EmptyBlock, ErrorBlock, FORMAT_LABELS
 
 const QUERY = `query G3Task($id: ID!) {
   task(id: $id) {
-    task { ${TASK_FIELDS} }
+    task { ${TASK_FIELDS} madePublications { id name variants { id status account { id name socialNetwork } } } }
     project { id name agentPrompt }
     topic { id name prompt expectedOutput formats }
     accounts { id name socialNetwork category }
@@ -63,7 +63,10 @@ const QUERY = `query G3Task($id: ID!) {
 }`;
 
 interface Ctx {
-  task: GTask;
+  /** `madePublications`: an ideas run writes several posts. */
+  task: GTask & {
+    madePublications: Array<{ id: string; name: string; variants: Array<{ id: string; status: VariantStatus; account: { id: string; name: string; socialNetwork: string } | null }> }>;
+  };
   project: { id: string; name: string; agentPrompt: string | null };
   topic: { id: string; name: string; prompt: string | null; expectedOutput: string | null; formats: string[] } | null;
   accounts: GAccount[];
@@ -125,6 +128,8 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
   const formats = Array.isArray(payload.formats) ? (payload.formats as string[]) : [];
   const publishAt = typeof payload.publishAt === "string" ? payload.publishAt : null;
   const waiting = (payload.prototype as { restAccountIds?: string[] } | undefined)?.restAccountIds?.length ?? 0;
+  const selection = payload.selection as { ideas: number; picks: number; ask: boolean } | undefined;
+  const skills = Array.isArray(payload.skills) ? (payload.skills as string[]) : [];
   const stale = isLeaseStale(task, now);
   const workerNames = workerNameMap(workers);
   const currentWorker = workers.find((w) => w.id === (task.workerId ?? task.assignedWorkerId));
@@ -180,8 +185,11 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
               <ExecBadge exec={task.exec} runner={task.workerName} />
             ) : task.workerId != null && task.attempt > 0 ? (
               <ExecBadge exec={null} missing />
-            ) : (
+            ) : task.requestedExec ? null : (
               "—"
+            )}
+            {task.requestedExec && task.requestedExec.label !== task.exec?.label && (
+              <span className="block text-xs text-muted-foreground">просили: {task.requestedExec.label}</span>
             )}
           </Item>
           <Item label="Взял">
@@ -292,7 +300,27 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
               }) : <span>все</span>}
             </div>
             {waiting > 0 && (
-              <p className="text-muted-foreground">Это прототип. Ещё площадок: {waiting}. Когда вы его утвердите, на странице публикации выберете, что делать следующим.</p>
+              <p className="text-muted-foreground">
+                {selection
+                  ? `Сначала тексты для Telegram. Ещё площадок: ${waiting}. Одобрите текст и на странице этой публикации выберите, что делать дальше.`
+                  : `Это прототип. Ещё площадок: ${waiting}. Когда вы его утвердите, на странице публикации выберете, что делать следующим.`}
+              </p>
+            )}
+            {selection && (
+              <p>
+                <span className="text-muted-foreground">Идеи:</span> предложить {selection.ideas}, написать {selection.picks}
+                {selection.ask ? " — по вашему выбору" : " — на выбор агента"}
+              </p>
+            )}
+            {skills.length > 0 && (
+              <p>
+                <span className="text-muted-foreground">Скилы:</span> {skills.join(", ")}
+              </p>
+            )}
+            {typeof payload.runNote === "string" && (
+              <p className="whitespace-pre-wrap">
+                <span className="text-muted-foreground">Пожелание к запуску:</span> {payload.runNote}
+              </p>
             )}
             {ctx.topic && (
               <p>
@@ -398,7 +426,8 @@ function Snapshot({ label, text }: { label: string; text: string | null }) {
 function ResultBlock({ ctx }: { ctx: Ctx }) {
   const { task, publication } = ctx;
   const result = task.result && Object.keys(task.result).length ? task.result : null;
-  if (!publication && !ctx.variant && !result) {
+  const made = task.madePublications;
+  if (!publication && !ctx.variant && !result && !made.length) {
     return (
       <p className="text-sm text-muted-foreground">
         {task.status === "pending" || task.status === "claimed" ? "Агент ещё не прислал результат." : "Результата нет."}
@@ -407,6 +436,23 @@ function ResultBlock({ ctx }: { ctx: Ctx }) {
   }
   return (
     <div className="space-y-3 text-sm">
+      {made.length > 0 && (
+        <ul className="divide-y rounded-md border">
+          {made.map((p) => (
+            <li key={p.id}>
+              <a href={routes.publication(task.projectId, p.id)} className="flex flex-wrap items-center gap-2 px-3 py-2 hover:bg-muted/50">
+                <span className="min-w-0 flex-1 font-medium text-sky-700 dark:text-sky-300">{p.name}</span>
+                {p.variants.map((v) => (
+                  <span key={v.id} className="flex items-center gap-1.5">
+                    {v.account && <NetworkBadge network={v.account.socialNetwork} label={v.account.name} size="sm" />}
+                    <VariantStatusBadge status={v.status} size="sm" />
+                  </span>
+                ))}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
       {publication && (
         <div>
           <a href={routes.publication(task.projectId, publication.id)} className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-300 hover:underline">

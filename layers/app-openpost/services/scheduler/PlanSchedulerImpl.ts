@@ -9,6 +9,8 @@ import { ChunkModel } from "../../models/Chunk.js";
 import { ProjectModel } from "../../models/Project.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
+import { NO_TELEGRAM, checkIdeaNumbers, isIdeasMode, normalizeSkills, selectionOf, textSourceAccount, type Selection } from "../contentIdeas.js";
+import { ExecInputError, mergeExec, normalizeExec, readExec, type ExecProfile } from "../exec.js";
 import type { ContentFormat, FeedbackCheck } from "../../models/enums.js";
 import {
   ENV_DEFAULTS,
@@ -16,6 +18,7 @@ import {
   notFound,
   type Actor,
   type CreateTaskInput,
+  type PlanRunOptions,
   type PlanRunResult,
   type PlanScheduler,
   type ProjectAccess,
@@ -29,6 +32,10 @@ import {
  * plan), and creates one `generate` task with a snapshot of plan/project/topic.
  * Missed runs (server was down) collapse into one task; the next run is computed from `now`.
  * Accounts with publishMode=human are left out of the generate task: they get a `manual` reminder.
+ *
+ * Ideas runs (services/contentIdeas.ts; plan.ideas or plan.picks > 1): the task offers ideas and writes
+ * the chosen ones as text for one Telegram account. While one is open (also waiting for the human's
+ * answer) the schedule skips the plan and a manual start points at the open run.
  *
  * Comment/review checks: accounts with `feedbackCheck` ≠ off get a `check_feedback` task when their
  * `feedbackNextAt` comes (same conditional-UPDATE claim), at FEEDBACK_CHECK_TIME in the account's
@@ -203,6 +210,48 @@ export function nextFeedbackCheck(
   return nextFire(cron, timezone, start);
 }
 
+// ---- one run -------------------------------------------------------------------------------
+
+/** What a run is made with: the plan, with a manual start's changes. */
+interface RunSettings {
+  selection: Selection | null;
+  note: string | null;
+  exec: ExecProfile | null;
+  workerId: string | null;
+}
+
+function runSettings(plan: ContentPlanModel, options: PlanRunOptions = {}): RunSettings {
+  const ideas = Number(options.ideas ?? plan.ideas ?? 1);
+  const picks = Number(options.picks ?? plan.picks ?? 1);
+  if (options.ideas != null || options.picks != null) checkIdeaNumbers(ideas, picks);
+  let exec: ExecProfile | null;
+  try {
+    exec = mergeExec(normalizeExec(options.exec), readExec(plan.exec));
+  } catch (e) {
+    if (e instanceof ExecInputError) throw validation(e.message, { field: "exec" });
+    throw e;
+  }
+  const note = typeof options.note === "string" && options.note.trim() ? options.note.trim().slice(0, 4000) : null;
+  const ask = options.askIdeas ?? plan.askIdeas ?? true;
+  return {
+    selection: isIdeasMode({ ideas, picks }) ? { ideas, picks, ask: !!ask } : null,
+    note,
+    exec,
+    workerId: options.workerId ? String(options.workerId) : null,
+  };
+}
+
+/** The plan's ideas run that is still being made (or waits for the human's answer), if any. */
+async function openIdeasRun(planId: string): Promise<string | null> {
+  const open = await AgentTaskModel.findAll({
+    attributes: ["id", "payload"],
+    where: { planId, type: "generate", status: { [Op.in]: ["pending", "claimed"] } },
+    order: [["id", "DESC"]],
+  });
+  const run = open.find((task) => selectionOf(task.payload));
+  return run ? String(run.id) : null;
+}
+
 // ---- scheduler -----------------------------------------------------------------------------
 
 function formatInTz(date: Date, timezone: string): string {
@@ -242,7 +291,13 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
    * Builds the run's tasks: a `generate` task for the accounts the agent writes for, and a `manual`
    * reminder for publishMode=human accounts. Empty when the plan has no active accounts left.
    */
-  async function buildTasks(plan: ContentPlanModel, project: ProjectModel, at: Date, trigger: "cron" | "manual"): Promise<CreateTaskInput[]> {
+  async function buildTasks(
+    plan: ContentPlanModel,
+    project: ProjectModel,
+    at: Date,
+    trigger: "cron" | "manual",
+    settings: RunSettings,
+  ): Promise<CreateTaskInput[]> {
     const ids = await planAccountIds(plan);
     const accounts = ids.length
       ? await AccountModel.findAll({ where: { id: { [Op.in]: ids }, projectId: plan.projectId, isActive: true } })
@@ -252,9 +307,15 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     const humanIds = activeIds.filter((id) => byId.get(id)!.publishMode === "human");
     const accountIds = activeIds.filter((id) => !humanIds.includes(id));
     const tasks: CreateTaskInput[] = [];
-    const generate = accountIds.length ? await buildGenerate(plan, project, at, trigger, accountIds) : null;
+    let source: string | null = null;
+    if (settings.selection) {
+      source = await textSourceAccount(plan.projectId, accountIds, plan.prototypeAccountId);
+      if (!source) throw validation(NO_TELEGRAM, { field: "accountIds" });
+    }
+    const generate = accountIds.length ? await buildGenerate(plan, project, at, trigger, accountIds, settings, source) : null;
     if (generate) tasks.push(generate);
-    if (humanIds.length) {
+    // Asking for more ideas by hand must not remind the people about their own platforms once more.
+    if (humanIds.length && !(settings.selection && trigger === "manual" && generate)) {
       const timezone = project.timezone || "UTC";
       const names = humanIds.map((id) => byId.get(id)!.name);
       tasks.push({
@@ -281,6 +342,9 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     at: Date,
     trigger: "cron" | "manual",
     accountIds: string[],
+    settings: RunSettings,
+    /** The Telegram account an ideas run writes for. */
+    source: string | null,
   ): Promise<CreateTaskInput> {
 
     const topic = plan.topicId ? await RubricModel.findOne({ where: { id: plan.topicId, projectId: plan.projectId } }) : null;
@@ -301,7 +365,10 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       instructions: plan.brief,
       accountIds,
       // A prototype that is gone or switched off: the first platform takes its place.
-      prototypeAccountId: accountIds.includes(String(plan.prototypeAccountId)) ? String(plan.prototypeAccountId) : null,
+      prototypeAccountId: source ?? (accountIds.includes(String(plan.prototypeAccountId)) ? String(plan.prototypeAccountId) : null),
+      selection: settings.selection,
+      requestedExec: settings.exec,
+      assignedWorkerId: settings.workerId,
       // Only the accounts of this run: the post type may have changed since the plan was saved.
       variantFormats: Object.fromEntries(
         Object.entries(variantFormatsOf(plan.variantFormats)).filter(([id]) => accountIds.includes(String(id))),
@@ -311,6 +378,8 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       planId: plan.id,
       payload: {
         trigger,
+        ...(settings.note ? { runNote: settings.note } : {}),
+        ...(plan.skills?.length ? { skills: normalizeSkills(plan.skills) } : {}),
         plan: {
           id: plan.id,
           name: plan.name,
@@ -356,7 +425,15 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     );
     if (affected !== 1) return 0;
 
-    const inputs = await buildTasks(plan, project, at, "cron");
+    const settings = runSettings(plan);
+    if (settings.selection) {
+      const open = await openIdeasRun(String(plan.id));
+      if (open) {
+        log.info(`[scheduler] plan ${plan.id} "${plan.name}": run ${open} is still open, this one skipped`);
+        return 0;
+      }
+    }
+    const inputs = await buildTasks(plan, project, at, "cron", settings);
     if (!inputs.length) {
       log.warn(`[scheduler] plan ${plan.id} "${plan.name}": no active accounts, run skipped`);
       return 0;
@@ -507,13 +584,18 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
 
     tick,
 
-    async runNow(actor: Actor, planId: string): Promise<PlanRunResult> {
+    async runNow(actor: Actor, planId: string, options: PlanRunOptions = {}): Promise<PlanRunResult> {
       const plan = await ContentPlanModel.findByPk(planId);
       if (!plan) throw notFound("Content plan");
       await deps.access().assertProject(actor, plan.projectId);
       const project = await projectOf(plan);
       const at = now();
-      const inputs = await buildTasks(plan, project, at, "manual");
+      const settings = runSettings(plan, options);
+      if (settings.selection) {
+        const open = await openIdeasRun(String(plan.id));
+        if (open) throw new WorkflowError("CONFLICT", "This plan's run is still open: answer or cancel it first", { taskId: open });
+      }
+      const inputs = await buildTasks(plan, project, at, "manual", settings);
       if (!inputs.length) throw validation("The plan has no active accounts", { field: "accountIds" });
       const tasks = [];
       for (const input of inputs) tasks.push(await deps.workflow().createTask(actor, input));

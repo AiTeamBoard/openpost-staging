@@ -373,6 +373,16 @@ input PlanScheduleInput {
 type ContentPlan {
   id: ID!
   projectId: ID!
+  "How many ideas a run proposes; 1 with picks 1 = the run writes straight away."
+  ideas: Int!
+  "How many of the ideas become posts."
+  picks: Int!
+  "Ask the human which ideas to take before writing."
+  askIdeas: Boolean!
+  "Skills of the runner every run must use."
+  skills: [String!]!
+  "What every run should be made with; null = the runner decides."
+  exec: ExecProfile
   name: String!
   isActive: Boolean!
   cron: String!
@@ -408,6 +418,14 @@ type ContentPlan {
 
 "Either cron or schedule (not both) on create; on update either may be given to change it."
 input ContentPlanInput {
+  "1..30; with picks 1 and ideas 1 the run writes straight away. More needs a Telegram account."
+  ideas: Int
+  "1..6, not more than ideas."
+  picks: Int
+  askIdeas: Boolean
+  skills: [String!]
+  "{ harness, model, effort }; null = the runner decides."
+  exec: JSON
   name: String
   isActive: Boolean
   cron: String
@@ -422,6 +440,19 @@ input ContentPlanInput {
   accountIds: [ID!]
   chunkIds: [ID!]
   formats: [String!]
+}
+
+"A manual run may differ from the plan this once."
+input PlanRunInput {
+  ideas: Int
+  picks: Int
+  askIdeas: Boolean
+  "The human's wish for this run."
+  note: String
+  "{ harness, model, effort } over the plan's."
+  exec: JSON
+  "Only this worker may take the run."
+  workerId: ID
 }
 
 type CronPreview {
@@ -480,6 +511,10 @@ type Task {
   variant: Variant
   "What the runner reported it works on in the current attempt (tasks.plan); null = not reported."
   exec: ExecProfile
+  "What a human asked the run to use; null = the runner decides."
+  requestedExec: ExecProfile
+  "The posts an ideas run has made (one run writes several)."
+  madePublications: [Publication!]!
 }
 
 "Who did the work: harness (ACP agent) · model · thinking effort. Titles come from the advisory catalogue; unknown ids are shown as is."
@@ -505,7 +540,14 @@ type RunnerInfo {
   version: String
   "The runner's own default when a task asks for nothing."
   defaultExec: ExecProfile
+  "Skills it can use; a content plan names some of them."
+  skills: [RunnerSkill!]!
   reportedAt: String
+}
+
+type RunnerSkill {
+  name: String!
+  description: String
 }
 
 type WorkerCapability {
@@ -537,6 +579,8 @@ type TaskProgress {
 type TaskQuestionOption {
   label: String!
   description: String
+  "Ticked in advance: what the agent expects to be chosen."
+  recommended: Boolean
 }
 
 type TaskQuestionAnswer {
@@ -550,6 +594,8 @@ type TaskQuestion {
   id: ID!
   taskId: ID!
   projectId: ID!
+  "ideas = which ideas of a content plan run to write; null = an ordinary question."
+  kind: String
   workerId: ID
   header: String
   question: String!
@@ -663,6 +709,12 @@ type TaskContext {
   questions: [TaskQuestion!]!
   "Chunks pinned to the task (the versions the agent gets)."
   chunks: [TaskChunk!]!
+  "Skills the content plan wants used."
+  skills: [String!]!
+  "The human's wish for this run (manual start)."
+  runNote: String
+  "A run that offers ideas first: { ideas, picks, ask, answered, limit, made }; null otherwise."
+  selection: JSON
   "The task's work log (lifecycle + the agent's progress), oldest first."
   log(limit: Int = 500): [TaskLogEntry!]!
 }
@@ -697,6 +749,8 @@ input CreateTaskInput {
   chunkIds: [ID!]
   "chunkId → what to do with that chunk in this task."
   chunkNotes: JSON
+  "{ harness, model, effort } the task should be made with."
+  exec: JSON
 }
 
 # ---- content: publications, variants, revisions, journal --------------------------------------
@@ -1226,6 +1280,8 @@ extend type Query {
 
   "The user's workers (admin: all)."
   workers: [Worker!]!
+  "Names of harnesses, models and efforts to ask a run for: { harnesses: [{ key, title, models, efforts }], efforts: [{ id, title }] }. Advisory."
+  execCatalog: JSON!
 
   "Checks the stored sender credentials of a publishMode=openpost account against the platform."
   checkSender(accountId: ID!): SenderCheck!
@@ -1278,7 +1334,7 @@ extend type Mutation {
   createContentPlan(projectId: ID!, input: ContentPlanInput!): ContentPlan!
   updateContentPlan(id: ID!, input: ContentPlanInput!): ContentPlan!
   deleteContentPlan(id: ID!): Boolean!
-  runPlanNow(id: ID!): PlanRunResult!
+  runPlanNow(id: ID!, input: PlanRunInput): PlanRunResult!
 
   createTask(input: CreateTaskInput!): Task!
   "After the prototype is approved: a task for some of its waiting platforms."

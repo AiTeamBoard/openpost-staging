@@ -8,6 +8,9 @@ import { RubricModel } from "../../models/Rubric.js";
 import { CONTENT_FORMATS } from "../../models/enums.js";
 import { findPostType } from "../../services/postTypes.js";
 import { chunkIdsInput } from "../../services/chunks.js";
+import { MAX_IDEAS, MAX_PICKS, assertPlanIdeas, planHistory, planIdeaFields } from "../../services/contentIdeas.js";
+import { readExec } from "../../services/exec.js";
+import { execSchema } from "./workers.js";
 import { toIdArray } from "../../services/workerKeys.js";
 import { WorkflowError, notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
@@ -21,7 +24,9 @@ import { bool, defineTool, defined, enumList, idSchema, idList, invalid, iso, pa
 const GROUP = "openpost.plans";
 const GROUP_DESCRIPTION =
   "Content plans: recurring briefs. A cron in the project's timezone creates a `generate` task with the brief, " +
-  "topic, target accounts and the plan's chunks (openpost.chunks). runNow creates one immediately.";
+  "topic, target accounts and the plan's chunks (openpost.chunks). runNow creates one immediately. " +
+  "With ideas > 1 a run offers that many ideas, a human ticks which to take, and the agent writes those as " +
+  "plain text for the plan's Telegram account; other platforms are reformatted from an approved text.";
 
 export function planDTO(row: ContentPlanModel) {
   return {
@@ -39,6 +44,11 @@ export function planDTO(row: ContentPlanModel) {
     accountIds: toIdArray(row.accountIds),
     chunkIds: toIdArray(row.chunkIds),
     formats: stringArray(row.formats),
+    ideas: Number(row.ideas ?? 1),
+    picks: Number(row.picks ?? 1),
+    askIdeas: Boolean(row.askIdeas),
+    skills: stringArray(row.skills),
+    exec: readExec(row.exec),
     lastRunAt: iso(row.lastRunAt),
     nextRunAt: iso(row.nextRunAt),
     createdAt: iso(row.createdAt),
@@ -136,6 +146,21 @@ const fieldsSchema = {
     description: "Expected content formats.",
   },
   isActive: { type: "boolean", description: "Inactive plans do not run on schedule (runNow still works)." },
+  ideas: {
+    type: "integer",
+    minimum: 1,
+    maximum: MAX_IDEAS,
+    description: "How many ideas a run proposes. 1 with picks 1 = the run writes the posts straight away. Needs a Telegram account.",
+  },
+  picks: { type: "integer", minimum: 1, maximum: MAX_PICKS, description: "How many of the ideas become posts (≤ ideas)." },
+  askIdeas: { type: "boolean", description: "Ask the human which ideas to take before writing (default true)." },
+  skills: {
+    type: "array",
+    maxItems: 10,
+    items: { type: "string", maxLength: 64 },
+    description: "Skills of the runner every run must use (e.g. a feed collector). Replaces the whole list on update.",
+  },
+  exec: { ...execSchema, description: "What every run should be made with (harness · model · effort); null = the runner decides." },
 };
 
 function fieldsOf(p: Params) {
@@ -152,6 +177,7 @@ function fieldsOf(p: Params) {
     chunkIds: idList(p, "chunkIds"),
     formats: enumList(p, "formats", CONTENT_FORMATS),
     isActive: bool(p, "isActive"),
+    ...planIdeaFields(p),
   });
 }
 
@@ -203,6 +229,7 @@ export const plansTools: IMcpTool[] = [
       const nextRuns = previewCron(fields.cron, await timezoneOf(projectId));
       await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId, fields.prototypeAccountId);
       await chunkIdsInput(projectId, fields.chunkIds);
+      await assertPlanIdeas({ ...fields, projectId }, fields);
 
       const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
       await service("scheduler").reschedule(String(row.id));
@@ -229,6 +256,7 @@ export const plansTools: IMcpTool[] = [
       const nextRuns = previewCron(fields.cron ?? row.cron, await timezoneOf(projectId));
       await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId, fields.prototypeAccountId);
       await chunkIdsInput(projectId, fields.chunkIds);
+      await assertPlanIdeas({ ...planDTO(row), ...fields, projectId }, fields);
 
       await row.update(fields);
       await service("scheduler").reschedule(String(row.id));
@@ -258,7 +286,45 @@ export const plansTools: IMcpTool[] = [
   defineTool({
     name: "openpost.plans.runNow",
     group: GROUP,
-    description: "Run a plan now: creates its `generate` task immediately (the schedule is unchanged). Returns the task id.",
+    description:
+      "Run a plan now: creates its `generate` task immediately (the schedule is unchanged). Returns the task id. " +
+      "`ideas`, `picks`, `askIdeas`, `note`, `exec`, `workerId` change this run only. CONFLICT (details.taskId) while " +
+      "an ideas run of the plan is still open.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: idSchema("Plan"),
+        ideas: fieldsSchema.ideas,
+        picks: fieldsSchema.picks,
+        askIdeas: fieldsSchema.askIdeas,
+        note: { type: "string", maxLength: 4000, description: "The human's wish for this run." },
+        exec: { ...execSchema, description: "What this run should be made with; over the plan's." },
+        workerId: { ...idSchema("Worker"), description: "Only this worker may take the run." },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const row = await loadPlan(actor, uuid(p, "id", { required: true }));
+      const settings = planIdeaFields(p);
+      return service("scheduler").runNow(actor, String(row.id), {
+        ideas: settings.ideas,
+        picks: settings.picks,
+        askIdeas: settings.askIdeas,
+        note: str(p, "note", { max: 4000, nullable: true }),
+        exec: settings.exec,
+        workerId: uuid(p, "workerId", { nullable: true }),
+      });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.plans.history",
+    group: GROUP,
+    description:
+      "What a plan has made and what a human decided: posts (taken, rejected with the comment, rewritten — firstText), " +
+      "older titles, and the idea rounds (chosen, passed over, the human's words). An ideas run gets the same in " +
+      "its context.",
     inputSchema: {
       type: "object",
       properties: { id: idSchema("Plan") },
@@ -267,7 +333,7 @@ export const plansTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const row = await loadPlan(actor, uuid(p, "id", { required: true }));
-      return service("scheduler").runNow(actor, String(row.id));
+      return planHistory(String(row.projectId), String(row.id));
     },
   }),
 ];

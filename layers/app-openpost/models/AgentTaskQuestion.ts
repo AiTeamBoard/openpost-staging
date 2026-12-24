@@ -8,6 +8,8 @@ export type QuestionStatus = (typeof QUESTION_STATUSES)[number];
 export interface QuestionOption {
   label: string;
   description: string | null;
+  /** Ticked in advance: what the agent expects the human to choose. */
+  recommended?: boolean;
 }
 
 export interface QuestionAnswer {
@@ -54,6 +56,10 @@ export class AgentTaskQuestionModel extends Model {
   @Default(false)
   @Column({ type: DataType.BOOLEAN, allowNull: false, field: "multi_select" })
   declare multiSelect: boolean;
+
+  /** `ideas` = which ideas of a content plan run to write; null = an ordinary question. */
+  @Column({ type: DataType.STRING(16), allowNull: true })
+  declare kind: string | null;
 
   @Default(true)
   @Column({ type: DataType.BOOLEAN, allowNull: false, field: "allow_other" })

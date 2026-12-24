@@ -31,6 +31,7 @@ import {
 import { PostTypeModel } from "../../models/PostType.js";
 import { AudienceModel } from "../../models/Audience.js";
 import { chunkIdsInput } from "../../services/chunks.js";
+import { assertPlanIdeas, planIdeaFields } from "../../services/contentIdeas.js";
 import {
   accountAudienceInput,
   audienceDTO,
@@ -71,6 +72,7 @@ import {
   type Resolver,
 } from "./context.js";
 import { accountDTO, planDTO, projectDTO, topicDTO, workerDTO, type PlanDTO, type ProjectDTO } from "./mappers.js";
+import { EFFORTS, EFFORT_TITLES, HARNESSES } from "../../services/exec.js";
 
 // ---- shared loaders ------------------------------------------------------------------------
 
@@ -257,6 +259,7 @@ function planFields(input: Record<string, unknown> = {}) {
     chunkIds: ids(input.chunkIds, "chunkIds"),
     variantFormats: input.variantFormats == null ? undefined : variantFormatsOf(input.variantFormats),
     formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
+    ...planIdeaFields(input),
   });
 }
 
@@ -396,6 +399,8 @@ export const configQueries: Record<string, Resolver> = {
     await loadScoped(actor, "Variant", () => PublicationModel.findByPk(variant.publicationId));
     return variantReadiness(variantId);
   }),
+
+  execCatalog: authed(async () => ({ harnesses: HARNESSES, efforts: EFFORTS.map((id) => ({ id, title: EFFORT_TITLES[id] })) })),
 
   workers: authed(async (actor) => {
     const rows = await AgentWorkerModel.findAll({
@@ -578,6 +583,7 @@ export const configMutations: Record<string, Resolver> = {
     if (!fields.cron) throw invalid("cron or schedule is required", { field: "cron" });
     previewOrThrow(fields.cron, project.timezone || "UTC", 1);
     await assertPlanReferences(projectId, fields);
+    await assertPlanIdeas({ ...fields, projectId }, fields);
     const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
     await services().scheduler.reschedule(String(row.id));
     await row.reload();
@@ -590,6 +596,7 @@ export const configMutations: Record<string, Resolver> = {
     const fields = planFields(args.input);
     if (fields.cron) previewOrThrow(fields.cron, await timezoneOf(projectId), 1);
     await assertPlanReferences(projectId, fields);
+    await assertPlanIdeas({ ...planDTO(row), ...fields, projectId }, fields);
     await row.update(fields);
     await services().scheduler.reschedule(String(row.id));
     await row.reload();
@@ -602,7 +609,18 @@ export const configMutations: Record<string, Resolver> = {
     return true;
   }),
 
-  runPlanNow: authed(async (actor, args) => services().scheduler.runNow(actor, id(args.id))),
+  runPlanNow: authed(async (actor, args) => {
+    const input = (args.input ?? {}) as Record<string, unknown>;
+    const settings = planIdeaFields(input);
+    return services().scheduler.runNow(actor, id(args.id), {
+      ideas: settings.ideas,
+      picks: settings.picks,
+      askIdeas: settings.askIdeas,
+      note: str(input.note, "note", { max: 4000, nullable: true }) ?? null,
+      exec: settings.exec,
+      workerId: optId(input.workerId, "workerId") ?? null,
+    });
+  }),
 
   deleteMedia: authed(async (actor, args) => {
     await services().media.remove(actor, id(args.id));

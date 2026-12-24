@@ -5,6 +5,7 @@ import { findPostType, postTypeAccountIds, postTypeSnapshot } from "../../servic
 import { assertProject } from "../access.js";
 import { bool, defineTool, enumList, idSchema, int, idList, invalid, oneOf, paging, pagingSchema, service, str, type Params, uuid, idItemSchema } from "../util.js";
 import { dateParam } from "./content.js";
+import { MAX_IDEAS } from "../../services/contentIdeas.js";
 
 /**
  * The agent's work queue (AgentTask): claim → (heartbeat) → do the work → complete / fail / release.
@@ -63,6 +64,8 @@ export const tasksTools: IMcpTool[] = [
       "`accounts` (platform, url, postingDescription, audience, language), `chunks` (the project's ready pieces pinned to " +
       "this task — prompts, fixed texts, links, logos, templates; `required` ones must be used, follow `chunkRules`), and for " +
       "revise/publish tasks the `variant`, its `currentRevision` and the reviewer's `lastFeedback`. What to do per type:\n" +
+      "- generate with `selection` (a content plan that offers ideas): follow `selection.howTo` — run `skills`, read " +
+      "`history`, ask which ideas to take (openpost.tasks.ask kind \"ideas\"), then write one text-only publication per chosen idea.\n" +
       "- generate: write the post for each of the task's accounts (a new publication holds one: the prototype) → `openpost.content.publications.create` (taskId, submit defaults to true) " +
       "→ `openpost.tasks.complete`. If task.publicationId is set, add the posts to that publication with " +
       "`openpost.content.variants.add`; if task.variantId is set (redo), write a new revision with " +
@@ -242,14 +245,20 @@ export const tasksTools: IMcpTool[] = [
         taskId: taskIdSchema,
         question: { type: "string", description: "The full question, self-contained (the human may see only it)." },
         header: { type: "string", maxLength: 64, description: "Short chip: «Слайд 6», «Обложка»." },
+        kind: {
+          type: "string",
+          enum: ["ideas"],
+          description: "Only for a run that offers ideas (context `selection`): which ideas to write. Up to selection.ideas options, multi-select.",
+        },
         options: {
           type: "array",
-          maxItems: 8,
+          maxItems: MAX_IDEAS,
           items: {
             type: "object",
             properties: {
-              label: { type: "string", maxLength: 200, description: "1–5 words." },
+              label: { type: "string", maxLength: 200, description: "1–5 words (kind ideas: the idea's title)." },
               description: { type: "string", description: "What this choice means." },
+              recommended: { type: "boolean", description: "kind ideas: ticked in advance — what you expect to be chosen." },
             },
             required: ["label"],
             additionalProperties: false,
@@ -266,7 +275,8 @@ export const tasksTools: IMcpTool[] = [
       return service("workflow").askQuestion(actor as AgentActor, uuid(p, "taskId", { required: true })!, {
         question: str(p, "question", { required: true }),
         header: str(p, "header", { nullable: true }),
-        options: Array.isArray(p.options) ? (p.options as Array<{ label: string; description?: string | null }>) : undefined,
+        kind: p.kind === undefined || p.kind === null ? null : (str(p, "kind") as "ideas"),
+        options: Array.isArray(p.options) ? (p.options as Array<{ label: string; description?: string | null; recommended?: boolean }>) : undefined,
         multiSelect: bool(p, "multiSelect"),
         allowOther: bool(p, "allowOther"),
         release: bool(p, "release"),
@@ -423,6 +433,7 @@ export const tasksTools: IMcpTool[] = [
         publicationId: { ...idSchema("Publication"), description: "Existing publication the task is about." },
         variantId: { ...idSchema("Variant"), description: "Existing variant the task is about (revise/publish)." },
         runAt: { type: "string", format: "date-time", description: "ISO 8601; not claimable before this time. Default now." },
+        exec: { ...execSchema, description: "What it should be made with (harness · model · effort); omit to let the runner decide." },
         assignedWorkerId: { ...idSchema("Worker"), description: "Only this worker may claim it. Omit for any worker." },
         payload: { type: "object", description: "Free-form extra data for the worker." },
       },
@@ -456,6 +467,7 @@ export const tasksTools: IMcpTool[] = [
         variantId: uuid(p, "variantId", { nullable: true }),
         runAt: dateParam(p, "runAt") ?? undefined,
         assignedWorkerId: uuid(p, "assignedWorkerId", { nullable: true }),
+        requestedExec: p.exec,
         payload,
       });
     },

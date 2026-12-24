@@ -1,8 +1,8 @@
 // Screen 13 «Контент-планы» (UI-v2 §13): list + form (no canvas). Agent G1.
-// The form opens in place: /project/:projectId/plans?plan=new | /plans/content-plan/<id> [?tab=runs].
+// The form opens in place: /project/:projectId/plans?plan=new | /plans/content-plan/<id> [?tab=runs] [?run=1 — the run dialog].
 import { asId, urlId } from "@/v2/url";
 import * as React from "react";
-import { CalendarClock, Loader2, MoreHorizontal, Pencil, Play, Plus, Trash2, History } from "lucide-react";
+import { CalendarClock, MoreHorizontal, Pencil, Play, Plus, Trash2, History } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -32,6 +32,7 @@ import {
 } from "@/v2/g1/api";
 import { ConfirmDialog, EmptyState, ErrorState, LoadingState } from "@/v2/g1/ui";
 import { PlanEditor } from "@/v2/g1/PlanEditor";
+import { isIdeasMode, RunDialog } from "@/v2/g1/ideas";
 import { describeSchedule, formatRun } from "@/v2/g1/schedule";
 
 type PlanWithLast = PlanRow & { runs: Array<{ id: string; status: string; createdAt: string }> };
@@ -50,17 +51,22 @@ const QUERY = `query G1Plans($projectId: ID!) {
   topics(projectId: $projectId) { ${TOPIC_FIELDS} }
 }`;
 
-type Selection = { kind: "list" } | { kind: "new" } | { kind: "plan"; id: string; tab: "form" | "runs" };
+/** `run` — the plan whose «Сгенерировать сейчас» dialog is open over the list or its own form. */
+type Selection = ({ kind: "list" } | { kind: "new" } | { kind: "plan"; id: string; tab: "form" | "runs" }) & { run?: string };
 
 function selectionFromQuery(query: Record<string, unknown>): Selection {
   const plan = typeof query.plan === "string" ? query.plan : null;
   if (plan === "new") return { kind: "new" };
-  if (plan && asId(plan)) return { kind: "plan", id: asId(plan)!, tab: query.tab === "runs" ? "runs" : "form" };
+  if (plan && asId(plan)) {
+    const id = asId(plan)!;
+    return { kind: "plan", id, tab: query.tab === "runs" ? "runs" : "form", ...(query.run ? { run: id } : {}) };
+  }
   return { kind: "list" };
 }
 
 function urlFor(projectId: string, s: Selection): string {
   const base = routes.plans(projectId);
+  if (s.run) return `${base}/content-plan/${s.run}?run=1`;
   if (s.kind === "new") return `${base}?plan=new`;
   if (s.kind === "plan") return `${base}/content-plan/${s.id}${s.tab === "runs" ? "?tab=runs" : ""}`;
   return base;
@@ -82,11 +88,10 @@ function PlanRowView({
   now: string;
   onOpen: (tab: "form" | "runs") => void;
   onToggle: (v: boolean) => Promise<void>;
-  onRun: () => Promise<void>;
+  onRun: () => void;
   onDelete: () => void;
 }) {
   const [toggling, setToggling] = React.useState(false);
-  const [running, setRunning] = React.useState(false);
   const last = plan.runs[0] ?? null;
   return (
     <tr className={cn("align-top", !plan.isActive && "text-muted-foreground")}>
@@ -106,6 +111,11 @@ function PlanRowView({
         <button type="button" onClick={() => onOpen("form")} className="text-left font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:underline">
           {plan.name}
         </button>
+        {isIdeasMode(plan.ideas, plan.picks) && (
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            идей: {plan.ideas} → постов: {plan.picks}
+          </span>
+        )}
         {plan.topic && (
           <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
             <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: plan.topic.color ?? "#94A3B8" }} />
@@ -148,23 +158,17 @@ function PlanRowView({
           <span className="text-muted-foreground">не запускался</span>
         )}
       </td>
-      <td className="px-3 py-3 text-right">
+      <td className="whitespace-nowrap px-3 py-3 text-right">
+        <Button variant="outline" size="sm" className="mr-1 h-8" onClick={onRun}>
+          <Play className="mr-1.5 h-3.5 w-3.5" aria-hidden /> Сгенерировать
+        </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Действия: ${plan.name}`} disabled={running}>
-              {running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <MoreHorizontal className="h-4 w-4" aria-hidden />}
+            <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Действия: ${plan.name}`}>
+              <MoreHorizontal className="h-4 w-4" aria-hidden />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              onSelect={async () => {
-                setRunning(true);
-                await onRun();
-                setRunning(false);
-              }}
-            >
-              <Play className="mr-2 h-4 w-4" aria-hidden /> Запустить сейчас
-            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onOpen("form")}>
               <Pencil className="mr-2 h-4 w-4" aria-hidden /> Изменить
             </DropdownMenuItem>
@@ -221,16 +225,17 @@ export default function PlansPage(props: V2ServerProps) {
     }
   };
 
-  const run = async (plan: PlanWithLast) => {
-    try {
-      const r = await gql<{ runPlanNow: { taskId: string } }>(`mutation G1RunPlanFromList($id: ID!) { runPlanNow(id: $id) { taskId ranAt } }`, { id: plan.id });
-      toast.success(`«${plan.name}»: создано задание #${shortId(r.runPlanNow.taskId)}`, {
-        action: { label: "Открыть", onClick: () => window.location.assign(routes.task(projectId, r.runPlanNow.taskId)) },
-      });
-      await reload();
-    } catch (e) {
-      toast.error(errorText(e));
-    }
+  const [started, setStarted] = React.useState(0);
+  const running = plans.find((p) => p.id === selection.run) ?? null;
+  const closeRun = () => go({ ...selection, run: undefined });
+  const onStarted = (taskId: string, plan: PlanRow) => {
+    closeRun();
+    setStarted((n) => n + 1);
+    toast.success(`«${plan.name}»: создано задание #${shortId(taskId)}`, {
+      description: isIdeasMode(plan.ideas, plan.picks) && plan.askIdeas ? "Идеи придут вопросом: он появится в колокольчике и на задании." : undefined,
+      action: { label: "Открыть", onClick: () => window.location.assign(routes.task(projectId, taskId)) },
+    });
+    void reload();
   };
 
   let body: React.ReactNode;
@@ -270,6 +275,8 @@ export default function PlansPage(props: V2ServerProps) {
             go({ kind: "list" });
             void reload();
           }}
+          onRun={() => go({ ...selection, run: selection.kind === "plan" ? selection.id : undefined })}
+          started={started}
         />
       );
     }
@@ -313,7 +320,7 @@ export default function PlansPage(props: V2ServerProps) {
                 now={props.now}
                 onOpen={(tab) => go({ kind: "plan", id: p.id, tab })}
                 onToggle={(v) => toggle(p, v)}
-                onRun={() => run(p)}
+                onRun={() => go({ kind: "list", run: p.id })}
                 onDelete={() => setDeleting(p)}
               />
             ))}
@@ -337,6 +344,7 @@ export default function PlansPage(props: V2ServerProps) {
       }
     >
       {body}
+      <RunDialog projectId={projectId} plan={running} onClose={closeRun} onStarted={onStarted} />
       <ConfirmDialog
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}

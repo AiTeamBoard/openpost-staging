@@ -21,7 +21,6 @@ import { routes } from "@/v2/routes";
 import { formatShortDateTime, shortId } from "@/v2/format";
 import type { TaskStatus, TaskType } from "@/v2/types";
 import {
-  errorText,
   gql,
   PLAN_FIELDS,
   readError,
@@ -36,6 +35,19 @@ import {
 import { ChannelFormats, channelFormats, type FormatPicks } from "@/v2/channelFormats";
 import { PlatformChooser, PrototypeSelect, prototypeInput, defaultPostType, typeAccountIds, usePlatformChoices, type ChoiceAccount, type PostTypeRow } from "@/v2/postTypes";
 import { AccountMultiSelect, ConfirmDialog, EmptyState, ErrorState, Field, FormatPicker, FormError, LoadingState } from "./ui";
+import {
+  DEFAULT_IDEAS,
+  DEFAULT_PICKS,
+  execDraft,
+  ExecPicker,
+  execInput,
+  IdeaNumbers,
+  ideaNumbersError,
+  isIdeasMode,
+  SkillsPicker,
+  useRunOptions,
+  type ExecDraft,
+} from "./ideas";
 import { describeSchedule, formatRun, WEEKDAYS } from "./schedule";
 
 type Mode = "daily" | "weekly" | "monthly" | "custom";
@@ -57,11 +69,25 @@ interface PlanDraft {
   chunkIds: string[];
   formats: string[];
   formatPicks: FormatPicks;
+  /** «Сначала предлагать идеи»; null = untouched: on for a new plan with a Telegram platform. */
+  ideasMode: boolean | null;
+  ideas: number;
+  picks: number;
+  askIdeas: boolean;
+  skills: string[];
+  exec: ExecDraft;
 }
 
 function draftFrom(plan: PlanRow | null): PlanDraft {
   const s = plan?.schedule ?? null;
+  const offers = plan ? isIdeasMode(plan.ideas, plan.picks) : null;
   return {
+    ideasMode: offers,
+    ideas: offers ? plan!.ideas : DEFAULT_IDEAS,
+    picks: offers ? plan!.picks : DEFAULT_PICKS,
+    askIdeas: plan?.askIdeas ?? true,
+    skills: plan?.skills ?? [],
+    exec: execDraft(plan?.exec),
     name: plan?.name ?? "",
     isActive: plan?.isActive ?? true,
     mode: plan ? (s ? s.frequency : "custom") : "weekly",
@@ -155,8 +181,8 @@ function useCronPreview(projectId: string, draft: PlanDraft) {
 // ---- run history -------------------------------------------------------------------------
 
 function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: string; planId: string; reloadKey: number; timezone: string }) {
-  const { data, error, loading, reload } = useGql<{ contentPlan: { runs: TaskRow[] } | null }>(
-    `query G1PlanRuns($id: ID!) { contentPlan(id: $id) { runs(limit: 50) { ${TASK_FIELDS} } } }`,
+  const { data, error, loading, reload } = useGql<{ contentPlan: { runs: Array<TaskRow & { madePublications: Array<{ id: string; name: string }> }> } | null }>(
+    `query G1PlanRuns($id: ID!) { contentPlan(id: $id) { runs(limit: 50) { ${TASK_FIELDS} madePublications { id name } } } }`,
     { id: planId },
     [planId, reloadKey],
   );
@@ -197,6 +223,16 @@ function RunHistory({ projectId, planId, reloadKey, timezone }: { projectId: str
               <td className="px-3 py-2">
                 {t.lastError ? (
                   <span className="text-red-700 dark:text-red-300">{t.lastError}</span>
+                ) : t.madePublications.length ? (
+                  <ul className="space-y-0.5">
+                    {t.madePublications.map((p) => (
+                      <li key={p.id}>
+                        <a href={routes.publication(projectId, p.id)} className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline">
+                          {p.name} <ExternalLink className="h-3 w-3" aria-hidden />
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
                 ) : t.publicationId ? (
                   <a href={routes.publication(projectId, t.publicationId)} className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline">
                     Публикация #{shortId(t.publicationId)} <ExternalLink className="h-3 w-3" aria-hidden />
@@ -228,18 +264,28 @@ export interface PlanEditorProps {
   onBack: () => void;
   onSaved: (plan: PlanRow, created: boolean) => void;
   onDeleted: () => void;
+  /** «Сгенерировать сейчас»: the page opens the run dialog. */
+  onRun: () => void;
+  /** Grows with every run started from here: show the history. */
+  started: number;
 }
 
-export function PlanEditor({ projectId, timezone, plan, groups, topics, initialTab = "form", onBack, onSaved, onDeleted }: PlanEditorProps) {
+export function PlanEditor({ projectId, timezone, plan, groups, topics, initialTab = "form", onBack, onSaved, onDeleted, onRun, started }: PlanEditorProps) {
   const [draft, setDraft] = React.useState<PlanDraft>(() => draftFrom(plan));
   const [busy, setBusy] = React.useState(false);
-  const [running, setRunning] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
   const [tab, setTab] = React.useState<string>(plan ? initialTab : "form");
-  const [runsKey, setRunsKey] = React.useState(0);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const { preview, error: previewError, loading: previewLoading } = useCronPreview(projectId, draft);
   const choices = usePlatformChoices(projectId);
+  const runOptions = useRunOptions(projectId);
+
+  const seen = React.useRef(started);
+  React.useEffect(() => {
+    if (seen.current === started) return;
+    seen.current = started;
+    setTab("runs");
+  }, [started]);
 
   // A new plan starts with the project's default post type.
   const typesApplied = React.useRef(!!plan);
@@ -283,7 +329,19 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
   const toggleDay = (day: number, on: boolean) =>
     setDraft((d) => ({ ...d, weekdays: on ? [...d.weekdays.filter((x) => x !== day), day] : d.weekdays.filter((x) => x !== day) }));
 
+  // Text is written for Telegram first: the plan needs such a platform the agent may write for.
+  const hasTelegram = choices.accounts.some(
+    (a) => draft.accountIds.includes(a.id) && a.socialNetwork === "telegram" && a.isActive !== false && a.publishMode !== "human",
+  );
+  const offersIdeas = draft.ideasMode ?? (!plan && hasTelegram);
+  const ideasError = offersIdeas
+    ? !choices.loading && !hasTelegram
+      ? "Добавьте Telegram в площадки: сначала пишется текст для него, остальные делаются из одобренного."
+      : ideaNumbersError(draft.ideas, draft.picks)
+    : null;
+
   const valid =
+    !ideasError &&
     draft.name.trim() &&
     draft.brief.trim() &&
     (draft.mode === "custom" ? draft.cron.trim() : /^\d{1,2}:\d{2}$/.test(draft.time)) &&
@@ -301,6 +359,11 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       name: draft.name.trim(),
       isActive: draft.isActive,
       brief: draft.brief.trim(),
+      ideas: offersIdeas ? draft.ideas : 1,
+      picks: offersIdeas ? draft.picks : 1,
+      askIdeas: draft.askIdeas,
+      skills: draft.skills,
+      exec: execInput(draft.exec),
       topicId: draft.topicId,
       ...platformInput(draft, choices.postTypes, choices.accounts),
       prototypeAccountId: prototypeInput(draft.prototypeAccountId, draft.accountIds, choices.accounts),
@@ -332,23 +395,6 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
     }
   };
 
-  const runNow = async () => {
-    if (!plan) return;
-    setRunning(true);
-    try {
-      const r = await gql<{ runPlanNow: { taskId: string } }>(`mutation G1RunPlan($id: ID!) { runPlanNow(id: $id) { taskId ranAt } }`, { id: plan.id });
-      toast.success(`Создано задание #${shortId(r.runPlanNow.taskId)}`, {
-        action: { label: "Открыть", onClick: () => window.location.assign(routes.task(projectId, r.runPlanNow.taskId)) },
-      });
-      setRunsKey((k) => k + 1);
-      setTab("runs");
-    } catch (e) {
-      toast.error(errorText(e));
-    } finally {
-      setRunning(false);
-    }
-  };
-
   const nextRuns = preview?.nextRuns ?? [];
 
   return (
@@ -360,9 +406,8 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{plan ? plan.name : "Новый контент-план"}</h2>
         {plan && (
           <>
-            <Button variant="outline" size="sm" onClick={runNow} disabled={running}>
-              {running ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Play className="mr-1.5 h-4 w-4" aria-hidden />}
-              Запустить сейчас
+            <Button size="sm" onClick={onRun}>
+              <Play className="mr-1.5 h-4 w-4" aria-hidden /> Сгенерировать сейчас
             </Button>
             <Button variant="ghost" size="sm" className="text-red-700 dark:text-red-300 hover:text-red-700 dark:hover:text-red-300" onClick={() => setConfirmDelete(true)}>
               <Trash2 className="mr-1.5 h-4 w-4" aria-hidden /> Удалить
@@ -572,10 +617,37 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
               </Field>
             </fieldset>
 
+            <fieldset className="space-y-4">
+              <legend className="mb-2 text-sm font-semibold">Идеи и выбор</legend>
+              <div className="flex items-start gap-2">
+                <Switch id="plan-ideas-mode" checked={offersIdeas} onCheckedChange={(v) => set("ideasMode", v)} />
+                <Label htmlFor="plan-ideas-mode" className="leading-snug">
+                  Сначала предлагать идеи
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    Агент приносит несколько идей, по выбранным пишет тексты для Telegram. Другие площадки — потом, из одобренного текста.
+                  </span>
+                </Label>
+              </div>
+              {offersIdeas && (
+                <IdeaNumbers
+                  idPrefix="plan"
+                  ideas={draft.ideas}
+                  picks={draft.picks}
+                  askIdeas={draft.askIdeas}
+                  onChange={(next) => setDraft((d) => ({ ...d, ...next }))}
+                />
+              )}
+              {offersIdeas && !choices.loading && !hasTelegram && <p className="text-xs text-red-700 dark:text-red-300">{ideasError}</p>}
+              <Field label="Скилы агента" htmlFor="plan-skills" hint="Агент запускает их перед тем, как писать: например, сборщик фидов.">
+                <SkillsPicker value={draft.skills} onChange={(v) => set("skills", v)} available={runOptions.skills} />
+              </Field>
+              <ExecPicker idPrefix="plan" value={draft.exec} onChange={(v) => set("exec", v)} options={runOptions} />
+            </fieldset>
+
             <FormError error={error} />
 
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
-              {!plan && <span className="mr-auto text-xs text-muted-foreground">«Запустить сейчас» станет доступно после сохранения.</span>}
+              {!plan && <span className="mr-auto text-xs text-muted-foreground">«Сгенерировать сейчас» станет доступно после сохранения.</span>}
               <Button type="button" variant="outline" onClick={onBack} disabled={busy}>
                 Отмена
               </Button>
@@ -587,7 +659,7 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
           </form>
         </TabsContent>
 
-        <TabsContent value="runs">{plan && <RunHistory projectId={projectId} planId={plan.id} reloadKey={runsKey} timezone={timezone} />}</TabsContent>
+        <TabsContent value="runs">{plan && <RunHistory projectId={projectId} planId={plan.id} reloadKey={started} timezone={timezone} />}</TabsContent>
       </Tabs>
 
       <ConfirmDialog

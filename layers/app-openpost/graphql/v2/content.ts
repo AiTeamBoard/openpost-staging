@@ -5,6 +5,7 @@ import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentTaskLogModel } from "../../models/AgentTaskLog.js";
 import { AgentTaskQuestionModel } from "../../models/AgentTaskQuestion.js";
+import { madeByTask } from "../../services/contentIdeas.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { PublicationModel } from "../../models/Publication.js";
@@ -441,6 +442,7 @@ export const contentMutations: Record<string, Resolver> = {
       assignedWorkerId: optId(input.assignedWorkerId, "assignedWorkerId") ?? null,
       publicationId: optId(input.publicationId, "publicationId") ?? null,
       variantId: optId(input.variantId, "variantId") ?? null,
+      requestedExec: input.exec,
       payload,
     };
     return wf().createTask(actor, task);
@@ -642,6 +644,10 @@ export const contentTypes: Record<string, Record<string, Resolver>> = {
       return null;
     }),
     openQuestionCount: authed((_actor, _args, t: TaskDTO) => AgentTaskQuestionModel.count({ where: { taskId: t.id, status: "open" } })),
+    madePublications: authed(async (actor, _args, t: TaskDTO) => {
+      if (t.type !== "generate") return [];
+      return Promise.all((await madeByTask(t.id)).map((made) => wf().getPublication(actor, made.publicationId)));
+    }),
     variant: authed(async (actor, _args, t: TaskDTO, context) => {
       try {
         let publicationId = t.publicationId;

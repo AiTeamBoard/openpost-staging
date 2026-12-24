@@ -1,4 +1,4 @@
-import { readCapabilities, readRunner } from "../../services/exec.js";
+import { readCapabilities, readRunner, readExec } from "../../services/exec.js";
 import { variantFormatsOf } from "../../services/formats.js";
 import type { AccountModel } from "../../models/Account.js";
 import type { AgentWorkerModel } from "../../models/AgentWorker.js";
@@ -101,6 +101,11 @@ export function planDTO(row: ContentPlanModel) {
     accountIds: jsonArray(row.accountIds),
     chunkIds: jsonArray(row.chunkIds),
     formats: stringList(row.formats),
+    ideas: Number(row.ideas ?? 1),
+    picks: Number(row.picks ?? 1),
+    askIdeas: Boolean(row.askIdeas),
+    skills: stringList(row.skills),
+    exec: readExec(row.exec),
     lastRunAt: iso(row.lastRunAt),
     nextRunAt: iso(row.nextRunAt),
     createdAt: iso(row.createdAt)!,

@@ -3,7 +3,7 @@
  * shapes the G1 screens read. Schema: layers/app-openpost/graphql/v2/schema.ts.
  */
 import * as React from "react";
-import { RUNNER_FIELDS, type GRunnerInfo, type GWorkerCapability } from "@/v2/exec";
+import { EXEC_FIELDS, RUNNER_FIELDS, type GExec, type GRunnerInfo, type GWorkerCapability } from "@/v2/exec";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
 import { useLiveRefresh } from "@/lib/live";
 
@@ -30,11 +30,13 @@ export interface ReadableError {
   code: string | null;
   /** extensions.details.field, when the server names the bad field. */
   field: string | null;
+  /** extensions.details.taskId: the task that stands in the way. */
+  taskId: string | null;
 }
 
 interface ErrorItemWithExtensions {
   message: string;
-  extensions?: { code?: string; details?: { field?: string } };
+  extensions?: { code?: string; details?: { field?: string; taskId?: string } };
 }
 
 export function readError(error: unknown): ReadableError {
@@ -42,17 +44,19 @@ export function readError(error: unknown): ReadableError {
     const first = (error.errors?.[0] ?? null) as ErrorItemWithExtensions | null;
     const code = first?.extensions?.code ?? (error.status === 401 ? "UNAUTHENTICATED" : null);
     const field = first?.extensions?.details?.field ?? null;
+    const taskId = first?.extensions?.details?.taskId ?? null;
     return {
       title: (code && CODE_LABELS[code]) || "Запрос не выполнен",
       message: first?.message ?? error.message,
       code,
       field,
+      taskId,
     };
   }
   if (error instanceof TypeError) {
-    return { title: "Нет связи с сервером", message: error.message, code: null, field: null };
+    return { title: "Нет связи с сервером", message: error.message, code: null, field: null, taskId: null };
   }
-  return { title: "Ошибка", message: error instanceof Error ? error.message : String(error), code: null, field: null };
+  return { title: "Ошибка", message: error instanceof Error ? error.message : String(error), code: null, field: null, taskId: null };
 }
 
 /** One line for toasts: «Проверьте поля: name is required (VALIDATION)». */
@@ -228,6 +232,15 @@ export interface PlanRow {
   cron: string;
   schedule: PlanSchedule | null;
   brief: string;
+  /** Ideas a run proposes and posts it writes; 1 and 1 = writes straight away. */
+  ideas: number;
+  picks: number;
+  /** Ask which ideas to take before writing. */
+  askIdeas: boolean;
+  /** Skills of the runner every run uses. */
+  skills: string[];
+  /** What every run is made with; null = the agent decides. */
+  exec: GExec | null;
   topicId: string | null;
   topic: { id: string; name: string; color: string | null } | null;
   /** Bound post type: the plan posts to its platforms minus excludedAccountIds. */
@@ -247,7 +260,7 @@ export interface PlanRow {
   nextRuns: string[];
 }
 
-export const PLAN_FIELDS = `id projectId name isActive cron schedule { frequency time weekdays monthDay } brief topicId
+export const PLAN_FIELDS = `id projectId name isActive cron schedule { frequency time weekdays monthDay } brief ideas picks askIdeas skills exec { ${EXEC_FIELDS} } topicId
   topic { id name color } postTypeId postType { id name } excludedAccountIds prototypeAccountId variantFormats accountIds chunkIds accounts { id name socialNetwork } formats lastRunAt nextRunAt nextRuns`;
 
 export interface WorkerRow {

@@ -93,6 +93,10 @@ export class AgentTaskModel extends Model {
   @Column({ type: DataType.JSON, allowNull: true })
   declare progress: Record<string, unknown> | null;
 
+  /** What a human asked this run to use: { harness, model, effort }; null = the runner decides. */
+  @Column({ type: DataType.JSON, allowNull: true, field: "requested_exec" })
+  declare requestedExec: Record<string, unknown> | null;
+
   /** What the runner actually used in the current attempt: { harness, model, effort } (services/exec.ts); reset on claim. */
   @Column({ type: DataType.JSON, allowNull: true })
   declare exec: Record<string, unknown> | null;

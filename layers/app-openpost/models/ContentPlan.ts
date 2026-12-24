@@ -72,6 +72,29 @@ export class ContentPlanModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false })
   declare formats: string[];
 
+  /** How many ideas a run proposes; with `picks` > 1 or `ideas` > 1 the run offers ideas first (services/contentIdeas.ts). */
+  @Default(1)
+  @Column({ type: DataType.INTEGER, allowNull: false })
+  declare ideas: number;
+
+  /** How many of them become posts. */
+  @Default(1)
+  @Column({ type: DataType.INTEGER, allowNull: false })
+  declare picks: number;
+
+  /** Ask the human which ideas to take before writing. */
+  @Default(true)
+  @Column({ type: DataType.BOOLEAN, allowNull: false, field: "ask_ideas" })
+  declare askIdeas: boolean;
+
+  /** Skills of the runner the agent must use for this plan (names), e.g. a feed collector. */
+  @Column({ type: DataType.JSON, allowNull: true })
+  declare skills: string[] | null;
+
+  /** What a run should be made with: { harness, model, effort } (services/exec.ts); null = the runner decides. */
+  @Column({ type: DataType.JSON, allowNull: true })
+  declare exec: Record<string, unknown> | null;
+
   @Column({ type: DataType.DATE, allowNull: true, field: "last_run_at" })
   declare lastRunAt: Date | null;
 
