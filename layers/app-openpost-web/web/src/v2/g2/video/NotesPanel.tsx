@@ -161,6 +161,11 @@ export const NotesPanel = React.memo(function NotesPanel(props: NotesPanelProps)
               </Button>
             );
           })}
+          {mode === "video" && (
+            <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => onNew("comment")}>
+              + Область на кадре
+            </Button>
+          )}
           {mode === "image" && props.onNewBackground && (
             <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={props.onNewBackground}>
               <ImageIcon className="h-3.5 w-3.5 text-amber-700 dark:text-amber-300" aria-hidden />+ Фон / вся картинка
@@ -616,13 +621,13 @@ function NoteEditor({ draft, setDraft, onSaveDraft, getTime, duration, projectId
             <p className="text-[11px] text-muted-foreground">
               {p.x != null ? (
                 <>
-                  Точка на кадре: {Math.round(p.x)}% / {Math.round(p.y ?? 0)}%.{" "}
+                  {p.w != null && p.h != null ? `Область на кадре: ${Math.round(p.w)}% × ${Math.round(p.h)}%` : `Точка на кадре: ${Math.round(p.x)}% / ${Math.round(p.y ?? 0)}%`}.{" "}
                   <button type="button" className="underline" onClick={() => setDraft({ ...draft, props: {} })}>
                     Убрать
                   </button>
                 </>
               ) : (
-                "Можно кликнуть по кадру, чтобы показать место."
+                "Кликните по кадру для метки или протяните, чтобы выделить область."
               )}
             </p>
           )}

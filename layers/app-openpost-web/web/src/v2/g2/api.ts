@@ -101,7 +101,7 @@ export interface VideoNoteProps {
   x?: number;
   y?: number;
   w?: number;
-  /** Area height on a picture, % of its height. */
+  /** Area height on a picture or video frame, % of its height. */
   h?: number;
   fullFrame?: boolean;
   fontSize?: number;

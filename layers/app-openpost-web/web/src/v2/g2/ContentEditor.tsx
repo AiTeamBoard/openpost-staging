@@ -1,6 +1,6 @@
 import * as React from "react";
 import { shortId } from "@/v2/format";
-import { ChevronLeft, ChevronRight, FolderOpen, Loader2, Upload, X } from "lucide-react";
+import { Bold, ChevronLeft, ChevronRight, Code, FolderOpen, Heading3, Italic, Link, List, ListOrdered, Loader2, Quote, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +12,18 @@ import { toPreviewMedia } from "@/v2/types";
 import type { GMedia } from "./api";
 import { MediaPicker, uploadFiles } from "./MediaPicker";
 import { previewMediaList } from "./ui";
+import { formatMarkdown, supportsMarkdown, type MarkdownAction } from "@/v2/markdown";
+
+const MARKDOWN_TOOLS: Array<{ action: MarkdownAction; label: string; icon: React.ElementType }> = [
+  { action: "bold", label: "Жирный", icon: Bold },
+  { action: "italic", label: "Курсив", icon: Italic },
+  { action: "heading", label: "Заголовок", icon: Heading3 },
+  { action: "link", label: "Ссылка", icon: Link },
+  { action: "quote", label: "Цитата", icon: Quote },
+  { action: "bullet", label: "Маркированный список", icon: List },
+  { action: "numbered", label: "Нумерованный список", icon: ListOrdered },
+  { action: "code", label: "Код", icon: Code },
+];
 
 export interface DraftContent {
   title: string;
@@ -64,6 +76,19 @@ export function ContentEditor({
   const [uploading, setUploading] = React.useState(false);
   const [uploadErrors, setUploadErrors] = React.useState<string[]>([]);
   const fileRef = React.useRef<HTMLInputElement>(null);
+  const textRef = React.useRef<HTMLTextAreaElement>(null);
+  const markdown = supportsMarkdown(network);
+
+  const applyMarkdown = (action: MarkdownAction) => {
+    const field = textRef.current;
+    if (!field) return;
+    const result = formatMarkdown(value.content, field.selectionStart, field.selectionEnd, action);
+    onChange({ content: result.text });
+    requestAnimationFrame(() => {
+      field.focus();
+      field.setSelectionRange(result.start, result.end);
+    });
+  };
 
   const move = (idx: number, dir: -1 | 1) => {
     const ids = [...value.mediaIds];
@@ -107,9 +132,20 @@ export function ContentEditor({
       <div className="grid gap-1.5">
         <div className="flex items-center justify-between">
           <Label htmlFor={`${idPrefix}-content`}>{fieldLabel}</Label>
-          <CharCounter text={plainText(value.content)} limit={limit} />
+          <CharCounter text={markdown ? value.content : plainText(value.content)} limit={limit} />
         </div>
+        {markdown && (
+          <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Форматирование Markdown">
+            {MARKDOWN_TOOLS.map(({ action, label, icon: Icon }) => (
+              <button key={action} type="button" disabled={readOnly} aria-label={label} title={label} onMouseDown={(e) => e.preventDefault()} onClick={() => applyMarkdown(action)} className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                <Icon className="h-4 w-4" aria-hidden />
+              </button>
+            ))}
+            <span className="ml-1 text-xs text-muted-foreground">Markdown · результат в предпросмотре</span>
+          </div>
+        )}
         <Textarea
+          ref={textRef}
           id={`${idPrefix}-content`}
           value={value.content}
           readOnly={readOnly}

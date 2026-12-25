@@ -23,6 +23,7 @@ import { countChars, networkMeta } from "@/v2/networks";
 import { formatFeedDate, formatTime } from "@/v2/format";
 import { NetworkIcon } from "../status/NetworkBadge";
 import { AccountAvatar, ExpandableText, MediaGrid, MediaThumb } from "./parts";
+import { MarkdownText } from "./MarkdownText";
 
 export interface NetworkPreviewProps {
   network: SocialNetwork | string;
@@ -202,8 +203,8 @@ export function ArticlePreview({ network, text, title, media, account, date, lim
         <h3 className={cn("font-bold leading-tight text-slate-900", mode === "mobile" ? "text-xl" : "text-2xl", !shownTitle && "italic text-slate-400")}>
           {shownTitle || "Без заголовка"}
         </h3>
-        <div className="space-y-3 text-[15px] leading-relaxed text-slate-800">
-          {visible.map((p, i) => (
+        <div className={cn("space-y-3 text-[15px] leading-relaxed text-slate-800", network === "reddit" && !expanded && paragraphs.length > firstCount && "max-h-80 overflow-hidden")}>
+          {network === "reddit" ? <MarkdownText text={text} /> : visible.map((p, i) => (
             <p key={i} className="whitespace-pre-wrap break-words">
               {p}
             </p>
@@ -216,7 +217,7 @@ export function ArticlePreview({ network, text, title, media, account, date, lim
             onClick={() => setExpanded((v) => !v)}
             className="text-sm font-medium text-sky-700 hover:underline focus-visible:underline focus-visible:outline-none"
           >
-            {expanded ? "Свернуть" : `Читать далее (${paragraphs.length - firstCount} абз.)`}
+            {expanded ? "Свернуть" : network === "reddit" ? "Читать далее" : `Читать далее (${paragraphs.length - firstCount} абз.)`}
           </button>
         )}
         {over && (
@@ -354,7 +355,7 @@ export function GenericPreview({ network, text, title, media, account, date, lim
       <FeedHeader account={account} date={date} network={network} subtitle={`${meta.label} · ${formatFeedDate(date)}`} />
       {title.trim() && <h3 className="text-base font-semibold text-slate-900">{title}</h3>}
       {text && (
-        <ExpandableText text={text} limit={limit} foldAt={meta.limits.foldAt} className="text-sm leading-relaxed text-slate-900" />
+        network === "discord" ? <div className="text-sm leading-relaxed text-slate-900"><MarkdownText text={text} preserveLineBreaks /></div> : <ExpandableText text={text} limit={limit} foldAt={meta.limits.foldAt} className="text-sm leading-relaxed text-slate-900" />
       )}
       {media.length > 0 && <MediaGrid media={media} max={4} />}
     </article>

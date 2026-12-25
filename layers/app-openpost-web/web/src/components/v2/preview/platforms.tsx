@@ -11,6 +11,7 @@ import { countChars, networkMeta } from "@/v2/networks";
 import { formatFeedDate } from "@/v2/format";
 import { AccountAvatar, ExpandableText, MediaThumb } from "./parts";
 import type { NetworkPreviewProps } from "./networks";
+import { MarkdownText } from "./MarkdownText";
 
 const handleOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "") || "account";
 
@@ -216,7 +217,6 @@ export function DevtoPreview({ text, title, media, account, date, mode }: Networ
   const [expanded, setExpanded] = React.useState(false);
   const paragraphs = splitParagraphs(text);
   const first = mode === "mobile" ? 3 : 5;
-  const visible = expanded ? paragraphs : paragraphs.slice(0, first);
   const cover = media.find((m) => m.kind === "image") ?? media[0];
   const shownTitle = title.trim();
   const tags = Array.from(new Set(text.match(/(^|\s)#([\p{L}\p{N}_]+)/gu)?.map((t) => t.trim().slice(1)) ?? [])).slice(0, 4);
@@ -244,12 +244,12 @@ export function DevtoPreview({ text, title, media, account, date, mode }: Networ
             {tags.map((t) => <span key={t}>#{t}</span>)}
           </div>
         )}
-        <div className="space-y-3 text-[16px] leading-relaxed text-slate-800">
-          {visible.map((p, i) => <p key={i} className="whitespace-pre-wrap break-words">{p}</p>)}
+        <div className={cn("text-[16px] leading-relaxed text-slate-800", !expanded && paragraphs.length > first && "max-h-80 overflow-hidden")}>
+          <MarkdownText text={text} />
         </div>
         {paragraphs.length > first && (
           <button type="button" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} className="text-sm font-medium text-indigo-700 hover:underline">
-            {expanded ? "Свернуть" : `Читать дальше (${paragraphs.length - first} абз.)`}
+            {expanded ? "Свернуть" : "Читать дальше"}
           </button>
         )}
         {countChars(text) === 0 && <p className="text-xs text-slate-400">Текст статьи пуст.</p>}

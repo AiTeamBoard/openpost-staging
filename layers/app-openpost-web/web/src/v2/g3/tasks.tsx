@@ -80,11 +80,11 @@ export function AccountIcons({ ids, accounts, max = 5 }: { ids: string[]; accoun
 export function WorkerLabel({ task, className }: { task: GTask; className?: string }) {
   if (!task.workerName && task.assignedWorkerId == null) return <span className={cn("text-xs text-muted-foreground", className)}>любой агент</span>;
   return (
-    <span className={cn("inline-flex items-center gap-1 text-xs", className)}>
-      <Bot className="h-3.5 w-3.5" aria-hidden />
-      {task.workerName ?? `#${shortId(task.workerId ?? task.assignedWorkerId)}`}
+    <span className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs", className)}>
+      <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 break-words">{task.workerName ?? `#${shortId(task.workerId ?? task.assignedWorkerId)}`}</span>
       {task.status === "pending" && task.assignedWorkerId != null && <span className="text-muted-foreground">(назначен)</span>}
-      {task.exec && <ExecBadge exec={task.exec} runner={task.workerName} />}
+      {task.exec && <span className="block w-full min-w-0"><ExecBadge exec={task.exec} runner={task.workerName} className="min-w-0" /></span>}
     </span>
   );
 }

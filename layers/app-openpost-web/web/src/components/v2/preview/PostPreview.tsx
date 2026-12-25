@@ -19,6 +19,7 @@ import {
 } from "./networks";
 import { BlueskyPreview, DevtoPreview, FacebookPreview, HackerNewsPreview, InstagramPreview, ThreadsPreview } from "./platforms";
 import { CharCounter, LimitWarnings, PreviewFrame } from "./parts";
+import { supportsMarkdown } from "@/v2/markdown";
 
 const RENDERERS: Record<PreviewKind, React.ComponentType<NetworkPreviewProps>> = {
   telegram: TelegramPreview,
@@ -62,7 +63,7 @@ export interface PostPreviewProps {
   network: SocialNetwork | string;
   /** What the variant is: post (default), short, video, story, video_note — picks the mockup and limits. */
   format?: VariantFormat;
-  /** Variant/revision body. Plain text; HTML (v1) is stripped. */
+  /** Variant/revision body. Markdown is rendered on supported platforms. */
   content: string | null | undefined;
   title?: string | null;
   media?: PreviewMedia[];
@@ -93,7 +94,10 @@ export function PostPreview({
   className,
 }: PostPreviewProps) {
   const meta = networkMeta(network);
-  const text = React.useMemo(() => plainText(content), [content]);
+  const text = React.useMemo(
+    () => supportsMarkdown(network) ? content ?? "" : plainText(content),
+    [content, network],
+  );
   const limit = effectiveTextLimit(network, media.length > 0, format);
   const issues = React.useMemo(() => checkLimits(network, { content: text, title, media }, format), [network, text, title, media, format]);
   const kind = previewKindFor(network, format);

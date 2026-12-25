@@ -731,6 +731,7 @@ export function VideoReview({
                 onSelect={(key) => key !== "draft" && setSelectedId(key)}
                 onMove={onOverlayMove}
                 onCommit={onOverlayCommit}
+                onPictureArea={draft?.kind === "comment" ? (props) => setDraft((d) => d ? { ...d, props: { ...d.props, ...props } } : d) : undefined}
                 onPictureClick={(x, y) => {
                   if (draft?.kind === "comment") setDraft({ ...draft, props: { x: Math.round(x), y: Math.round(y) } });
                   else if (draft?.kind === "chunk") setDraft({ ...draft, props: { chunkId: draft.props.chunkId, x: Math.round(x), y: Math.round(y) } });
@@ -825,7 +826,7 @@ export function VideoReview({
                   size="sm"
                   className="h-8 text-xs"
                   aria-pressed={feed}
-                  title="Показать кадр так, как его показывает лента: только поле, остальное видно на весь экран"
+                  title="Показать ориентировочное кадрирование для ленты"
                   onClick={() => setFeed((f) => !f)}
                 >
                   Как в ленте

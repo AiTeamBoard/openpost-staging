@@ -31,7 +31,7 @@ export function fieldBox(shape: FieldBox["shape"], frameW: number, frameH: numbe
   return { shape, x: pct((frameW - side) / 2, frameW), y: pct((frameH - side) / 2, frameH), w: pct(side, frameW), h: pct(side, frameH) };
 }
 
-/** The picture outside a square field, as zones (an insert there is not seen in the feed, only when the video is opened). */
+/** The picture outside a square field, as zones. */
 export function fieldZones(f: FieldBox): SafeZone[] {
   if (f.shape === "circle") return [];
   const label = "вне ленты";
@@ -47,7 +47,7 @@ export function fieldNote(platform: string, f: FieldBox, frameW: number, frameH:
   const side = Math.round((f.w / 100) * frameW);
   const tall = frameH > frameW;
   const from = Math.round(((tall ? f.y : f.x) / 100) * (tall ? frameH : frameW));
-  return `${platform} в ленте: центральный квадрат ${side}×${Math.round((f.h / 100) * frameH)} (${tall ? "высота" : "ширина"} ${from}–${from + side} px), остальное видно на весь экран`;
+  return `${platform}: ориентир для ленты — центральный квадрат ${side}×${Math.round((f.h / 100) * frameH)} (${tall ? "высота" : "ширина"} ${from}–${from + side} px)`;
 }
 
 export interface VideoPlatform {
