@@ -121,14 +121,14 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   const outdated = shown && shown.id === linked.variant && linked.revision !== null && linked.revision !== shown.currentRevisionId ? linked.revision : null;
   React.useEffect(() => {
     if (!groups) return;
-    setUrlParams({ account: accountId, topic: topicId, panel: panel === "post" ? "post" : null });
+    setUrlParams({ account: accountId, topic: topicId, panel: null });
     setUrlModels({
       publication: shown?.publicationId,
       account: shown?.accountId,
       variant: shown?.id,
       revision: outdated ?? shown?.currentRevisionId,
     });
-  }, [groups, accountId, topicId, panel, shown?.id, shown?.currentRevisionId, outdated]);
+  }, [groups, accountId, topicId, shown?.id, shown?.currentRevisionId, outdated]);
 
   // New submissions / decisions from elsewhere: refresh the queue (selection is kept if it's still there).
   useLiveRefresh(() => void load());
@@ -154,7 +154,6 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
 
   const index = rows.findIndex((r) => r.variant.id === selectedId);
   const selected = index >= 0 ? rows[index] : null;
-  const videoMode = !!selected && panel === "video" && hasVideoNow(selected.variant);
 
   const select = React.useCallback(
     (i: number) => {
@@ -167,7 +166,6 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   );
 
   // → / ↓ / J next, ← / ↑ / K previous, Enter opens the editor. A / R come from ApprovalBar.
-  // Video review: ←/→ and J/K belong to the player (frames, seek), the queue keeps ↑/↓.
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -175,8 +173,8 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
       if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
       if (document.querySelector("[role=dialog]")) return;
       const key = e.key.toLowerCase();
-      const next = videoMode ? key === "arrowdown" : key === "arrowright" || key === "arrowdown" || key === "j" || key === "о";
-      const prev = videoMode ? key === "arrowup" : key === "arrowleft" || key === "arrowup" || key === "k" || key === "л";
+      const next = key === "arrowright" || key === "arrowdown" || key === "j" || key === "о";
+      const prev = key === "arrowleft" || key === "arrowup" || key === "k" || key === "л";
       if (next) {
         e.preventDefault();
         select(Math.min(index + 1, rows.length - 1));
@@ -190,7 +188,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [index, rows.length, select, selected, projectId, videoMode]);
+  }, [index, rows.length, select, selected, projectId]);
 
   /** Decision → reload queue, keep the cursor position (= next variant), refresh shell counters. */
   const decide = async (fn: () => Promise<unknown>, success: string) => {
@@ -236,7 +234,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
       </span>
       <span className="ml-auto hidden text-xs text-muted-foreground md:inline">
         <kbd className="rounded border px-1">A</kbd> утвердить · <kbd className="rounded border px-1">R</kbd> на доработку ·{" "}
-        <kbd className="rounded border px-1">{videoMode ? "↓" : "→"}</kbd> следующий · <kbd className="rounded border px-1">Enter</kbd> открыть
+        <kbd className="rounded border px-1">→</kbd> следующий · <kbd className="rounded border px-1">Enter</kbd> открыть
       </span>
     </div>
   );
@@ -252,7 +250,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
           {accountId || topicId ? "Сбросьте фильтры, чтобы увидеть всю очередь." : "Новые варианты появятся здесь, когда агент отправит их на согласование."}
         </EmptyState>
       ) : (
-        <div className={cn("grid gap-4", videoMode ? "lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]" : "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]")}>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <ol ref={listRef} aria-label="Ждут согласования" className="space-y-4">
             {groups.map((g) => (
               <li key={g.publication.id} className="overflow-hidden rounded-xl border bg-card">
@@ -288,7 +286,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
           </ol>
 
           {selected && (
-            <div className={videoMode ? "min-w-0" : "lg:sticky lg:top-0 lg:self-start"}>
+            <div className="lg:sticky lg:top-0 lg:self-start">
               <QuickReview
                 key={selected.variant.id}
                 outdated={outdated !== null}
