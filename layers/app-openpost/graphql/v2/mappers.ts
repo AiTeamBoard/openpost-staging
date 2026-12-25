@@ -131,6 +131,7 @@ export function workerDTO(row: AgentWorkerModel, now = Date.now()) {
     createdAt: iso(row.createdAt)!,
     /** null = a full key; consult = the conversation runner's key (reads, answers conversations). */
     scope: row.scope ?? null,
+    actsForOwner: !row.scope && Boolean(row.actsForOwner),
     runner: readRunner(row.runner),
     capabilities: readCapabilities(row.capabilities),
   };

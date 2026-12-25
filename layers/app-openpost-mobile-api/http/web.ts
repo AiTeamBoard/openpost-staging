@@ -46,6 +46,8 @@ async function cookieOnly(req: Request, res: Response, next: NextFunction) {
     // The cookie wins over any bearer in getUserFromRequest: this is the web session's user.
     const user = await getUserFromRequest(req);
     if (!user) throw new MobileError("unauthorized", "Войдите в OpenPost в браузере");
+    // A device token is the person for good: an agent's session, which the person can end, gets none.
+    if (user.delegate) throw new MobileError("forbidden", "Это вход агента: приложения и устройства подключает только сам человек");
     (req as Authed).webUser = user;
     next();
   } catch (error) {

@@ -55,7 +55,7 @@ import {
   storiesConfigured,
 } from "../../services/senderSettings.js";
 import { cronFromSchedule, scheduleFromCron, type PlanSchedule } from "../../services/scheduler/PlanSchedulerImpl.js";
-import { WORKER_SCOPES, WorkflowError, notFound, type UserActor } from "../../services/workflow/contracts.js";
+import { WORKER_SCOPES, WorkflowError, forbidden, notFound, type UserActor } from "../../services/workflow/contracts.js";
 import { iso, toTaskDTO } from "../../services/workflow/dto.js";
 import {
   authed,
@@ -292,6 +292,11 @@ export const MCP_URL = "/mcp";
 function issued(row: AgentWorkerModel, key: string) {
   const mcpUrl = row.scope === "consult" ? AGENT_MCP_PATH : MCP_URL;
   return { worker: workerDTO(row), key, header: `Authorization: Bearer ${key}`, mcpUrl };
+}
+
+/** Keys and what they may do are the person's own: an agent's session could otherwise outlive its permission. */
+function ownSession(actor: UserActor): void {
+  if (actor.delegate) throw forbidden("This is an agent's sign-in: agent keys are managed only by you, signed in with your password");
 }
 
 // ---- resolvers -----------------------------------------------------------------------------
@@ -628,6 +633,7 @@ export const configMutations: Record<string, Resolver> = {
   }),
 
   issueWorkerKey: authed(async (actor, args) => {
+    ownSession(actor);
     const name = str(args.name, "name", { max: 255 });
     const { workerId, key } = await services().workerKeys.issue(actor, {
       name: name ?? "",
@@ -638,13 +644,28 @@ export const configMutations: Record<string, Resolver> = {
   }),
 
   rotateWorkerKey: authed(async (actor, args) => {
+    ownSession(actor);
     const workerId = id(args.id);
     await loadWorker(actor, workerId);
     const { key } = await services().workerKeys.rotate(actor, workerId);
     return issued(await loadWorker(actor, workerId), key);
   }),
 
+  setWorkerActsForOwner: authed(async (actor, args) => {
+    ownSession(actor);
+    const workerId = id(args.id);
+    const row = await loadWorker(actor, workerId);
+    const allowed = Boolean(args.allowed);
+    // Not even an administrator lets an agent speak as somebody else.
+    if (allowed && Number(row.ownerId) !== actor.userId) throw forbidden("Only the agent's owner can let it act in their name");
+    if (allowed && row.scope) throw invalid("A conversations-only key cannot act for you", { field: "allowed" });
+    if (allowed && row.status === "revoked") throw invalid("A revoked agent cannot act for you", { field: "allowed" });
+    await row.update({ actsForOwner: allowed });
+    return workerDTO(await loadWorker(actor, workerId));
+  }),
+
   setWorkerStatus: authed(async (actor, args) => {
+    ownSession(actor);
     const workerId = id(args.id);
     const status = oneOf(args.status, WORKER_STATUSES, "status");
     if (!status) throw invalid("status is required", { field: "status" });

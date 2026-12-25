@@ -2,6 +2,7 @@ import { isId, parseId } from "../../models/ids.js";
 import type { Request } from "express";
 import { GraphQLError } from "graphql";
 import { getUserFromRequest } from "../../services/AuthService.js";
+import { delegateActorOf } from "../../services/delegate.js";
 import { getServices, type OpenPostServices } from "../../services/registry.js";
 import { WorkflowError, type UserActor } from "../../services/workflow/contracts.js";
 
@@ -35,6 +36,7 @@ async function resolveActor(context: V2Context): Promise<UserActor> {
   }
   const userId = Number(user?.id);
   if (!user || !Number.isInteger(userId) || userId <= 0) throw unauthenticated();
+  if (user.delegate) return delegateActorOf(userId, user.delegate);
   return { type: "user", userId, isAdmin: await isAdministrator(req, userId) };
 }
 

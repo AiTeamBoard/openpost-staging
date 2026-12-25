@@ -197,6 +197,11 @@ export function actorFields(actor: Actor): { actorType: ActorType; userId: numbe
   return { actorType: "system", userId: null, workerId: null };
 }
 
+/** Journal mark of a verdict or edit an agent made in the person's name. */
+function delegateData(actor: Actor): { delegateWorkerId?: string } {
+  return actor.type === "user" && actor.delegate ? { delegateWorkerId: actor.delegate.workerId } : {};
+}
+
 function assertActor(actor: Actor): void {
   if (!actor || typeof actor !== "object" || !["user", "agent", "system"].includes((actor as Actor).type)) {
     throw forbidden("Unknown actor");
@@ -270,7 +275,8 @@ export async function journal(
       revisionId: e.revisionId ?? null,
       taskId: e.taskId ?? null,
       comment: e.comment ?? null,
-      data: e.data ?? {},
+      // An agent acting for the person: the event is theirs, and says through whom.
+      data: { ...(e.data ?? {}), ...delegateData(e.actor) },
     },
     { transaction: t },
   );
@@ -1662,7 +1668,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         await appendLog(t, task, actor, {
           kind: "answer",
           message: `Ответ: ${[selected.join(", "), text].filter(Boolean).join(" — ")}`,
-          data: { questionId: idOf(q.id) },
+          data: { ...delegateData(actor), questionId: idOf(q.id) },
         });
         return q;
       });

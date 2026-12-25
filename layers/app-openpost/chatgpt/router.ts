@@ -2,19 +2,23 @@ import type { AppManager } from "@nodeknit/app-manager";
 import express, { type Request, type Response } from "express";
 import { callerOfAgent } from "../mcp/access.js";
 import { getBearerTokenFromRequest } from "../services/AuthService.js";
+import { actsForOwner } from "../services/delegate.js";
 import { CHATGPT_MCP_PATH, createOauthRouter, resolveAccessToken, resourceMetadataUrl, SCOPE } from "./oauth.js";
 import { respondJsonRpc, type McpEndpoint } from "./jsonRpc.js";
-import { CHATGPT_TOOLS, INSTRUCTIONS, TOOL_LIST } from "./tools.js";
+import { CHATGPT_TOOLS, instructionsFor, toolListFor } from "./tools.js";
 
 /** Standard MCP for ChatGPT (chatgpt/jsonRpc.ts). The caller is the connection's own agent (oauth.ts). */
-const ENDPOINT: McpEndpoint = {
-  tools: CHATGPT_TOOLS,
-  toolList: TOOL_LIST,
-  instructions: INSTRUCTIONS,
-  serverName: "openpost",
-  serverTitle: "OpenPost",
-  logLabel: "chatgpt",
-};
+function endpointFor(owner: boolean): McpEndpoint {
+  return {
+    // All of them: a tool the connection may not use answers why (mcp/util.ts); it is only left out of the list.
+    tools: CHATGPT_TOOLS,
+    toolList: toolListFor(owner),
+    instructions: instructionsFor(owner),
+    serverName: "openpost",
+    serverTitle: "OpenPost",
+    logLabel: "chatgpt",
+  };
+}
 
 export function createChatgptRouter(appManager: AppManager): express.Router {
   const router = express.Router();
@@ -37,7 +41,7 @@ export function createChatgptRouter(appManager: AppManager): express.Router {
         return;
       }
 
-      await respondJsonRpc(ENDPOINT, callerOfAgent(access.actor), appManager, req, res);
+      await respondJsonRpc(endpointFor(actsForOwner(access.actor)), callerOfAgent(access.actor), appManager, req, res);
     })().catch(next);
   });
   // No server-initiated stream and no sessions.

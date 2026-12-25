@@ -10,11 +10,14 @@ import {
 } from "../app-openpost/services/AuthService.js";
 import { adminizerOf } from "../app-openpost/assistant/group.js";
 import { clearAssistantSession } from "../app-openpost/assistant/session.js";
+import { safeNext } from "../app-openpost/services/safeNext.js";
 import { translateLink } from "./legacyLinks.js";
 import { isProtectedPath } from "./protectedPaths.js";
 import { G1_PAGES } from "./v2pages/g1.js";
 import { G2_PAGES } from "./v2pages/g2.js";
 import { G3_PAGES } from "./v2pages/g3.js";
+
+export { safeNext };
 
 /*
  * The OpenPost web app: React + Inertia with SSR on @nodeknit/app-inertiajs, built by Vite —
@@ -175,14 +178,6 @@ export default class AppOpenPostFrontend extends AppInertiajs {
       });
     }
   }
-}
-
-/** Where to go after signing in: only a path on this site, never another host. */
-export function safeNext(value: unknown): string | null {
-  if (typeof value !== "string" || !value.startsWith("/") || value === "/") return null;
-  // Browsers read "//host" and "/\\host" as another site, and drop tabs and newlines first.
-  if (/^\/[/\\]/.test(value) || /[\u0000-\u001f]/.test(value)) return null;
-  return value;
 }
 
 function loginUrl(next: string | null, error = false): string {

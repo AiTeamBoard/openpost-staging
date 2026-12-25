@@ -51,6 +51,15 @@ export class AgentWorkerModel extends Model {
   @Column({ type: DataType.STRING(16), allowNull: true })
   declare scope: string | null;
 
+  /**
+   * «Действует от моего имени»: this agent gives review verdicts and answers as its owner and may open the web
+   * signed in as them (mcp/tools/owner.ts). Only the owner sets it, in the UI or on the ChatGPT consent screen —
+   * never over MCP.
+   */
+  @Default(false)
+  @Column({ type: DataType.BOOLEAN, allowNull: false, field: "acts_for_owner" })
+  declare actsForOwner: boolean;
+
   @Column({ type: DataType.DATE, allowNull: true, field: "last_seen_at" })
   declare lastSeenAt: Date | null;
 

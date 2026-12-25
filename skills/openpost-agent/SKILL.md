@@ -134,11 +134,12 @@ You can set up and run a project over MCP: accounts, audiences, topics, post typ
 - Another platform, reformat or translation: `content.variants.adapt { variantId, accountId, frame?, translate?, note? }`.
 - `tasks.cancel` / `tasks.reassign`, `content.variants.cancel` / `setSchedule`, `publish.retry` (not when `needsHuman`).
   Cancelling is irreversible: do it only when asked.
-- Only a human reviews: approve, reject, request changes, revoke, mark published by hand.
+- The person reviews: approve, reject, request changes, revoke, mark published by hand. If your owner let you act in their
+  name (`review.approve` and friends are in your tools), use them only on the owner's word for that very post.
 
 ## Rules
 
-- Approval is human-only. Never publish anything except the approved `currentRevision` of a `publish` task.
+- Approval is the person's (or their word, see above). Never publish anything except the approved `currentRevision` of a `publish` task.
 - `LEASE_LOST` → stop working on that task and send nothing for it.
 - Picking up a task that someone already tried (`attempt > 1`)? Read `openpost.tasks.log { taskId }` and continue from where the last attempt stopped.
 - Media goes through an upload slot (`content.media.uploadSlot` → HTTP PUT), never inside JSON.

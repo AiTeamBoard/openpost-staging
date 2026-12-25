@@ -45,6 +45,8 @@ function workerDTO(row: AgentWorkerModel) {
     capabilities: readCapabilities(row.capabilities),
     /** null = a full key; consult = the conversation runner's key (reads, answers conversations). */
     scope: row.scope ?? null,
+    /** The owner lets it act in their name (verdicts, browser sign-in); only they set it, in the UI. */
+    actsForOwner: !row.scope && Boolean(row.actsForOwner),
   };
 }
 
@@ -56,7 +58,7 @@ export const workersTools: IMcpTool[] = [
     groupDescription: GROUP_DESCRIPTION,
     description:
       "Who am I: the worker behind this key (or the admin key) and the projects it can access. Call this first. " +
-      "Approval of posts is human-only and not available over MCP.",
+      "Approving posts is the person's: available only if `worker.actsForOwner` (the owner turns it on in OpenPost).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async handler(_p, actor) {
       const ids = await projectIdsFor(actor);

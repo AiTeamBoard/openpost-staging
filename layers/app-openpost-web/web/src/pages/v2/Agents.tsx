@@ -1,7 +1,7 @@
 // Screen 17 «Агенты» (UI-v2 §17): workers and their MCP keys. Agent G1.
 import * as React from "react";
 import { ExecBadge, capabilitiesText } from "@/v2/exec";
-import { Bot, KeyRound, Loader2, MoreHorizontal, Pause, Play, Plus, RotateCw, ShieldOff } from "lucide-react";
+import { Bot, KeyRound, Loader2, MoreHorizontal, Pause, Play, Plus, RotateCw, ShieldOff, UserCheck, UserX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { WORKER_STATUS_META } from "@/v2/statuses";
 import { formatAgo, formatShortDateTime, shortId } from "@/v2/format";
+import { useUrlEntity } from "@/v2/url";
 import { errorText, gql, readError, useGql, WORKER_FIELDS, type IssuedKey, type WorkerRow } from "@/v2/g1/api";
 import { ConfirmDialog, CopyField, EmptyState, ErrorState, Field, FormError, LoadingState } from "@/v2/g1/ui";
 
@@ -216,6 +217,21 @@ export default function AgentsPage(props: V2ServerProps) {
   const [busyId, setBusyId] = React.useState<string | null>(null);
 
   const workers = data?.workers ?? [];
+  /** The «act in my name» dialog, addressed as /agents/agent/<id>. */
+  const [delegating, setDelegating] = React.useState<WorkerRow | null>(null);
+  const canDelegate = (w: WorkerRow) => w.status !== "revoked" && !w.scope && String(w.ownerId) === String(props.user.id);
+  useUrlEntity("agent", data?.workers, delegating?.id ?? null, (w) => {
+    if (canDelegate(w)) setDelegating(w);
+  });
+
+  const setActsForOwner = async (worker: WorkerRow, allowed: boolean) => {
+    const r = await gql<{ setWorkerActsForOwner: WorkerRow }>(
+      `mutation G1SetActsForOwner($id: ID!, $allowed: Boolean!) { setWorkerActsForOwner(id: $id, allowed: $allowed) { ${WORKER_FIELDS} } }`,
+      { id: worker.id, allowed },
+    );
+    replaceWorker(r.setWorkerActsForOwner);
+    toast.success(allowed ? `«${worker.name}» действует от вашего имени` : `«${worker.name}» больше не действует от вашего имени`);
+  };
   const projectName = (id: string) => data?.projects.find((p) => p.id === id)?.name ?? `#${shortId(id)}`;
 
   const replaceWorker = (w: WorkerRow) => setData((d) => (d ? { ...d, workers: d.workers.map((x) => (x.id === w.id ? w : x)) } : d));
@@ -328,6 +344,14 @@ export default function AgentsPage(props: V2ServerProps) {
                           только беседы
                         </div>
                       )}
+                      {w.actsForOwner && !revoked && (
+                        <div
+                          className="mt-1 flex items-center gap-1 text-xs text-amber-800 dark:text-amber-200"
+                          title="Может одобрять и отклонять посты, отвечать на вопросы агентов и входить в OpenPost как вы"
+                        >
+                          <UserCheck className="h-3 w-3" aria-hidden /> от моего имени
+                        </div>
+                      )}
                     </td>
                     <td className="max-w-[16rem] px-3 py-3">
                       <RunnerCell worker={w} />
@@ -373,6 +397,12 @@ export default function AgentsPage(props: V2ServerProps) {
                             <DropdownMenuItem onSelect={() => setPending({ worker: w, kind: "rotate" })}>
                               <RotateCw className="mr-2 h-4 w-4" aria-hidden /> Перевыпустить ключ
                             </DropdownMenuItem>
+                            {canDelegate(w) && (
+                              <DropdownMenuItem onSelect={() => setDelegating(w)}>
+                                {w.actsForOwner ? <UserX className="mr-2 h-4 w-4" aria-hidden /> : <UserCheck className="mr-2 h-4 w-4" aria-hidden />}
+                                {w.actsForOwner ? "Запретить действовать от моего имени" : "Разрешить действовать от моего имени"}
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onSelect={() => setPending({ worker: w, kind: "revoke" })} className="text-red-700 dark:text-red-300 focus:text-red-700 dark:focus:text-red-300">
                               <ShieldOff className="mr-2 h-4 w-4" aria-hidden /> Отозвать
@@ -400,6 +430,33 @@ export default function AgentsPage(props: V2ServerProps) {
       />
 
       <KeyDialog issued={issued} onClose={() => setIssued(null)} />
+
+      <ConfirmDialog
+        open={!!delegating}
+        onOpenChange={(o) => !o && setDelegating(null)}
+        title={
+          delegating
+            ? delegating.actsForOwner
+              ? `Запретить «${delegating.name}» действовать от вашего имени?`
+              : `Разрешить «${delegating.name}» действовать от вашего имени?`
+            : ""
+        }
+        description={
+          delegating?.actsForOwner ? (
+            <p>Агент больше не сможет одобрять и отклонять посты и отвечать за вас. Его входы в веб закроются сразу. Уже одобренное останется одобренным.</p>
+          ) : (
+            <p>
+              Агент сможет одобрять и отклонять посты, отвечать на вопросы других агентов и входить в OpenPost в браузере как вы — в своих
+              проектах. Одобренное им публикуется так же, как одобренное вами. В истории поста будет видно, что это сделал агент.
+            </p>
+          )
+        }
+        confirmLabel={delegating?.actsForOwner ? "Запретить" : "Разрешить"}
+        destructive={!delegating?.actsForOwner}
+        onConfirm={async () => {
+          if (delegating) await setActsForOwner(delegating, !delegating.actsForOwner);
+        }}
+      />
 
       <ConfirmDialog
         open={!!pending}

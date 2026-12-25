@@ -11,10 +11,12 @@
  * a needed change goes into the agent's report.
  *
  * Rules that every implementation keeps:
- *  - Approval is human-only: `approve`/`reject`/`revokeApproval`/`markPublishedManually`
+ *  - Approval is the person's: `approve`/`reject`/`revokeApproval`/`markPublishedManually`
  *    require `actor.type === "user"`; an agent actor gets ForbiddenError, whatever its key. So do the
  *    other review verdicts and answers (`requestChanges`, `answerQuestion`). Management (cancel, retry,
  *    reassign, schedule) is open to agents, except where it would undo a human's decision or check.
+ *    The one exception is the owner's own choice: an agent they marked «действует от моего имени» speaks as
+ *    them through a delegate user actor (services/delegate.ts), journalled with the agent's id.
  *  - Each variant (= post for one platform) is approved separately. No bulk approve.
  *  - Any new revision of a variant resets its approval (approved → pending_review).
  *  - Every status change writes a ReviewEvent (journal) in the same DB transaction.
@@ -48,11 +50,21 @@ export interface UserActor {
   /** adminizer admin: sees all projects. */
   isAdmin: boolean;
   /**
-   * Set when the human's AI assistant acts for them (mcp/access.ts `callerOfAssistant`). It reaches what the
+   * "assistant" — the human's AI assistant acts for them (mcp/access.ts `callerOfAssistant`). It reaches what the
    * human reaches, but it is not "a human" for the review verdicts: `assertHuman` refuses it, so approval stays
    * a person's click whatever tools the MCP gains later.
+   *
+   * "delegate" — an agent the owner let act in their name (services/delegate.ts): it is the person for the
+   * verdicts, limited to the agent's projects, never an administrator.
    */
-  via?: "assistant";
+  via?: "assistant" | "delegate";
+  /** Set with `via: "delegate"`: the agent that acts, and its project limit (empty = all of the owner's). */
+  delegate?: Delegate;
+}
+
+export interface Delegate {
+  workerId: string;
+  allowedProjectIds: string[];
 }
 
 export interface AgentActor {
@@ -64,6 +76,8 @@ export interface AgentActor {
   allowedProjectIds: string[];
   /** "consult" = a conversation runner's key: reads and answers conversations only (mcp/scopes.ts). Absent = full. */
   scope?: WorkerScope | null;
+  /** The owner let this agent act in their name (verdicts, browser sign-in). Absent = no. */
+  actsForOwner?: boolean;
 }
 
 export const WORKER_SCOPES = ["consult"] as const;

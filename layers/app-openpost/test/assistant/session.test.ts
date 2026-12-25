@@ -94,6 +94,14 @@ function post(headers: Record<string, string> = {}, body: unknown = {}) {
 }
 
 describe("assistant session", () => {
+  it("is refused to an agent's sign-in: an adminizer session would not end with the agent's permission", async () => {
+    currentUser = { ...person(1), delegate: { workerId: "w", allowedProjectIds: [] } };
+    adminizer = fakeAdminizer({ users: [{ id: 1, login: "user1", isAdministrator: true }], allowed: () => true });
+    const res = await post();
+    expect(res.status).toBe(403);
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
   it("is 401 without the web session cookie, even with a bearer", async () => {
     currentUser = person(1);
     adminizer = fakeAdminizer({ users: [{ id: 1, login: "user1", isAdministrator: false }], allowed: () => true });

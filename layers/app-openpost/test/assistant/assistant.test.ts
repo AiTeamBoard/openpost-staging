@@ -6,7 +6,6 @@ import type { AddressInfo } from "node:net";
 import type { McpServer } from "@nodeknit/app-mcp";
 import { createTestDb } from "../db.js";
 import { ADMIN_KEY_CALLER, callerOfAgent, callerOfAssistant, isAssistantCaller } from "../../mcp/access.js";
-import { OPENPOST_MCP_TOOLS } from "../../mcp/index.js";
 import { getServices, resetServices, setServices } from "../../services/registry.js";
 import { createWorkflowService } from "../../services/workflow/WorkflowServiceImpl.js";
 import type { Actor, UserActor } from "../../services/workflow/contracts.js";
@@ -147,9 +146,10 @@ describe("what the assistant never does", () => {
     expect(error.message).toMatch(/not found/i);
   });
 
-  it("has no tool that approves, rejects or answers for a person", () => {
-    const names = OPENPOST_MCP_TOOLS.map((tool) => tool.name.toLowerCase());
-    expect(names.filter((name) => /approve|reject|revoke|requestchanges|answer|markpublished/.test(name))).toEqual([]);
+  it("has no tool that approves, rejects or answers for a person", async () => {
+    // Such tools exist only for an agent its owner lets act in their name (mcp/tools/owner.ts), never for the assistant.
+    const names = (await server.listToolsFor(callerOfAssistant({ id: aliceId, login: "alice" }))).map((tool) => tool.name.toLowerCase());
+    expect(names.filter((name) => /approve|reject|revoke|requestchanges|answer|markpublished|loginlink/.test(name))).toEqual([]);
   });
 
   it("is refused by every human-only workflow method, even when a tool is added for it later", async () => {

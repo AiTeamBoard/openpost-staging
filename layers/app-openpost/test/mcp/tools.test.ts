@@ -56,9 +56,12 @@ describe("OpenPost MCP config tools", () => {
     services.scheduler.runNow.mockClear();
   });
 
-  it("has no approve/reject tool, in any form", () => {
-    const names = OPENPOST_MCP_TOOLS.map((tool) => tool.name.toLowerCase());
-    expect(names.filter((name) => /approv|reject/.test(name))).toEqual([]);
+  it("shows no verdict tool to a plain key or the admin key", async () => {
+    for (const caller of [agentA, ADMIN_KEY_CALLER]) {
+      const names: string[] = [];
+      for (const tool of OPENPOST_MCP_TOOLS) if (await tool.access!(caller, { caller } as never)) names.push(tool.name.toLowerCase());
+      expect(names.filter((name) => /approv|reject|loginlink|answer/.test(name))).toEqual([]);
+    }
     expect(new Set(OPENPOST_MCP_TOOLS.map((tool) => tool.group))).toEqual(
       new Set([
         "openpost.projects",
@@ -82,6 +85,8 @@ describe("OpenPost MCP config tools", () => {
         "openpost.notes",
         // conversations of ChatGPT with the project's agent
         "openpost.consult",
+        // the browser sign-in of an agent that acts for its owner
+        "openpost.browser",
       ]),
     );
     for (const tool of OPENPOST_MCP_TOOLS) {

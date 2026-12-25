@@ -951,3 +951,34 @@ describe("variant formats (post / short / story…) and readiness", () => {
     expect(await errCode(w.userId, `mutation($v: ID!) { setVariantFormat(variantId: $v, format: "short") { id } }`, { v: tgV.id })).toBe("CONFLICT");
   });
 });
+
+describe("an agent acting for its owner", () => {
+  const grant = `mutation($id: ID!, $allowed: Boolean!) { setWorkerActsForOwner(id: $id, allowed: $allowed) { actsForOwner } }`;
+  const issue = `mutation { issueWorkerKey(name: "ChatGPT") { worker { id actsForOwner } } }`;
+
+  it("only its owner allows it — not another person, an administrator included", async () => {
+    const w = await world();
+    const { id } = (await ok(w.userId, issue)).issueWorkerKey.worker;
+    const admin = await db.fixtures.user({ isAdmin: true });
+    expect(await errCode(admin, grant, { id, allowed: true })).toBe("FORBIDDEN");
+    expect((await ok(w.userId, grant, { id, allowed: true })).setWorkerActsForOwner.actsForOwner).toBe(true);
+    // Taking it back is not reserved: an administrator may.
+    expect((await ok(admin, grant, { id, allowed: false })).setWorkerActsForOwner.actsForOwner).toBe(false);
+  });
+
+  it("the agent's own browser session manages no keys and no permissions", async () => {
+    const w = await world();
+    const { id } = (await ok(w.userId, issue)).issueWorkerKey.worker;
+    const session = ctx(w.userId);
+    (session.req as unknown as { user: Record<string, unknown> }).user.delegate = { workerId: id, allowedProjectIds: [] };
+    for (const [source, variableValues] of [
+      [grant, { id, allowed: true }],
+      [issue, {}],
+      [`mutation($id: ID!) { rotateWorkerKey(id: $id) { key } }`, { id }],
+      [`mutation($id: ID!) { setWorkerStatus(id: $id, status: "paused") { status } }`, { id }],
+    ] as const) {
+      const res = await graphql({ schema, source, variableValues, contextValue: { req: session.req } });
+      expect(res.errors?.[0]?.extensions?.code, source).toBe("FORBIDDEN");
+    }
+  });
+});

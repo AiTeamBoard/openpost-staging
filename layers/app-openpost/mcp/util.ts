@@ -1,8 +1,9 @@
 import { ID_PATTERN, parseId } from "../models/ids.js";
 import { McpToolError, type IMcpContext, type IMcpTool } from "@nodeknit/app-mcp";
 import { getServices, type OpenPostServices } from "../services/registry.js";
-import { WorkflowError, type Actor } from "../services/workflow/contracts.js";
-import { actorOf, isAssistantCaller } from "./access.js";
+import { WorkflowError, forbidden, type Actor, type UserActor } from "../services/workflow/contracts.js";
+import { actsForOwner, delegateActorOf } from "../services/delegate.js";
+import { actorOf, isAssistantCaller, mayActForOwner } from "./access.js";
 import { scopeAllows, scopeOfActor, scopeOfCaller } from "./scopes.js";
 
 /** Shared plumbing of the OpenPost MCP tools: error mapping, param checks, DTO helpers. */
@@ -50,13 +51,19 @@ export function defineTool(
      * so it is hidden from it (`access`) — not in its catalogue and not callable by it. Workers and the admin key see it.
      */
     workerOnly?: boolean;
+    /**
+     * Speaks as the agent's owner (review verdicts, browser sign-in): only an agent the owner marked «действует от
+     * моего имени» sees and calls it, and the handler gets that delegate user actor instead of the agent.
+     */
+    ownerOnly?: boolean;
   },
 ): IMcpTool {
-  const { handler, workerOnly, ...rest } = def;
+  const { handler, workerOnly, ownerOnly, ...rest } = def;
   return {
     ...rest,
     // Hidden from the catalogue of whoever may not call it: the person's assistant (workerOnly), a scoped key.
-    access: (caller) => (!workerOnly || !isAssistantCaller(caller)) && scopeAllows(scopeOfCaller(caller), def.name),
+    access: (caller) =>
+      (!workerOnly || !isAssistantCaller(caller)) && (!ownerOnly || mayActForOwner(caller)) && scopeAllows(scopeOfCaller(caller), def.name),
     mode: "user",
     async handler(params, ctx) {
       try {
@@ -66,12 +73,26 @@ export function defineTool(
           throw new WorkflowError("FORBIDDEN", `This key (scope ${scope}) may not call ${def.name}: it reads the project and answers conversations only`);
         }
         const input = params && typeof params === "object" && !Array.isArray(params) ? (params as Params) : {};
-        return await handler(input, actor, ctx);
+        return await handler(input, ownerOnly ? await asOwner(actor, ctx) : actor, ctx);
       } catch (error) {
         throw toToolError(error);
       }
     },
   };
+}
+
+/** The delegate user actor of an agent that acts for its owner; FORBIDDEN for everyone else. */
+async function asOwner(actor: Actor, ctx: IMcpContext): Promise<UserActor> {
+  if (actor.type !== "agent" || !actsForOwner(actor)) {
+    throw forbidden(
+      "Only an agent its owner lets act in their name can do this. The owner turns it on in OpenPost → «Агенты» → " +
+        "«Действует от моего имени»; until then it is their own click in OpenPost.",
+    );
+  }
+  const models = (ctx.appManager as unknown as { sequelize?: { models?: Record<string, any> } } | undefined)?.sequelize?.models;
+  const owner = await models?.UserAP?.findByPk(actor.ownerId);
+  if (owner && (owner.get("isDeleted") === true || owner.get("isActive") === false)) throw forbidden("The owner's account is blocked");
+  return delegateActorOf(actor.ownerId, actor);
 }
 
 // ---- params ------------------------------------------------------------------------------

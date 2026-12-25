@@ -273,13 +273,16 @@ export interface WorkerRow {
   connection: "online" | "offline" | "never";
   openTaskCount: number;
   createdAt: string;
+  ownerId?: number | null;
   /** "consult": the key only reads and answers ChatGPT in «Беседы»; null — a full agent. */
   scope?: string | null;
+  /** The owner lets it act in their name: verdicts, answers, browser sign-in. */
+  actsForOwner?: boolean;
   runner?: GRunnerInfo | null;
   capabilities?: GWorkerCapability[];
 }
 
-export const WORKER_FIELDS = `id name keyPrefix status allowedProjectIds lastSeenAt connection openTaskCount createdAt scope ${RUNNER_FIELDS}`;
+export const WORKER_FIELDS = `id name keyPrefix status allowedProjectIds lastSeenAt connection openTaskCount createdAt scope actsForOwner ownerId ${RUNNER_FIELDS}`;
 
 export interface IssuedKey {
   worker: WorkerRow;

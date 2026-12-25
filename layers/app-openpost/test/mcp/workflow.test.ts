@@ -14,6 +14,7 @@ import { PostVariantModel } from "../../models/PostVariant.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { ADMIN_KEY_CALLER, callerOfAgent } from "../../mcp/access.js";
 import { OPENPOST_MCP_TOOLS } from "../../mcp/index.js";
+import { OWNER_TOOL_NAMES } from "../../mcp/tools/owner.js";
 import { WORKFLOW_GUIDE } from "../../mcp/tools/overview.js";
 import { createMediaRouter } from "../../routes/media.js";
 import { resolveActorFromRequest } from "../../services/actorFromRequest.js";
@@ -138,8 +139,9 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
     resetServices();
   });
 
-  it("exposes no approve/reject/revoke tool and guides the agent", async () => {
-    const names = OPENPOST_MCP_TOOLS.map((tool) => tool.name);
+  it("keeps verdicts for an owner's delegate only and guides the agent", async () => {
+    // Verdict tools exist only in the owner's set (owner.test.ts checks who sees it).
+    const names = OPENPOST_MCP_TOOLS.map((tool) => tool.name).filter((name) => !OWNER_TOOL_NAMES.has(name));
     expect(names.filter((name) => /approv|reject|revoke|requestchanges|manual/i.test(name))).toEqual([]);
     for (const name of [
       "openpost.tasks.claim",

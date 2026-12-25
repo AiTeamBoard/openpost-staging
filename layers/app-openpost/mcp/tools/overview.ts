@@ -67,7 +67,7 @@ You write social-media posts; **humans approve them**; you publish what they app
 | cancelled | dropped (\`content.variants.cancel\` or a human) | — |
 
 ## Rules
-1. **Approval is human-only.** No MCP tool approves, rejects or revokes, for any key. Each platform variant is approved separately.
+1. **Approval is human-only.** A worker key cannot approve, reject or revoke — unless its owner marked the agent «действует от моего имени», and then only on the owner's word for that post (\`openpost.review.approve\` and friends). Each platform variant is approved separately.
 2. **Any new revision resets approval** (approved → pending_review). Never publish anything but the approved \`currentRevision\` of a publish task.
 3. **A claim is a lease** (TASK_LEASE_SECONDS, 15 min by default). Report progress (\`openpost.tasks.progress\`, or a bare \`openpost.tasks.heartbeat\`) before \`lockedUntil\` while you work. On \`LEASE_LOST\`, stop work on the task. An expired publish lease requires a human to check the platform before retrying. Can't do it → \`tasks.release\`; broken → \`tasks.fail\`.
 4. Follow \`project.agentPrompt\`, the topic's \`prompt\`/\`expectedOutput\`, each account's \`postingDescription\` and the task's \`chunks\` (every \`required\` one is used).

@@ -1145,6 +1145,8 @@ type Worker {
   capabilities: [WorkerCapability!]!
   "null = a full key; consult = a key for the conversation runner: reads the project and answers ChatGPT's conversations, nothing else."
   scope: String
+  "The owner lets it act in their name: review verdicts, answers to agents' questions, browser sign-in."
+  actsForOwner: Boolean!
 }
 
 "The plaintext key is shown once."
@@ -1392,6 +1394,8 @@ extend type Mutation {
   issueWorkerKey(name: String!, allowedProjectIds: [ID!], scope: String): IssuedWorkerKey!
   rotateWorkerKey(id: ID!): IssuedWorkerKey!
   setWorkerStatus(id: ID!, status: String!): Worker!
+  "Let the agent act in your name, or take it back. Only the agent's owner can allow it; there is no MCP tool for this."
+  setWorkerActsForOwner(id: ID!, allowed: Boolean!): Worker!
 }
 `;
 

@@ -1,5 +1,6 @@
 import type { Request } from "express";
 import { getBearerTokenFromRequest, getUserFromRequest } from "./AuthService.js";
+import { delegateActorOf } from "./delegate.js";
 import { getServices } from "./registry.js";
 import { createWorkerKeys, WORKER_KEY_PREFIX } from "./workerKeys.js";
 import type { Actor, WorkerKeys } from "./workflow/contracts.js";
@@ -72,6 +73,7 @@ export async function resolveActorFromRequest(req: Request): Promise<Actor | nul
     if (!user) return null;
     const userId = Number(user.id);
     if (!Number.isInteger(userId)) return null;
+    if (user.delegate) return delegateActorOf(userId, user.delegate);
     return { type: "user", userId, isAdmin: await isAdministrator(req, userId) };
   } catch {
     return null;
