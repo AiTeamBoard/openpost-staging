@@ -5,7 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { checkSender } from "@/v2/sender";
-import { ReviewTimeline } from "@/components/v2";
+import { ReviewTimeline, useMediaViewer } from "@/components/v2";
 import { formatLongDateTime } from "@/v2/format";
 import { routes } from "@/v2/routes";
 import { errorMessage, type GVariantFull } from "./api";
@@ -13,6 +13,7 @@ import { errorMessage, type GVariantFull } from "./api";
 /** Result of publishing (published / failed / publishing) for the active variant. */
 export function PublishResult({ variant, projectId }: { variant: GVariantFull; projectId: string }) {
   const [zoom, setZoom] = React.useState(false);
+  const viewer = useMediaViewer();
   if (variant.status === "publishing") {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 px-3 py-2 text-sm text-sky-900 dark:text-sky-200">
@@ -33,15 +34,29 @@ export function PublishResult({ variant, projectId }: { variant: GVariantFull; p
           )}
         </div>
         {variant.screenshotUrl && (
-          <>
-            <button type="button" onClick={() => setZoom((z) => !z)} className="block" aria-expanded={zoom} title="Скриншот публикации">
-              <img
-                src={variant.screenshotUrl}
-                alt="Скриншот опубликованного поста"
-                className={zoom ? "max-h-[80vh] w-auto rounded border" : "h-28 w-auto rounded border object-cover"}
-              />
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={() => {
+              if (viewer && variant.screenshotUrl) {
+                viewer.openMedia({
+                  items: [{ url: variant.screenshotUrl, kind: "image", name: "Скриншот опубликованного поста" }],
+                  index: 0,
+                  publication: null,
+                });
+              } else {
+                setZoom((z) => !z);
+              }
+            }}
+            className="block cursor-zoom-in"
+            aria-label="Открыть скриншот публикации на весь экран"
+            title="Открыть скриншот на весь экран"
+          >
+            <img
+              src={variant.screenshotUrl}
+              alt="Скриншот опубликованного поста"
+              className={zoom ? "max-h-[80vh] w-auto rounded border" : "h-28 w-auto rounded border object-cover"}
+            />
+          </button>
         )}
       </div>
     );

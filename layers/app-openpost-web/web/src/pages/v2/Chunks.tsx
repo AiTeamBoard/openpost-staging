@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
-import { NetworkIcon } from "@/components/v2";
+import { NetworkIcon, useMediaViewer, type MediaViewerItem } from "@/components/v2";
 import { networkMeta } from "@/v2/networks";
 import { formatShortDateTime, shortId } from "@/v2/format";
 import { errorText, gql, readError, useGql } from "@/v2/g1/api";
@@ -127,17 +127,56 @@ function Chips<T extends string | number>({
   );
 }
 
-function FileChip({ file, onRemove }: { file: ChunkFile; onRemove?: () => void }) {
+function chunkFileToViewerItem(f: ChunkFile): MediaViewerItem | null {
+  if (f.kind !== "image" && f.kind !== "video") return null;
+  return {
+    id: f.id,
+    url: f.url,
+    downloadUrl: `${f.url}${f.url.includes("?") ? "&" : "?"}download=1`,
+    previewUrl: f.previewUrl,
+    kind: f.kind,
+    name: f.name,
+    size: f.size,
+  };
+}
+
+function FileChip({ file, siblings, onRemove }: { file: ChunkFile; siblings?: ChunkFile[]; onRemove?: () => void }) {
+  const viewer = useMediaViewer();
+  const viewable = file.kind === "image" || file.kind === "video";
+  const openInViewer = () => {
+    if (!viewer || !viewable) return;
+    const list = (siblings ?? [file]).map(chunkFileToViewerItem).filter((x): x is MediaViewerItem => x !== null);
+    const idx = Math.max(0, list.findIndex((x) => x.id === file.id));
+    viewer.openMedia({ items: list, index: idx });
+  };
   return (
     <span className="inline-flex items-center gap-1.5 rounded border bg-muted/40 px-1.5 py-1 text-xs">
-      {file.kind === "image" ? (
-        <img src={file.url} alt="" className="h-8 w-8 rounded object-contain" loading="lazy" />
+      {viewable && viewer ? (
+        <button
+          type="button"
+          onClick={openInViewer}
+          className="inline-flex items-center gap-1.5 text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          title={`Открыть ${file.name} на весь экран`}
+        >
+          {file.kind === "image" ? (
+            <img src={file.previewUrl || file.url} alt="" className="h-8 w-8 cursor-zoom-in rounded object-contain" loading="lazy" />
+          ) : (
+            <Paperclip className="h-3.5 w-3.5" aria-hidden />
+          )}
+          <span className="max-w-[14rem] truncate">{file.name}</span>
+        </button>
       ) : (
-        <Paperclip className="h-3.5 w-3.5" aria-hidden />
+        <>
+          {file.kind === "image" ? (
+            <img src={file.url} alt="" className="h-8 w-8 rounded object-contain" loading="lazy" />
+          ) : (
+            <Paperclip className="h-3.5 w-3.5" aria-hidden />
+          )}
+          <a href={file.url} target="_blank" rel="noopener noreferrer" className="max-w-[14rem] truncate hover:underline">
+            {file.name}
+          </a>
+        </>
       )}
-      <a href={file.url} target="_blank" rel="noopener noreferrer" className="max-w-[14rem] truncate hover:underline">
-        {file.name}
-      </a>
       <span className="text-muted-foreground">{formatBytes(file.size)}</span>
       {onRemove && (
         <button type="button" onClick={onRemove} aria-label={`Убрать ${file.name}`} className="rounded p-0.5 hover:bg-muted">
@@ -196,7 +235,7 @@ function Versions({ chunkId, onChanged }: { chunkId: string; onChanged: () => vo
               <div className="mt-2 space-y-1.5 text-xs">
                 {v.usage && <p><span className="text-muted-foreground">Как использовать:</span> {v.usage}</p>}
                 {v.text && <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-muted p-2">{v.text}</pre>}
-                {v.media.length > 0 && <div className="flex flex-wrap gap-1.5">{v.media.map((m) => <FileChip key={m.id} file={m} />)}</div>}
+                {v.media.length > 0 && <div className="flex flex-wrap gap-1.5">{v.media.map((m) => <FileChip key={m.id} file={m} siblings={v.media} />)}</div>}
               </div>
             )}
           </li>
@@ -346,7 +385,7 @@ function ChunkDialog({
               {draft.media.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {draft.media.map((m) => (
-                    <FileChip key={m.id} file={m} onRemove={() => set("media", draft.media.filter((x) => x.id !== m.id))} />
+                    <FileChip key={m.id} file={m} siblings={draft.media} onRemove={() => set("media", draft.media.filter((x) => x.id !== m.id))} />
                   ))}
                 </div>
               )}
@@ -542,7 +581,7 @@ export default function ChunksPage(props: V2ServerProps) {
                     {v && v.media.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 pt-0.5">
                         {v.media.map((m) => (
-                          <FileChip key={m.id} file={m} />
+                          <FileChip key={m.id} file={m} siblings={v.media} />
                         ))}
                       </div>
                     )}

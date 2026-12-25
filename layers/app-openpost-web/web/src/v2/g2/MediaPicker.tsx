@@ -1,10 +1,11 @@
 import * as React from "react";
 import { useLiveRefresh } from "@/lib/live";
-import { Check, ImagePlus, Loader2, Music, Upload } from "lucide-react";
+import { Check, ImagePlus, Loader2, Maximize2, Music, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { MediaThumb } from "@/components/v2";
+import { MediaThumb } from "@/components/v2/preview/parts";
+import { useMediaViewer } from "@/components/v2/media/context";
 import { toPreviewMedia } from "@/v2/types";
 import { errorMessage, fetchMediaLibrary, uploadMedia, type GMedia, type MediaUploadInfo } from "./api";
 import { ErrorState, LoadingState, NativeSelect } from "./ui";
@@ -73,6 +74,28 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
   const [uploading, setUploading] = React.useState(false);
   const [uploadErrors, setUploadErrors] = React.useState<string[]>([]);
   const fileRef = React.useRef<HTMLInputElement>(null);
+  const viewer = useMediaViewer();
+  const viewableItems = React.useMemo(
+    () =>
+      (items ?? [])
+        .filter((m) => m.kind === "image" || m.kind === "video")
+        .map((m) => {
+          const pm = toPreviewMedia(m);
+          return {
+            id: m.id,
+            url: pm.url,
+            playUrl: pm.playUrl,
+            downloadUrl: pm.downloadUrl,
+            previewUrl: pm.previewUrl,
+            kind: m.kind as "image" | "video",
+            name: m.name,
+            size: m.size,
+            width: pm.width,
+            height: pm.height,
+          };
+        }),
+    [items],
+  );
 
   const load = React.useCallback((silent = false) => {
     if (!silent) {
@@ -175,7 +198,7 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
                 const pos = selected.indexOf(m.id);
                 const on = pos >= 0;
                 return (
-                  <li key={m.id}>
+                  <li key={m.id} className="group relative">
                     <button
                       type="button"
                       aria-pressed={on}
@@ -192,7 +215,7 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
                           {m.av?.durationSec ? <span className="text-[11px]">{Math.round(m.av.durationSec)} с</span> : null}
                         </span>
                       ) : (
-                        <MediaThumb media={toPreviewMedia(m)} className="aspect-square w-full" />
+                        <MediaThumb media={toPreviewMedia(m)} zoomable={false} className="aspect-square w-full" />
                       )}
                       {on && (
                         <span className="absolute right-1 top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-foreground">
@@ -204,6 +227,21 @@ export function MediaPicker({ projectId, open, onOpenChange, selectedIds, onConf
                         {m.name}
                       </span>
                     </button>
+                    {viewer && (m.kind === "image" || m.kind === "video") && (
+                      <button
+                        type="button"
+                        aria-label={`Открыть ${m.name} на весь экран`}
+                        title="Открыть на весь экран"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const idx = viewableItems.findIndex((x) => x.id === m.id);
+                          viewer.openMedia({ items: viewableItems, index: idx >= 0 ? idx : 0 });
+                        }}
+                        className="absolute left-1 top-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white opacity-0 shadow transition-opacity hover:bg-black/85 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white group-hover:opacity-100"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                    )}
                   </li>
                 );
               })}

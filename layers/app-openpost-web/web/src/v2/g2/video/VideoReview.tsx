@@ -5,7 +5,29 @@
  */
 import { setUrlModels, urlId } from "@/v2/url";
 import * as React from "react";
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Info, Link2, Loader2, Maximize, Minimize, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Info,
+  Link2,
+  Loader2,
+  Maximize,
+  Minimize,
+  PanelRightClose,
+  PanelRightOpen,
+  Pause,
+  PencilLine,
+  Play,
+  Repeat,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -13,6 +35,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { formatAgo } from "@/v2/format";
 import { downloadUrlOf, playUrlOf } from "@/v2/types";
 import { formatMb } from "@/components/v2/preview/parts";
+import { MAX_VIDEO_ZOOM, MIN_ZOOM, nextZoomStep } from "@/components/v2/media/context";
 import {
   errorMessage,
   fetchWaveforms,
@@ -55,6 +78,8 @@ export interface VideoReviewProps {
   onSendEdits?: (comment: string, allPlatforms?: boolean) => Promise<void>;
   /** Why the edits can't be sent now (variant not waiting for review). */
   sendDisabledReason?: string | null;
+  /** Return to the post editing view (shown in fullscreen sidebar when unpublished). */
+  onOpenEditor?: () => void;
 }
 
 /** Statuses where the human still reviews the content (notes can be placed). */
@@ -82,6 +107,7 @@ export function VideoReview({
   focusMediaId,
   onSendEdits,
   sendDisabledReason,
+  onOpenEditor,
 }: VideoReviewProps) {
   const revisions = React.useMemo(() => variant.revisions.filter((r) => videosOf(r).length > 0), [variant.revisions]);
   const currentId = variant.currentRevisionId;
@@ -270,11 +296,36 @@ export function VideoReview({
     if (!playing && !c.paused) c.pause();
   }, [time, playing, compareVideo?.id]);
 
-  // ---- full screen ---------------------------------------------------------------------------
+  // ---- full screen & zoom --------------------------------------------------------------------
 
-  // The whole player column goes full screen (not the <video>), so inserts and zones stay on the picture.
+  // The whole review row (player + right edits panel when unpublished) goes full screen.
   const stageRef = React.useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = React.useState(false);
+  const [showFsNotes, setShowFsNotes] = React.useState(true);
+  const [videoZoom, setVideoZoom] = React.useState(1);
+  const [videoPan, setVideoPan] = React.useState({ x: 0, y: 0 });
+  const videoPanRef = React.useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const isUnpublished = variant.status !== "published";
+  const fsNotesVisible = fullscreen && !readOnly && isUnpublished && showFsNotes;
+
+  React.useEffect(() => {
+    setVideoZoom(1);
+    setVideoPan({ x: 0, y: 0 });
+  }, [video?.id, fullscreen]);
+
+  const stepVideoZoom = React.useCallback((dir: 1 | -1) => {
+    setVideoZoom((cur) => {
+      const next = nextZoomStep(cur, dir, MAX_VIDEO_ZOOM);
+      if (next <= MIN_ZOOM) setVideoPan({ x: 0, y: 0 });
+      return next;
+    });
+  }, []);
+
+  const resetVideoZoom = React.useCallback(() => {
+    setVideoZoom(1);
+    setVideoPan({ x: 0, y: 0 });
+  }, []);
+
   React.useEffect(() => {
     const onChange = () => setFullscreen(!!stageRef.current && document.fullscreenElement === stageRef.current);
     document.addEventListener("fullscreenchange", onChange);
@@ -497,7 +548,7 @@ export function VideoReview({
 
   // ---- hotkeys -----------------------------------------------------------------------------
 
-  const keyState = { fullscreen, toggleFullscreen, togglePlay, seek, startNote, selection, duration, fps, notes, timeOf, pickNote, draft };
+  const keyState = { fullscreen, fsNotesVisible, toggleFullscreen, togglePlay, seek, startNote, selection, duration, fps, notes, timeOf, pickNote, draft, stepVideoZoom, resetVideoZoom };
   const keyRef = React.useRef(keyState);
   keyRef.current = keyState;
   React.useEffect(() => {
@@ -512,8 +563,20 @@ export function VideoReview({
       const now = timeRef.current;
       const v = videoRef.current;
       const handled = (() => {
-        // The edits panel is off screen in full screen: no new notes from there.
-        if (k.fullscreen && (e.code === "KeyM" || e.code === "KeyT")) return false;
+        // In full screen, allow M / T only when the right edits panel is open.
+        if (k.fullscreen && !k.fsNotesVisible && (e.code === "KeyM" || e.code === "KeyT")) return false;
+        if (e.key === "+" || e.key === "=") {
+          k.stepVideoZoom(1);
+          return true;
+        }
+        if (e.key === "-" || e.key === "_") {
+          k.stepVideoZoom(-1);
+          return true;
+        }
+        if (e.key === "0") {
+          k.resetVideoZoom();
+          return true;
+        }
         switch (e.code) {
           case "KeyF":
             k.toggleFullscreen();
@@ -658,40 +721,101 @@ export function VideoReview({
         )}
       </div>
 
-      <div className="flex min-h-0 flex-col gap-3 lg:flex-row lg:gap-0">
-        {/* edits: on the left, the width is dragged by the handle; not in the approval view */}
-        {!readOnly && <div className="min-w-0 lg:w-[var(--panel-w)] lg:shrink-0" style={panelStyle}>
-            <NotesPanel
-              notes={notes}
-              projectId={projectId}
-              selectedId={selectedId}
-              viewedRevisionId={viewRev.id}
-              canEdit={canEdit}
-              readOnlyReason={readOnlyReason}
-              draft={draft}
-              setDraft={setDraft}
-              onSaveDraft={saveDraft}
-              getTime={() => timeRef.current}
-              duration={duration}
-              onPick={pickNote}
-              onEdit={editNote}
-              onNew={startNote}
-              userNames={userNames}
-              workerNames={workerNames}
-              onSendEdits={onSendEdits}
-              sendDisabledReason={sendDisabledReason}
-              thisPlatform={variant.account?.name ?? "этой площадки"}
-              peers={variant.videoPeers ?? []}
-              {...panelHandlers}
-            />
-        </div>}
-        {!readOnly && <PanelResizer width={panelWidth} onChange={setPanelWidth} />}
+      <div ref={stageRef} className={cn("flex min-h-0 flex-col gap-3 lg:flex-row lg:gap-0", fullscreen && "h-screen bg-black p-2 lg:gap-2")}>
+        {/* edits: left in normal view; right sidebar in fullscreen when post is not published */}
+        {!readOnly && (
+          <div
+            className={cn(
+              "min-w-0",
+              fullscreen
+                ? isUnpublished && showFsNotes
+                  ? "order-2 flex h-full w-full shrink-0 flex-col gap-2 lg:w-[380px]"
+                  : "hidden"
+                : "lg:w-[var(--panel-w)] lg:shrink-0",
+            )}
+            style={fullscreen ? undefined : panelStyle}
+          >
+            {fullscreen && onOpenEditor && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 text-xs"
+                onClick={() => {
+                  if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+                  onOpenEditor();
+                }}
+              >
+                <PencilLine className="h-3.5 w-3.5" aria-hidden />
+                Перейти в редактор
+              </Button>
+            )}
+            <div className={cn("min-h-0 flex-1", !fullscreen && "h-full")}>
+              <NotesPanel
+                notes={notes}
+                projectId={projectId}
+                selectedId={selectedId}
+                viewedRevisionId={viewRev.id}
+                canEdit={canEdit}
+                readOnlyReason={readOnlyReason}
+                draft={draft}
+                setDraft={setDraft}
+                onSaveDraft={saveDraft}
+                getTime={() => timeRef.current}
+                duration={duration}
+                onPick={pickNote}
+                onEdit={editNote}
+                onNew={startNote}
+                userNames={userNames}
+                workerNames={workerNames}
+                onSendEdits={onSendEdits}
+                sendDisabledReason={sendDisabledReason}
+                thisPlatform={variant.account?.name ?? "этой площадки"}
+                peers={variant.videoPeers ?? []}
+                {...panelHandlers}
+              />
+            </div>
+          </div>
+        )}
+        {!readOnly && !fullscreen && <PanelResizer width={panelWidth} onChange={setPanelWidth} />}
 
         {/* player column */}
-        <div ref={stageRef} className={cn("flex min-w-0 flex-1 flex-col gap-2", fullscreen && "bg-black p-2")}>
-          <div className={cn("grid gap-2", compareVideo && "grid-cols-2", fullscreen && "min-h-0 flex-1 grid-rows-1")}>
+        <div className={cn("flex min-w-0 flex-1 flex-col gap-2", fullscreen && "order-1 min-h-0")}>
+          <div
+            className={cn(
+              "grid gap-2 overflow-hidden rounded-lg",
+              compareVideo && "grid-cols-2",
+              fullscreen && "min-h-0 flex-1 grid-rows-1",
+              videoZoom > 1 && "cursor-grab active:cursor-grabbing",
+            )}
+            onWheel={(e) => {
+              if (!fullscreen && !e.ctrlKey && videoZoom <= 1) return;
+              e.preventDefault();
+              stepVideoZoom(e.deltaY < 0 ? 1 : -1);
+            }}
+            onPointerDown={(e) => {
+              if (videoZoom <= 1 || e.button !== 0 || draft?.kind === "comment") return;
+              if ((e.target as HTMLElement).closest("button")) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              videoPanRef.current = { x: e.clientX, y: e.clientY, ox: videoPan.x, oy: videoPan.y };
+            }}
+            onPointerMove={(e) => {
+              const p = videoPanRef.current;
+              if (!p) return;
+              setVideoPan({ x: p.ox + (e.clientX - p.x), y: p.oy + (e.clientY - p.y) });
+            }}
+            onPointerUp={() => {
+              videoPanRef.current = null;
+            }}
+            onPointerCancel={() => {
+              videoPanRef.current = null;
+            }}
+          >
             {compareVideo && compareRev && (
-              <figure className={cn("min-w-0", fullscreen && "flex min-h-0 flex-col")}>
+              <figure
+                className={cn("min-w-0", fullscreen && "flex min-h-0 flex-col")}
+                style={videoZoom > 1 ? { transform: `translate3d(${videoPan.x}px, ${videoPan.y}px, 0) scale(${videoZoom})`, transformOrigin: "center center" } : undefined}
+              >
                 <figcaption className="mb-1 text-center text-xs text-muted-foreground">v{compareRev.number} · было</figcaption>
                 <Player
                   src={playUrlOf(compareVideo)}
@@ -713,7 +837,10 @@ export function VideoReview({
                 />
               </figure>
             )}
-            <figure className={cn("min-w-0", fullscreen && "flex min-h-0 flex-col")}>
+            <figure
+              className={cn("min-w-0", fullscreen && "flex min-h-0 flex-col")}
+              style={videoZoom > 1 ? { transform: `translate3d(${videoPan.x}px, ${videoPan.y}px, 0) scale(${videoZoom})`, transformOrigin: "center center" } : undefined}
+            >
               {compareVideo && <figcaption className="mb-1 text-center text-xs text-muted-foreground">v{viewRev.number} · стало</figcaption>}
               <Player
                 key={video.id}
@@ -833,7 +960,41 @@ export function VideoReview({
                 </Button>
               </>
             )}
-            <Button type="button" variant="ghost" size="sm" className="ml-auto h-8 text-xs" onClick={copyLink} title="Скопировать ссылку на этот момент" aria-label="Скопировать ссылку на этот момент">
+            <div className="ml-auto flex items-center gap-0.5 rounded-md border bg-muted/40 p-0.5">
+              <Button type="button" variant="ghost" size="icon" className="h-7 w-7" disabled={videoZoom <= MIN_ZOOM} aria-label="Уменьшить" title="Уменьшить (-)" onClick={() => stepVideoZoom(-1)}>
+                <ZoomOut className="h-3.5 w-3.5" />
+              </Button>
+              <button
+                type="button"
+                onClick={resetVideoZoom}
+                title="Сбросить масштаб (0)"
+                className="h-7 min-w-[2.75rem] rounded px-1 font-mono text-[11px] tabular-nums hover:bg-accent"
+              >
+                {Math.round(videoZoom * 100)}%
+              </button>
+              <Button type="button" variant="ghost" size="icon" className="h-7 w-7" disabled={videoZoom >= MAX_VIDEO_ZOOM} aria-label="Увеличить" title="Увеличить (+)" onClick={() => stepVideoZoom(1)}>
+                <ZoomIn className="h-3.5 w-3.5" />
+              </Button>
+              {videoZoom > MIN_ZOOM && (
+                <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="Сбросить масштаб" title="Сбросить масштаб (0)" onClick={resetVideoZoom}>
+                  <RotateCcw className="h-3 w-3" />
+                </Button>
+              )}
+            </div>
+            {fullscreen && !readOnly && isUnpublished && (
+              <Button
+                type="button"
+                variant={showFsNotes ? "secondary" : "ghost"}
+                size="sm"
+                className="h-8 gap-1 text-xs"
+                aria-pressed={showFsNotes}
+                onClick={() => setShowFsNotes((v) => !v)}
+              >
+                {showFsNotes ? <PanelRightClose className="h-3.5 w-3.5" /> : <PanelRightOpen className="h-3.5 w-3.5" />}
+                Правки
+              </Button>
+            )}
+            <Button type="button" variant="ghost" size="sm" className="h-8 text-xs" onClick={copyLink} title="Скопировать ссылку на этот момент" aria-label="Скопировать ссылку на этот момент">
               <Link2 className="h-3.5 w-3.5" />
               {!compact && `Ссылка на ${formatTime(time, { tenths: false })}`}
             </Button>

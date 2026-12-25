@@ -1,9 +1,9 @@
 /* Form pickers: platforms grouped by category, formats, uploaded reference files. */
 import * as React from "react";
-import { FileIcon, Paperclip, X } from "lucide-react";
+import { FileIcon, Paperclip, Play, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { CategoryBadge, NetworkBadge } from "@/components/v2";
+import { CategoryBadge, NetworkBadge, useMediaViewer, type MediaViewerItem } from "@/components/v2";
 import { CATEGORY_LABELS } from "@/v2/networks";
 import { AudienceFilter, inAudience } from "@/v2/postTypes";
 import { CONTENT_FORMATS, type AccountCategory, type ContentFormat } from "@/v2/types";
@@ -108,6 +108,7 @@ export function ReferenceUploader({
   onBusy?: (busy: boolean) => void;
 }) {
   const ref = React.useRef<HTMLInputElement>(null);
+  const viewer = useMediaViewer();
   const [uploading, setUploading] = React.useState<string[]>([]);
   const [errors, setErrors] = React.useState<string[]>([]);
   const latest = React.useRef(value);
@@ -154,28 +155,70 @@ export function ReferenceUploader({
       />
       {value.length > 0 && (
         <ul className="flex flex-wrap gap-2">
-          {value.map((m) => (
-            <li key={m.id} className="relative flex w-28 flex-col overflow-hidden rounded-md border bg-card text-xs">
-              {m.kind === "image" ? (
-                <img src={m.previewUrl || m.url} alt={m.name} className="h-20 w-full object-cover" />
-              ) : (
-                <div className="flex h-20 items-center justify-center bg-muted">
-                  <FileIcon className="h-6 w-6 text-muted-foreground" aria-hidden />
-                </div>
-              )}
-              <span className="truncate px-1.5 py-1" title={m.name}>
-                {m.name}
-              </span>
-              <button
-                type="button"
-                className="absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white"
-                aria-label={`Убрать ${m.name}`}
-                onClick={() => onChange(value.filter((x) => x.id !== m.id))}
-              >
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </li>
-          ))}
+          {value.map((m) => {
+            const viewable = m.kind === "image" || m.kind === "video";
+            const openInViewer = () => {
+              if (!viewer || !viewable) return;
+              const list: MediaViewerItem[] = value
+                .filter((x) => x.kind === "image" || x.kind === "video")
+                .map((x) => ({
+                  id: x.id,
+                  url: x.url,
+                  downloadUrl: `${x.url}${x.url.includes("?") ? "&" : "?"}download=1`,
+                  previewUrl: x.previewUrl,
+                  kind: x.kind as "image" | "video",
+                  name: x.name,
+                  size: x.size,
+                }));
+              const idx = Math.max(0, list.findIndex((x) => x.id === m.id));
+              viewer.openMedia({ items: list, index: idx });
+            };
+            return (
+              <li key={m.id} className="relative flex w-28 flex-col overflow-hidden rounded-md border bg-card text-xs">
+                {m.kind === "image" ? (
+                  <button
+                    type="button"
+                    onClick={openInViewer}
+                    aria-label={`Открыть ${m.name} на весь экран`}
+                    className="block h-20 w-full cursor-zoom-in overflow-hidden bg-muted"
+                  >
+                    <img src={m.previewUrl || m.url} alt={m.name} className="h-full w-full object-cover" />
+                  </button>
+                ) : m.kind === "video" ? (
+                  <button
+                    type="button"
+                    onClick={openInViewer}
+                    aria-label={`Открыть ${m.name} на весь экран`}
+                    className="relative flex h-20 w-full cursor-pointer items-center justify-center bg-muted"
+                  >
+                    {m.previewUrl ? (
+                      <img src={m.previewUrl} alt={m.name} className="h-full w-full object-cover" />
+                    ) : (
+                      <video src={`${m.url}#t=0.1`} preload="metadata" muted className="h-full w-full object-cover" />
+                    )}
+                    <span className="absolute flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white">
+                      <Play className="h-3.5 w-3.5 translate-x-px fill-current" aria-hidden />
+                    </span>
+                  </button>
+                ) : (
+                  <div className="flex h-20 items-center justify-center bg-muted">
+                    <FileIcon className="h-6 w-6 text-muted-foreground" aria-hidden />
+                  </div>
+                )}
+                <span className="truncate px-1.5 py-1" title={m.name}>
+                  {m.name}
+                </span>
+                <button
+                  type="button"
+                  className="absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white"
+                  aria-label={`Убрать ${m.name}`}
+                  onClick={() => onChange(value.filter((x) => x.id !== m.id))}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       <div className="flex flex-wrap items-center gap-2">

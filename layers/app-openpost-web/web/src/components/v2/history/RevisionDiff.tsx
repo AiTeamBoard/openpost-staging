@@ -7,6 +7,7 @@ import { diffStats, diffWords, type DiffPart } from "@/v2/diff";
 import { ACTOR_LABELS } from "@/v2/statuses";
 import { formatShortDateTime, shortId } from "@/v2/format";
 import { MediaThumb } from "../preview/parts";
+import { MediaGalleryContext } from "../media/context";
 
 export type RevisionLike = Pick<RevisionDTO, "content"> &
   Partial<Pick<RevisionDTO, "id" | "number" | "title" | "mediaIds" | "authorType" | "createdAt" | "note">>;
@@ -56,27 +57,31 @@ function revisionTitle(rev: RevisionLike, authorLabel?: (r: RevisionLike) => str
 
 function MediaChange({ ids, kind, mediaById }: { ids: string[]; kind: "added" | "removed"; mediaById?: Record<string, PreviewMedia> }) {
   if (ids.length === 0) return null;
+  const resolved = ids.map((id) => mediaById?.[id]).filter((m): m is PreviewMedia => !!m);
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className={cn("text-xs font-medium", kind === "added" ? "text-emerald-800 dark:text-emerald-200" : "text-red-800 dark:text-red-200")}>
-        {kind === "added" ? "Добавлено медиа:" : "Убрано медиа:"}
-      </span>
-      {ids.map((id) => {
-        const m = mediaById?.[id];
-        return m ? (
-          <MediaThumb
-            key={id}
-            media={m}
-            showPlay={false}
-            className={cn("h-12 w-12 rounded-md ring-2", kind === "added" ? "ring-emerald-400" : "opacity-60 ring-red-300 dark:ring-red-800")}
-          />
-        ) : (
-          <span key={id} className="rounded bg-muted px-1.5 py-0.5 text-xs">
-            #{shortId(id)}
-          </span>
-        );
-      })}
-    </div>
+    <MediaGalleryContext.Provider value={resolved}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={cn("text-xs font-medium", kind === "added" ? "text-emerald-800 dark:text-emerald-200" : "text-red-800 dark:text-red-200")}>
+          {kind === "added" ? "Добавлено медиа:" : "Убрано медиа:"}
+        </span>
+        {ids.map((id) => {
+          const m = mediaById?.[id];
+          return m ? (
+            <MediaThumb
+              key={id}
+              media={m}
+              zoomable
+              showPlay={false}
+              className={cn("h-12 w-12 rounded-md ring-2", kind === "added" ? "ring-emerald-400" : "opacity-60 ring-red-300 dark:ring-red-800")}
+            />
+          ) : (
+            <span key={id} className="rounded bg-muted px-1.5 py-0.5 text-xs">
+              #{shortId(id)}
+            </span>
+          );
+        })}
+      </div>
+    </MediaGalleryContext.Provider>
   );
 }
 

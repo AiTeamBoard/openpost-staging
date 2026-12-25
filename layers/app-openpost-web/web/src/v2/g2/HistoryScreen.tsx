@@ -5,7 +5,7 @@ import * as React from "react";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
-import { NetworkIcon, VariantStatusBadge } from "@/components/v2";
+import { MediaPublicationContext, NetworkIcon, VariantStatusBadge } from "@/components/v2";
 import { networkMeta } from "@/v2/networks";
 import { routes } from "@/v2/routes";
 import { setUrlModels, setUrlParams } from "@/v2/url";
@@ -126,16 +126,33 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
           </button>
         ))}
       </div>
-      <HistoryPanel
-        key={variant.id}
-        variant={variant}
-        account={variant.account}
-        mediaById={mediaById}
-        userNames={userNames}
-        workerNames={workerNames}
-        onRestore={EDITABLE.has(variant.status) ? restore : undefined}
-        wide
-      />
+      <MediaPublicationContext.Provider
+        value={{
+          projectId,
+          publicationId: pub.id,
+          variantId: variant.id,
+          status: variant.status,
+          editorHref: routes.publication(projectId, pub.id, variant.id),
+          editorLabel: "Перейти в редактор",
+          onMutated: async () => {
+            await load();
+            reloadShell();
+          },
+          userNames,
+          workerNames,
+        }}
+      >
+        <HistoryPanel
+          key={variant.id}
+          variant={variant}
+          account={variant.account}
+          mediaById={mediaById}
+          userNames={userNames}
+          workerNames={workerNames}
+          onRestore={EDITABLE.has(variant.status) ? restore : undefined}
+          wide
+        />
+      </MediaPublicationContext.Provider>
     </div>
   );
 }

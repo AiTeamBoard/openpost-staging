@@ -10,6 +10,7 @@ import { FileArchive, FileText, Image as ImageIcon, Link2, Music, Puzzle, Sparkl
 import { gql, useGql } from "@/v2/g1/api";
 import { cn } from "@/lib/utils";
 import { routes } from "@/v2/routes";
+import { useMediaViewer, type MediaViewerItem } from "@/components/v2/media/context";
 
 export const CHUNK_KINDS = [
   { value: "prompt", label: "Промпт", hint: "Указания агенту", icon: Sparkles },
@@ -241,6 +242,7 @@ function fileSize(bytes: number): string {
 /** The chunks a task pinned, as the agent gets them. */
 export function TaskChunkList({ projectId, chunks, accounts }: { projectId: string; chunks: TaskChunkRow[]; accounts: Array<{ id: string; name: string }> }) {
   const names = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
+  const viewer = useMediaViewer();
   return (
     <ul className="space-y-2">
       {chunks.map((c) => (
@@ -271,19 +273,50 @@ export function TaskChunkList({ projectId, chunks, accounts }: { projectId: stri
           {c.text && <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{c.text}</p>}
           {c.media.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {c.media.map((m) => (
-                <a
-                  key={m.id}
-                  href={m.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-xs hover:bg-muted"
-                >
-                  {m.kind === "image" ? <img src={m.url} alt="" className="h-6 w-6 rounded object-cover" loading="lazy" /> : <FileText className="h-3.5 w-3.5" aria-hidden />}
-                  <span className="max-w-[12rem] truncate">{m.name}</span>
-                  <span className="text-muted-foreground">{fileSize(m.size)}</span>
-                </a>
-              ))}
+              {c.media.map((m) => {
+                const viewable = m.kind === "image" || m.kind === "video";
+                if (viewable && viewer) {
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        const list: MediaViewerItem[] = c.media
+                          .filter((x) => x.kind === "image" || x.kind === "video")
+                          .map((x) => ({
+                            id: x.id,
+                            url: x.url,
+                            downloadUrl: `${x.url}${x.url.includes("?") ? "&" : "?"}download=1`,
+                            previewUrl: x.previewUrl,
+                            kind: x.kind as "image" | "video",
+                            name: x.name,
+                            size: x.size,
+                          }));
+                        const idx = Math.max(0, list.findIndex((x) => x.id === m.id));
+                        viewer.openMedia({ items: list, index: idx });
+                      }}
+                      className="inline-flex cursor-zoom-in items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {m.kind === "image" ? <img src={m.url} alt="" className="h-6 w-6 rounded object-cover" loading="lazy" /> : <Video className="h-3.5 w-3.5" aria-hidden />}
+                      <span className="max-w-[12rem] truncate">{m.name}</span>
+                      <span className="text-muted-foreground">{fileSize(m.size)}</span>
+                    </button>
+                  );
+                }
+                return (
+                  <a
+                    key={m.id}
+                    href={m.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-xs hover:bg-muted"
+                  >
+                    {m.kind === "image" ? <img src={m.url} alt="" className="h-6 w-6 rounded object-cover" loading="lazy" /> : <FileText className="h-3.5 w-3.5" aria-hidden />}
+                    <span className="max-w-[12rem] truncate">{m.name}</span>
+                    <span className="text-muted-foreground">{fileSize(m.size)}</span>
+                  </a>
+                );
+              })}
             </div>
           )}
         </li>

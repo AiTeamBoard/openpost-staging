@@ -44,6 +44,7 @@ import {
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { routes, sectionHref, type ShellSection } from "@/v2/routes";
 import { AssistantProvider, AssistantToggle, AssistantViewport, useAssistantPanel } from "@/v2/assistant/AssistantPanel";
+import { MediaViewerProvider } from "../media/MediaViewerProvider";
 import { AppSettings } from "./AppSettings";
 import { colorFromString, formatAgo, formatBuildDate, initials } from "@/v2/format";
 
@@ -549,5 +550,6 @@ export function AppShellV2({
       </div>
     </Frame>
   );
-  return assistant ? <AssistantProvider>{frame}</AssistantProvider> : frame;
+  const wrapped = assistant ? <AssistantProvider>{frame}</AssistantProvider> : frame;
+  return <MediaViewerProvider>{wrapped}</MediaViewerProvider>;
 }

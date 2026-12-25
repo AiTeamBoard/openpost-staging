@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { CharCounter, LimitWarnings, MediaThumb } from "@/components/v2";
+import { CharCounter, LimitWarnings, MediaGalleryContext, MediaThumb } from "@/components/v2";
 import { checkLimits, effectiveTextLimit, networkMeta, plainText } from "@/v2/networks";
 import { formatLimits, textLabel, type VariantFormat } from "@/v2/formats";
 import { toPreviewMedia } from "@/v2/types";
@@ -198,44 +198,40 @@ export function ContentEditor({
         {value.mediaIds.length === 0 ? (
           <p className="text-xs text-muted-foreground">Без медиа.</p>
         ) : (
-          <ul className="flex flex-wrap gap-2" aria-label="Прикреплённые медиа">
-            {value.mediaIds.map((id, idx) => {
-              const m = mediaById[id];
-              return (
-                <li key={`${id}-${idx}`} className="group relative">
-                  {m ? (
-                    <MediaThumb media={toPreviewMedia(m)} index={idx} className="h-20 w-20 rounded-md border" />
-                  ) : (
-                    <span className="flex h-20 w-20 items-center justify-center rounded-md border bg-muted text-xs">#{shortId(id)}</span>
-                  )}
-                  {!readOnly && (
-                    <div className="absolute inset-x-0 bottom-0 flex justify-between bg-black/50 p-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                      <button type="button" className="rounded p-0.5 text-white disabled:opacity-30" disabled={idx === 0} onClick={() => move(idx, -1)} aria-label="Сдвинуть левее">
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded p-0.5 text-white"
-                        onClick={() => onChange({ mediaIds: value.mediaIds.filter((_, i) => i !== idx) })}
-                        aria-label={`Открепить ${m?.name ?? `#${shortId(id)}`}`}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded p-0.5 text-white disabled:opacity-30"
-                        disabled={idx === value.mediaIds.length - 1}
-                        onClick={() => move(idx, 1)}
-                        aria-label="Сдвинуть правее"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          <MediaGalleryContext.Provider value={media}>
+            <ul className="flex flex-wrap gap-2" aria-label="Прикреплённые медиа">
+              {value.mediaIds.map((id, idx) => {
+                const m = mediaById[id];
+                return (
+                  <li key={`${id}-${idx}`} className="group relative">
+                    {m ? (
+                      <MediaThumb media={toPreviewMedia(m)} index={idx} zoomable className="h-20 w-20 rounded-md border" />
+                    ) : (
+                      <span className="flex h-20 w-20 items-center justify-center rounded-md border bg-muted text-xs">#{shortId(id)}</span>
+                    )}
+                    {!readOnly && (
+                      <div className="absolute inset-x-0 bottom-0 z-10 flex justify-between bg-black/50 p-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                        <button type="button" className="rounded p-0.5 text-white disabled:opacity-30" disabled={idx === 0} onClick={(e) => { e.stopPropagation(); move(idx, -1); }} aria-label="Сдвинуть левее">
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded p-0.5 text-white"
+                          onClick={(e) => { e.stopPropagation(); onChange({ mediaIds: value.mediaIds.filter((_, i) => i !== idx) }); }}
+                          aria-label={`Открепить ${m?.name ?? `#${shortId(id)}`}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                        <button type="button" className="rounded p-0.5 text-white disabled:opacity-30" disabled={idx === value.mediaIds.length - 1} onClick={(e) => { e.stopPropagation(); move(idx, 1); }} aria-label="Сдвинуть правее">
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </MediaGalleryContext.Provider>
         )}
       </div>
 

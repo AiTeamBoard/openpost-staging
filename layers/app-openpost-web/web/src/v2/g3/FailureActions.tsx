@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { useMediaViewer } from "@/components/v2";
 import { errorText, gql, uploadMedia, VARIANT_FIELDS, type GVariant, type GWorker } from "./api";
 import { CONNECTION_LABELS, ConfirmDialog, ErrorBlock, Spinner } from "./ui";
 
@@ -156,6 +157,7 @@ export function ManualPublishDialog({
   const [error, setError] = React.useState<string | null>(null);
   const ids = { url: React.useId(), when: React.useId(), file: React.useId() };
   const fileRef = React.useRef<HTMLInputElement>(null);
+  const viewer = useMediaViewer();
 
   React.useEffect(() => {
     if (open) {
@@ -228,7 +230,16 @@ export function ManualPublishDialog({
             />
             {file ? (
               <div className="flex items-center gap-3 rounded-md border p-2">
-                {preview && <img src={preview} alt="" className="h-14 w-14 rounded object-cover" />}
+                {preview && (
+                  <button
+                    type="button"
+                    onClick={() => viewer?.openMedia({ items: [{ url: preview, kind: "image", name: file.name }], index: 0 })}
+                    aria-label="Открыть скриншот на весь экран"
+                    className="h-14 w-14 shrink-0 cursor-zoom-in overflow-hidden rounded"
+                  >
+                    <img src={preview} alt="" className="h-full w-full object-cover" />
+                  </button>
+                )}
                 <span className="min-w-0 flex-1 truncate text-sm">{file.name}</span>
                 <Button type="button" size="icon" variant="ghost" aria-label="Убрать скриншот" onClick={() => setFile(null)}>
                   <X aria-hidden />

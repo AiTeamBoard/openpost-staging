@@ -8,7 +8,7 @@ import * as React from "react";
 import { Bot, ExternalLink, PencilLine, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
-import { ApprovalBar, FormatBadge, MediaThumb, NetworkIcon, PostPreviewPanel, VideoEditsContext } from "@/components/v2";
+import { ApprovalBar, FormatBadge, MediaPublicationContext, MediaThumb, NetworkIcon, PostPreviewPanel, VideoEditsContext } from "@/components/v2";
 import { formatAgo, formatLongDateTime, shortId } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
@@ -39,6 +39,11 @@ function hasVideoNow(v: GVariant): boolean {
   return (v.currentRevision?.media ?? v.media).some((m) => m.kind === "video");
 }
 
+/** Does the current revision have any image or video? */
+function hasMediaNow(v: GVariant): boolean {
+  return (v.currentRevision?.media ?? v.media).some((m) => m.kind === "video" || m.kind === "image");
+}
+
 interface Row {
   variant: GVariant;
   group: GQueueGroup;
@@ -62,6 +67,10 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   const [accounts, setAccounts] = React.useState<GAccount[]>([]);
   const [topics, setTopics] = React.useState<GTopic[]>([]);
   const [workerNames, setWorkerNames] = React.useState<Record<string, string>>({});
+  const userNames = React.useMemo<Record<string, string>>(() => {
+    const id = Number(server.user.id);
+    return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
+  }, [server.user]);
   const [selectedId, setSelectedId] = React.useState<string | null>(idParam(server.query.variant));
   /** `?variant=` of the link, until the first load has looked for it. */
   const linkedId = React.useRef(idParam(server.query.variant));
@@ -296,6 +305,9 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
                 setMode={setMode}
                 position={`${index + 1} из ${rows.length}`}
                 decide={decide}
+                userNames={userNames}
+                workerNames={workerNames}
+                onReloadQueue={load}
               />
             </div>
           )}
@@ -363,7 +375,7 @@ function QueueRow({
       >
         <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-md border bg-muted">
           {media[0] ? (
-            <MediaThumb media={toPreviewMedia(media[0])} showPlay={false} className="h-full w-full" />
+            <MediaThumb media={toPreviewMedia(media[0])} showPlay={false} zoomable={false} className="h-full w-full" />
           ) : (
             <p className="line-clamp-4 p-1 text-[8px] leading-tight text-muted-foreground">{text}</p>
           )}
@@ -426,6 +438,9 @@ function QuickReview({
   setMode,
   position,
   decide,
+  userNames,
+  workerNames,
+  onReloadQueue,
 }: {
   /** The link names an older version than the one shown. */
   outdated: boolean;
@@ -435,14 +450,18 @@ function QuickReview({
   setMode: (m: PreviewMode) => void;
   position: string;
   decide: (fn: () => Promise<unknown>, success: string) => Promise<void>;
+  userNames: Record<string, string>;
+  workerNames: Record<string, string>;
+  onReloadQueue: () => Promise<void>;
 }) {
+  const reloadShell = useReloadShell();
   const v = row.variant;
   const network = networkOf(v);
   const name = v.account?.name ?? networkMeta(network).label;
   const rev = v.currentRevision;
   const mediaById = Object.fromEntries([...(rev?.media ?? []), ...v.media].map((m) => [m.id, m]));
   const mediaIds = rev?.mediaIds ?? v.mediaIds;
-  const withVideo = hasVideoNow(v);
+  const withMedia = hasMediaNow(v);
 
   // Load notes for the preview and approval bar, and keep them current.
   const [full, setFull] = React.useState<GVariantFull | null>(null);
@@ -454,10 +473,28 @@ function QuickReview({
     }
   }, [v.id]);
   React.useEffect(() => {
-    if (withVideo) void loadFull();
-  }, [withVideo, loadFull, v.currentRevisionId]);
-  useLiveRefresh(() => void loadFull(), withVideo);
+    if (withMedia) void loadFull();
+  }, [withMedia, loadFull, v.currentRevisionId]);
+  useLiveRefresh(() => void loadFull(), withMedia);
   const openNotes = (full?.videoNotes ?? []).filter((n) => n.status === "open").length;
+  const publicationViewerCtx = React.useMemo(
+    () => ({
+      projectId,
+      publicationId: v.publicationId,
+      variantId: v.id,
+      status: full?.status ?? v.status,
+      editorHref: editorHref(projectId, v),
+      editorLabel: "Перейти в редактор",
+      onMutated: async () => {
+        await loadFull();
+        await onReloadQueue();
+        reloadShell();
+      },
+      userNames,
+      workerNames,
+    }),
+    [projectId, v, full?.status, loadFull, onReloadQueue, reloadShell, userNames, workerNames],
+  );
 
   return (
     <section aria-label={`Предпросмотр: ${name}`} className="overflow-clip rounded-xl border bg-card">
@@ -473,24 +510,26 @@ function QuickReview({
       </div>
       {outdated && <OutdatedLink href={routes.history(projectId, v.publicationId, v.id)} number={v.currentRevisionNumber} />}
       <div className="max-h-[calc(100vh-260px)] overflow-auto bg-muted/30 p-3">
-        <VideoEditsContext.Provider
-          value={{
-            onEdits: (mediaId) => window.location.assign(`${editorHref(projectId, v)}&video=1${mediaId ? `&media=${encodeURIComponent(mediaId)}` : ""}`),
-            openCount: openNotes,
-          }}
-        >
-        <PostPreviewPanel
-          network={network}
-          format={v.format}
-          content={rev?.content ?? v.content}
-          title={rev?.title}
-          media={previewMediaList(mediaIds, mediaById)}
-          account={previewAccount(v.account, name)}
-          date={v.effectiveScheduledAt}
-          mode={mode}
-          onModeChange={setMode}
-        />
-        </VideoEditsContext.Provider>
+        <MediaPublicationContext.Provider value={publicationViewerCtx}>
+          <VideoEditsContext.Provider
+            value={{
+              onEdits: (mediaId) => window.location.assign(`${editorHref(projectId, v)}&video=1${mediaId ? `&media=${encodeURIComponent(mediaId)}` : ""}`),
+              openCount: openNotes,
+            }}
+          >
+            <PostPreviewPanel
+              network={network}
+              format={v.format}
+              content={rev?.content ?? v.content}
+              title={rev?.title}
+              media={previewMediaList(mediaIds, mediaById)}
+              account={previewAccount(v.account, name)}
+              date={v.effectiveScheduledAt}
+              mode={mode}
+              onModeChange={setMode}
+            />
+          </VideoEditsContext.Provider>
+        </MediaPublicationContext.Provider>
       </div>
       <ApprovalBar
         key={`${v.id}-${v.currentRevisionId}`}

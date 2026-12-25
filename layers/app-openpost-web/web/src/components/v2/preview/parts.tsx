@@ -1,9 +1,16 @@
 import * as React from "react";
-import { AlertTriangle, CircleAlert, Download, ImageOff, PencilLine, Play } from "lucide-react";
+import { AlertTriangle, CircleAlert, Download, ImageOff, Maximize2, PencilLine, Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { PreviewMedia, PreviewMode } from "@/v2/types";
 import { countChars, type LimitIssue } from "@/v2/networks";
 import { colorFromString, initials } from "@/v2/format";
+import {
+  MediaGalleryContext,
+  MediaPublicationContext,
+  toViewerItem,
+  useMediaViewer,
+  type MediaViewerItem,
+} from "../media/context";
 
 // ---- frame -------------------------------------------------------------------------------
 
@@ -184,21 +191,43 @@ export function MediaThumb({
   showPlay = true,
   index,
   playable = false,
+  zoomable,
   cover = false,
 }: {
   media: PreviewMedia;
   className?: string;
   showPlay?: boolean;
   index?: number;
-  /** Video: ▶ starts it right here (post previews). Off for list thumbnails, where a click selects the row. */
+  /** Video: ▶ starts it (or opens fullscreen viewer). Off for list thumbnails, where a click selects the row. */
   playable?: boolean;
+  /** Clicking opens the fullscreen zoomable lightbox. Defaults to true inside post previews / galleries. */
+  zoomable?: boolean;
   /** Fill the box (centre crop) instead of fitting the whole picture into it, also while playing. */
   cover?: boolean;
 }) {
   const [playing, setPlaying] = React.useState(false);
+  const viewer = useMediaViewer();
+  const gallery = React.useContext(MediaGalleryContext);
+  const publication = React.useContext(MediaPublicationContext);
   const src = media.kind === "video" ? media.previewUrl : media.previewUrl || media.url;
   const alt = media.name || (media.kind === "video" ? `Видео${index !== undefined ? ` ${index + 1}` : ""}` : `Фото${index !== undefined ? ` ${index + 1}` : ""}`);
   const canPlay = playable && media.kind === "video" && !!media.url;
+  const viewerItem = toViewerItem(media);
+  const canZoom = (zoomable ?? (playable || gallery !== null)) && !!viewer && !!viewerItem;
+
+  const openLightbox = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!viewer || !viewerItem) return;
+    const list = (gallery ?? [media]).map(toViewerItem).filter((x): x is MediaViewerItem => x !== null);
+    const items = list.length > 0 ? list : [viewerItem];
+    let idx = items.findIndex((x) => (media.id ? x.id === media.id : x.url === viewerItem.url));
+    if (idx < 0 && index !== undefined && index >= 0 && index < items.length) idx = index;
+    viewer.openMedia({
+      items,
+      index: Math.max(0, idx),
+      publication,
+    });
+  };
 
   if (canPlay && playing) {
     return (
@@ -210,10 +239,10 @@ export function MediaThumb({
   }
 
   return (
-    <div className={cn("relative overflow-hidden bg-slate-200", className)}>
+    <div className={cn("group/thumb relative overflow-hidden bg-slate-200", className)}>
       {src ? (
         <img src={src} alt={alt} loading="lazy" className="h-full w-full object-cover" />
-      ) : canPlay ? (
+      ) : canPlay || (canZoom && media.kind === "video" && !!media.url) ? (
         // No poster yet: the browser shows the first frame.
         <video src={`${media.playUrl ?? media.url}#t=0.1`} preload="metadata" muted playsInline className="h-full w-full object-cover" aria-label={alt} />
       ) : (
@@ -221,18 +250,41 @@ export function MediaThumb({
           {media.kind === "video" ? <Play className="h-6 w-6" aria-hidden /> : <ImageOff className="h-6 w-6" aria-hidden />}
         </div>
       )}
-      {canPlay ? (
+      {media.kind === "video" && (canZoom || canPlay) ? (
         <button
           type="button"
-          aria-label={`Воспроизвести: ${alt}`}
+          aria-label={`Открыть и воспроизвести: ${alt}`}
           onClick={(e) => {
             e.stopPropagation();
-            setPlaying(true);
+            if (canZoom) openLightbox(e);
+            else setPlaying(true);
           }}
-          className="absolute inset-0 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="absolute inset-0 flex cursor-pointer items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/60 text-white transition-transform hover:scale-110">
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/60 text-white transition-transform group-hover/thumb:scale-110">
             <Play className="h-6 w-6 translate-x-px fill-current" />
+          </span>
+          {canZoom && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white opacity-0 shadow transition-opacity group-hover/thumb:opacity-100"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </span>
+          )}
+        </button>
+      ) : canZoom && media.kind === "image" ? (
+        <button
+          type="button"
+          aria-label={`Открыть на весь экран: ${alt}`}
+          onClick={openLightbox}
+          className="absolute inset-0 cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span
+            aria-hidden
+            className="pointer-events-none absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white opacity-0 shadow transition-opacity group-hover/thumb:opacity-100"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
           </span>
         </button>
       ) : (
@@ -302,9 +354,15 @@ export function MediaGrid({
     <div className={cn("grid grid-cols-2 gap-0.5 overflow-hidden", rounded, className)}>
       {shown.map((m, i) => (
         <div key={m.id ?? i} className="relative">
-          <MediaThumb media={m} index={i} playable={!(rest > 0 && i === shown.length - 1)} className={cn(shown.length === 2 ? "aspect-[3/4]" : "aspect-square", "w-full")} />
+          <MediaThumb
+            media={m}
+            index={i}
+            playable={!(rest > 0 && i === shown.length - 1)}
+            zoomable
+            className={cn(shown.length === 2 ? "aspect-[3/4]" : "aspect-square", "w-full")}
+          />
           {rest > 0 && i === shown.length - 1 && (
-            <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-lg font-semibold text-white">
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 text-lg font-semibold text-white">
               +{rest}
               <span className="sr-only"> ещё</span>
             </span>

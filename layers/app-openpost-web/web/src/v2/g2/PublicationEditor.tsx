@@ -15,7 +15,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ApprovalBar, FormatBadge, NetworkIcon, PostPreviewPanel, VariantStatusBadge, VideoEditsContext } from "@/components/v2";
+import {
+  ApprovalBar,
+  FormatBadge,
+  MediaPublicationContext,
+  NetworkIcon,
+  PostPreviewPanel,
+  VariantStatusBadge,
+  VideoEditsContext,
+  type MediaViewerPublicationContext,
+} from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { formatAgo, formatLongDateTime, shortId } from "@/v2/format";
 import { networkMeta, languageLabel } from "@/v2/networks";
@@ -491,8 +500,10 @@ function VariantWorkspace({
   fromReview,
   act,
 }: WorkspaceProps) {
+  const reloadShell = useReloadShell();
   const withVideo = hasVideo(variant);
-  const [focusMediaId, setFocusMediaId] = React.useState<string | null>(null);
+  const [focusMediaId, setFocusMediaId] = React.useState<string | null>(() => typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("media"));
+  const [focusImageId, setFocusImageId] = React.useState<string | null>(null);
   const withImages = hasImages(variant);
   const openNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open").length;
   const openVideoNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open" && n.mediaKind !== "image").length;
@@ -528,7 +539,7 @@ function VariantWorkspace({
           mediaIds: value.mediaIds,
           approve,
         }),
-      { forceVariant: variant.id, success: approve ? "Сохранено и утверждено" : "Правка сохранена", decided: approve ? variant.id : undefined },
+      { forceVariant: variant.id, success: approve ? "Новая версия сохранена и утверждена" : "Новая версия сохранена", decided: approve ? variant.id : undefined },
     );
 
   const restore = (r: GRevision) =>
@@ -585,8 +596,43 @@ function VariantWorkspace({
     />
   );
 
+  const publicationViewerCtx = React.useMemo<MediaViewerPublicationContext>(
+    () => ({
+      projectId,
+      publicationId: pub.id,
+      variantId: variant.id,
+      status: variant.status,
+      editorLabel: "К редактору поста",
+      onOpenEditor: () => {
+        if (rightTab !== "preview") setRightTab("preview");
+        requestAnimationFrame(() => {
+          document.getElementById(`v${variant.id}-content`)?.focus();
+        });
+      },
+      onOpenMediaTab:
+        rightTab === "preview" && (withVideo || withImages)
+          ? (it) => {
+              if (it.kind === "video" && withVideo) {
+                setFocusMediaId(it.id ?? null);
+                setRightTab("video");
+              } else if (it.kind === "image" && withImages) {
+                setFocusImageId(it.id ?? null);
+                setRightTab("images");
+              }
+            }
+          : undefined,
+      onMutated: async () => {
+        await reload();
+        reloadShell();
+      },
+      userNames,
+      workerNames,
+    }),
+    [projectId, pub.id, variant.id, variant.status, rightTab, setRightTab, withVideo, withImages, reload, reloadShell, userNames, workerNames],
+  );
+
   return (
-    <>
+    <MediaPublicationContext.Provider value={publicationViewerCtx}>
       {rightTab === "images" && withImages ? (
         <ImageReview
           variant={variant}
@@ -594,6 +640,7 @@ function VariantWorkspace({
           userNames={userNames}
           workerNames={workerNames}
           reload={reload}
+          focusMediaId={focusImageId}
           header={
             <>
               {tabs}
@@ -614,6 +661,7 @@ function VariantWorkspace({
           workerNames={workerNames}
           initialTime={initialTime}
           reload={reload}
+          onOpenEditor={() => setRightTab("preview")}
           header={
             <>
               {tabs}
@@ -816,7 +864,7 @@ function VariantWorkspace({
         onSaveAndApprove={() => save(true)}
         onSubmitForReview={({ variantId }) => act(() => mutations.submit(variantId), { success: `${name}: отправлено на согласование` })}
       />
-    </>
+    </MediaPublicationContext.Provider>
   );
 }
 

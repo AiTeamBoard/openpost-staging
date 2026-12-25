@@ -7,7 +7,7 @@ import { AlertTriangle, Ban, CheckCheck, ChevronDown, ExternalLink, Link2, Rotat
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { NetworkBadge, ReviewTimeline, TaskStatusBadge, TaskTypeBadge, VariantStatusBadge } from "@/components/v2";
+import { NetworkBadge, ReviewTimeline, TaskStatusBadge, TaskTypeBadge, VariantStatusBadge, useMediaViewer } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -118,6 +118,7 @@ export default function TaskPage(props: V2ServerProps) {
 }
 
 function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[]; now: string; onReload: () => void }) {
+  const viewer = useMediaViewer();
   const { task } = ctx;
   const payload = (task.payload ?? {}) as Record<string, unknown>;
   const references = Array.isArray(payload.references) ? (payload.references as string[]) : [];
@@ -325,10 +326,31 @@ function TaskCard({ ctx, workers, now, onReload }: { ctx: Ctx; workers: GWorker[
                 </ul>
                 {refMedia.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-2">
-                    {refMedia.map((id) => (
-                      <a key={id} href={`/media/${id}`} target="_blank" rel="noopener noreferrer" className="block h-16 w-16 overflow-hidden rounded border bg-muted">
+                    {refMedia.map((id, idx) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          if (viewer) {
+                            viewer.openMedia({
+                              items: refMedia.map((mid) => ({
+                                id: mid,
+                                url: `/media/${mid}`,
+                                downloadUrl: `/media/${mid}?download=1`,
+                                kind: "image",
+                                name: `Референс #${shortId(mid)}`,
+                              })),
+                              index: idx,
+                            });
+                          } else {
+                            window.open(`/media/${id}`, "_blank", "noopener,noreferrer");
+                          }
+                        }}
+                        aria-label={`Открыть референс #${shortId(id)} на весь экран`}
+                        className="block h-16 w-16 cursor-zoom-in overflow-hidden rounded border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
                         <img src={`/media/${id}`} alt={`Референс #${shortId(id)}`} className="h-full w-full object-cover" loading="lazy" />
-                      </a>
+                      </button>
                     ))}
                   </div>
                 )}

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { TaskStatusBadge, TaskTypeBadge } from "@/components/v2";
+import { TaskStatusBadge, TaskTypeBadge, useMediaViewer } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { V2Page, useV2Shell, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -283,11 +283,43 @@ function TaskActions({ task, now, onChanged }: { task: GTask; now: Date; onChang
 
 function TaskSummary({ task, now, board = false }: { task: ListedTask; now: Date; board?: boolean }) {
   const [broken, setBroken] = React.useState<string | null>(null);
+  const viewer = useMediaViewer();
   return (
     <div className="flex min-w-0 items-start gap-2.5">
       {task.thumbnailUrl && task.thumbnailUrl !== broken && (
-        <img src={task.thumbnailUrl} alt="" loading="lazy" decoding="async" width={44} height={44}
-          onError={() => setBroken(task.thumbnailUrl)} className="size-11 shrink-0 rounded-md border bg-muted object-cover" />
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!viewer || !task.thumbnailUrl) return;
+            const mediaId = task.thumbnailUrl.match(/^\/media\/([0-9a-f-]{36})/i)?.[1];
+            viewer.openMedia({
+              items: [{ id: mediaId, url: task.thumbnailUrl, kind: "image", name: task.title }],
+              index: 0,
+              publication:
+                task.variantId != null
+                  ? {
+                      projectId: task.projectId,
+                      publicationId: task.publicationId,
+                      variantId: task.variantId,
+                    }
+                  : null,
+            });
+          }}
+          aria-label={`Открыть миниатюру «${task.title}» на весь экран`}
+          className="size-11 shrink-0 cursor-zoom-in overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <img
+            src={task.thumbnailUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            width={44}
+            height={44}
+            onError={() => setBroken(task.thumbnailUrl)}
+            className="h-full w-full object-cover"
+          />
+        </button>
       )}
       <div className="min-w-0 flex-1">
         <a href={taskHref(task)} title={task.title} className={`line-clamp-2 font-medium leading-snug hover:underline ${board ? "" : "sm:block sm:truncate"}`}
@@ -366,7 +398,7 @@ function TaskList({ filter, accounts, now, revision, onChanged, sort, onSort }: 
                   {isLeaseStale(task, now) && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Аренда истекла</p>}
                 </TableCell>
                 <TableCell><AccountIcons ids={task.accountIds} accounts={accounts} max={3} /></TableCell>
-                <TableCell className="col-span-2 row-start-3"><WorkerLabel task={task} className="flex-wrap" /></TableCell>
+                <TableCell className="col-span-2 row-start-3 min-w-0"><WorkerLabel task={task} className="flex-wrap" /></TableCell>
                 <TableCell className="whitespace-nowrap text-xs tabular-nums">
                   <div>{formatShortDateTime(task.runAt)}</div>
                   <div className="mt-0.5 text-muted-foreground">{taskAge(task, now)}</div>

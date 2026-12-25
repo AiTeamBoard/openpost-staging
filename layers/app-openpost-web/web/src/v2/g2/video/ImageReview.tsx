@@ -6,9 +6,13 @@
  */
 import { asId, setUrlModels, setUrlParams, urlId } from "@/v2/url";
 import * as React from "react";
-import { ImageOff } from "lucide-react";
+import { ImageOff, Maximize2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
+import { MediaPublicationContext, useMediaViewer } from "@/components/v2";
+import { toPreviewMedia } from "@/v2/types";
+import { toViewerItem, type MediaViewerItem } from "@/components/v2/media/context";
 import { errorMessage, videoNoteMutations, type GMedia, type GVariantFull, type GVideoNote, type VideoNoteInput, type VideoNoteKind, type VideoNoteProps } from "../api";
 import { EmptyState } from "../ui";
 import { DEFAULT_PROPS, NotesPanel, type NoteDraft } from "./NotesPanel";
@@ -33,6 +37,8 @@ export interface ImageReviewProps {
   workerNames: Record<string, string>;
   reload: () => Promise<void>;
   header?: React.ReactNode;
+  /** Open this image first (e.g. from lightbox / preview). */
+  focusMediaId?: string | null;
   onSendEdits?: (comment: string, allPlatforms?: boolean) => Promise<void>;
   sendDisabledReason?: string | null;
 }
@@ -41,14 +47,20 @@ type Point = { x: number; y: number };
 
 const pct = (v: number) => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
 
-export function ImageReview({ variant, projectId, userNames, workerNames, reload, header, onSendEdits, sendDisabledReason }: ImageReviewProps) {
+export function ImageReview({ variant, projectId, userNames, workerNames, reload, header, focusMediaId, onSendEdits, sendDisabledReason }: ImageReviewProps) {
+  const viewer = useMediaViewer();
+  const publicationCtx = React.useContext(MediaPublicationContext);
   const images = imagesOfVariant(variant);
   const notes = React.useMemo(() => imageNotesOf(variant), [variant]);
   const [imageId, setImageId] = React.useState<string | null>(() => {
+    if (focusMediaId && images.some((m) => m.id === focusMediaId)) return focusMediaId;
     const note = notes.find((n) => n.id === urlId("note"));
     const linked = note?.mediaId ?? asId(new URLSearchParams(window.location.search).get("image"));
     return images.find((m) => m.id === linked)?.id ?? images[0]?.id ?? null;
   });
+  React.useEffect(() => {
+    if (focusMediaId && images.some((m) => m.id === focusMediaId)) setImageId(focusMediaId);
+  }, [focusMediaId, images]);
   const image = images.find((m) => m.id === imageId) ?? images[0] ?? null;
   const [draft, setDraft] = React.useState<NoteDraft | null>(null);
   const [selectedId, setSelectedId] = React.useState<string | null>(() => notes.find((n) => n.id === urlId("note"))?.id ?? null);
@@ -152,6 +164,26 @@ export function ImageReview({ variant, projectId, userNames, workerNames, reload
   const visible = notes.filter((n) => n.mediaId === image?.id);
   const openCount = notes.filter((n) => n.status === "open").length;
 
+  const openFullscreen = React.useCallback(() => {
+    if (!viewer || !image) return;
+    const list = images.map((m) => toViewerItem(toPreviewMedia(m))).filter((x): x is MediaViewerItem => x !== null);
+    if (!list.length) return;
+    const idx = Math.max(0, list.findIndex((x) => x.id === image.id));
+    viewer.openMedia({
+      items: list,
+      index: idx,
+      publication: publicationCtx ?? {
+        projectId,
+        publicationId: variant.publicationId,
+        variantId: variant.id,
+        status: variant.status,
+        onMutated: reload,
+        userNames,
+        workerNames,
+      },
+    });
+  }, [viewer, image, images, publicationCtx, projectId, variant.publicationId, variant.id, variant.status, reload, userNames, workerNames]);
+
   if (!image) {
     return (
       <div className="space-y-3 p-4">
@@ -188,6 +220,12 @@ export function ImageReview({ variant, projectId, userNames, workerNames, reload
         <span className="ml-auto text-xs text-muted-foreground">
           {openCount > 0 ? `Открытых правок: ${openCount}` : "Кликните по картинке — метка, протяните — область"}
         </span>
+        {viewer && (
+          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={openFullscreen}>
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden />
+            На весь экран
+          </Button>
+        )}
       </div>
 
       <div className="grid min-h-0 gap-3 lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]">
@@ -233,6 +271,7 @@ export function ImageReview({ variant, projectId, userNames, workerNames, reload
           canEdit={canEdit}
           onPlace={onPlace}
           onPick={pickNote}
+          onFullscreen={viewer ? openFullscreen : undefined}
         />
       </div>
     </div>
@@ -250,6 +289,7 @@ function MarkCanvas({
   canEdit,
   onPlace,
   onPick,
+  onFullscreen,
 }: {
   image: GMedia;
   notes: GVideoNote[];
@@ -259,6 +299,7 @@ function MarkCanvas({
   canEdit: boolean;
   onPlace: (a: Point, b: Point | null) => void;
   onPick: (n: GVideoNote) => void;
+  onFullscreen?: () => void;
 }) {
   const boxRef = React.useRef<HTMLDivElement>(null);
   const [height, setHeight] = React.useState(0);
@@ -291,10 +332,18 @@ function MarkCanvas({
     <div className="flex min-w-0 flex-col items-center gap-2">
       <div
         ref={boxRef}
-        className={cn("relative inline-block max-w-full touch-none select-none overflow-hidden rounded-md border bg-card", canEdit && "cursor-crosshair")}
+        className={cn(
+          "relative inline-block max-w-full touch-none select-none overflow-hidden rounded-md border bg-card",
+          canEdit ? "cursor-crosshair" : onFullscreen ? "cursor-zoom-in" : "",
+        )}
+        onClick={(e) => {
+          if (canEdit || !onFullscreen) return;
+          if ((e.target as HTMLElement).closest("[data-mark], button")) return;
+          onFullscreen();
+        }}
         onPointerDown={(e) => {
           if (!canEdit || e.button !== 0) return;
-          if ((e.target as HTMLElement).closest("[data-mark]")) return;
+          if ((e.target as HTMLElement).closest("[data-mark], button")) return;
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
           const p = at(e);
           setDrag({ a: p, b: p });
@@ -306,6 +355,20 @@ function MarkCanvas({
           setDrag(null);
         }}
       >
+        {onFullscreen && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onFullscreen();
+            }}
+            title="Открыть на весь экран и увеличить"
+            aria-label="Открыть на весь экран и увеличить"
+            className="absolute right-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white shadow hover:bg-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <Maximize2 className="h-4 w-4" aria-hidden />
+          </button>
+        )}
         {failed ? (
           <div className="flex h-64 w-96 max-w-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
             <ImageOff className="h-6 w-6" aria-hidden />

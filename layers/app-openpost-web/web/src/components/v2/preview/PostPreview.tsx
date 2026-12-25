@@ -19,6 +19,7 @@ import {
 } from "./networks";
 import { BlueskyPreview, DevtoPreview, FacebookPreview, HackerNewsPreview, InstagramPreview, ThreadsPreview } from "./platforms";
 import { CharCounter, LimitWarnings, PreviewFrame } from "./parts";
+import { MediaGalleryContext } from "../media/context";
 import { supportsMarkdown } from "@/v2/markdown";
 
 const RENDERERS: Record<PreviewKind, React.ComponentType<NetworkPreviewProps>> = {
@@ -140,16 +141,18 @@ export function PostPreview({
         ) : undefined
       }
     >
-      <Renderer
-        network={network}
-        text={text}
-        title={title ?? ""}
-        media={media}
-        mode={mode}
-        account={account}
-        date={date}
-        limit={limit}
-      />
+      <MediaGalleryContext.Provider value={media}>
+        <Renderer
+          network={network}
+          text={text}
+          title={title ?? ""}
+          media={media}
+          mode={mode}
+          account={account}
+          date={date}
+          limit={limit}
+        />
+      </MediaGalleryContext.Provider>
     </PreviewFrame>
   );
 }

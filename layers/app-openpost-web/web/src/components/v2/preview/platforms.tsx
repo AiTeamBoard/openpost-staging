@@ -39,7 +39,7 @@ export function BlueskyPreview({ text, media, account, date, limit }: NetworkPre
         {shown.length > 1 && (
           <div className={cn("grid gap-0.5 overflow-hidden rounded-xl border", shown.length === 3 ? "grid-cols-2 grid-rows-2" : "grid-cols-2")}>
             {shown.map((m, i) => (
-              <MediaThumb key={i} media={m} cover className={cn("aspect-square w-full", shown.length === 3 && i === 0 && "row-span-2 aspect-auto h-full")} />
+              <MediaThumb key={i} index={i} media={m} cover className={cn("aspect-square w-full", shown.length === 3 && i === 0 && "row-span-2 aspect-auto h-full")} />
             ))}
           </div>
         )}
@@ -74,7 +74,7 @@ export function ThreadsPreview({ text, media, account, date, limit, network }: N
         {media.length > 0 && (
           <div className="flex gap-1.5 overflow-hidden rounded-xl">
             {media.slice(0, 3).map((m, i) => (
-              <MediaThumb key={i} playable={media.length === 1} media={m} cover className={cn("aspect-[4/5] shrink-0 overflow-hidden rounded-xl border", media.length === 1 ? "w-full" : "w-[72%]")} />
+              <MediaThumb key={i} index={i} playable={media.length === 1} media={m} cover className={cn("aspect-[4/5] shrink-0 overflow-hidden rounded-xl border", media.length === 1 ? "w-full" : "w-[72%]")} />
             ))}
           </div>
         )}
@@ -108,7 +108,7 @@ export function InstagramPreview({ text, media, account, limit, network }: Netwo
       </div>
       <div className="relative">
         {cur ? (
-          <MediaThumb playable media={cur} cover className="aspect-[4/5] w-full" />
+          <MediaThumb playable media={cur} index={i} cover className="aspect-[4/5] w-full" />
         ) : (
           <div className="flex aspect-[4/5] w-full items-center justify-center bg-slate-100 text-xs text-slate-500">Instagram: нужно фото или видео</div>
         )}
@@ -172,7 +172,7 @@ export function FacebookPreview({ text, media, account, date, limit, network }: 
       {media.length > 1 && (
         <div className={cn("grid gap-0.5", media.length === 2 ? "grid-cols-2" : "grid-cols-2")}>
           {media.slice(0, 4).map((m, i) => (
-            <MediaThumb key={i} media={m} cover className={cn("aspect-square w-full", media.length === 3 && i === 0 && "col-span-2 aspect-[2/1]")} />
+            <MediaThumb key={i} index={i} media={m} cover className={cn("aspect-square w-full", media.length === 3 && i === 0 && "col-span-2 aspect-[2/1]")} />
           ))}
         </div>
       )}

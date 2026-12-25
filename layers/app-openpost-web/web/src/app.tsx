@@ -3,6 +3,7 @@ import { hydrateRoot } from "react-dom/client";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { MediaViewerProvider } from "@/components/v2/media/MediaViewerProvider";
 import { watchTheme } from "@/lib/theme";
 import "./index.css";
 
@@ -23,7 +24,9 @@ createInertiaApp({
     hydrateRoot(
       el,
       <TooltipProvider>
-        <App {...props} />
+        <MediaViewerProvider>
+          <App {...props} />
+        </MediaViewerProvider>
         <Toaster />
         <Sonner />
       </TooltipProvider>,

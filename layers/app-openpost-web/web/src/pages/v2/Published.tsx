@@ -3,9 +3,8 @@ import { useUrlEntity } from "@/v2/url";
 import * as React from "react";
 import { AlertTriangle, Download, ExternalLink, Hand } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { NetworkBadge, VariantStatusBadge } from "@/components/v2";
+import { MediaLightbox, NetworkBadge, VariantStatusBadge } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
 import { navigate } from "@/lib/navigation";
@@ -262,14 +261,32 @@ export default function PublishedPage(props: V2ServerProps) {
           <Pager total={data.total} limit={PAGE} offset={offset} onChange={setOffset} />
         </>
       )}
-      <Dialog open={!!shot} onOpenChange={(o) => !o && setShot(null)}>
-        <DialogContent className="max-h-[95vh] max-w-[95vw] overflow-auto p-2 sm:max-w-5xl">
-          <DialogTitle className="px-2 pt-1 text-sm">
-            {shot ? `${shot.publication.name}${shot.account ? ` · ${shot.account.name}` : ""}` : "Скриншот"}
-          </DialogTitle>
-          {shot?.screenshotUrl && <img src={shot.screenshotUrl} alt="Скриншот публикации" className="mx-auto h-auto max-w-full" />}
-        </DialogContent>
-      </Dialog>
+      {shot?.screenshotUrl && (
+        <MediaLightbox
+          open
+          items={[
+            {
+              url: shot.screenshotUrl,
+              kind: "image",
+              name: `${shot.publication.name}${shot.account ? ` · ${shot.account.name}` : ""}`,
+            },
+          ]}
+          index={0}
+          onIndexChange={() => undefined}
+          onClose={() => setShot(null)}
+          publication={
+            shot.status !== "published"
+              ? {
+                  projectId,
+                  publicationId: shot.publicationId,
+                  variantId: shot.id,
+                  status: shot.status,
+                  onMutated: () => state.reload(),
+                }
+              : null
+          }
+        />
+      )}
     </V2Page>
   );
 }

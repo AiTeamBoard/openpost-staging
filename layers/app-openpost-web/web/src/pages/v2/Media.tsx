@@ -5,6 +5,7 @@ import { Bot, FileIcon, Play, Trash2, Upload, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { MediaLightbox, type MediaViewerItem } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { formatShortDateTime, shortId } from "@/v2/format";
 import { plural } from "@/v2/networks";
@@ -86,6 +87,44 @@ export default function MediaPage(props: V2ServerProps) {
   };
 
   const data = state.data?.media;
+  const userNames = React.useMemo<Record<string, string>>(() => {
+    const id = Number(props.user.id);
+    return Number.isFinite(id) ? { [id]: props.user.name || props.user.email || "Вы" } : {};
+  }, [props.user]);
+
+  const toItem = React.useCallback(
+    (m: GMedia): MediaViewerItem => ({
+      id: m.id,
+      url: m.url,
+      downloadUrl: `${m.url}${m.url.includes("?") ? "&" : "?"}download=1`,
+      previewUrl: m.previewUrl,
+      kind: m.kind === "video" ? "video" : "image",
+      name: m.name,
+      size: m.size,
+      variantId: m.variantId,
+      projectId,
+      meta: {
+        description: `${MEDIA_SOURCE_LABELS[m.source] ?? m.source} · ${formatBytes(m.size)} · ${m.mimeType} · ${formatShortDateTime(m.createdAt)}${
+          m.variantId != null ? ` · вариант #${shortId(m.variantId)}` : " · не привязан к публикации"
+        }`,
+        generationPrompt: m.generationPrompt,
+        onDelete: () => setToDelete(m),
+        deleteDisabled: m.variantId != null,
+        deleteDisabledTitle: m.variantId != null ? "Файл используется в публикации" : undefined,
+      },
+    }),
+    [projectId],
+  );
+
+  const openViewable = !!open && (open.kind === "image" || open.kind === "video");
+  const viewableMedia = React.useMemo(() => {
+    const pageList = (data?.items ?? []).filter((m) => m.kind === "image" || m.kind === "video");
+    if (open && openViewable && !pageList.some((m) => m.id === open.id)) return [open, ...pageList];
+    return pageList;
+  }, [data?.items, open, openViewable]);
+  const lightboxItems = React.useMemo(() => viewableMedia.map(toItem), [viewableMedia, toItem]);
+  const lightboxIndex = open && openViewable ? Math.max(0, viewableMedia.findIndex((m) => m.id === open.id)) : 0;
+
   return (
     <V2Page
       server={props}
@@ -171,9 +210,33 @@ export default function MediaPage(props: V2ServerProps) {
         )}
       </div>
 
-      <Dialog open={!!open} onOpenChange={(o) => !o && setOpen(null)}>
+      {open && openViewable && (
+        <MediaLightbox
+          open
+          items={lightboxItems}
+          index={lightboxIndex}
+          onIndexChange={(idx) => {
+            const next = viewableMedia[idx];
+            if (next) setOpen(next);
+          }}
+          onClose={() => setOpen(null)}
+          publication={
+            open.variantId != null
+              ? {
+                  projectId,
+                  variantId: open.variantId,
+                  onMutated: () => state.reload(),
+                  userNames,
+                }
+              : null
+          }
+          defaultUserNames={userNames}
+        />
+      )}
+
+      <Dialog open={!!open && !openViewable} onOpenChange={(o) => !o && setOpen(null)}>
         <DialogContent className="max-h-[95vh] overflow-auto sm:max-w-3xl">
-          {open && (
+          {open && !openViewable && (
             <>
               <DialogHeader>
                 <DialogTitle className="truncate pr-6">{open.name}</DialogTitle>
@@ -182,15 +245,9 @@ export default function MediaPage(props: V2ServerProps) {
                 </DialogDescription>
               </DialogHeader>
               <div className="flex justify-center rounded-md bg-muted">
-                {open.kind === "video" ? (
-                  <video src={open.url} poster={open.previewUrl ?? undefined} controls preload="metadata" className="max-h-[60vh] max-w-full" />
-                ) : open.kind === "image" ? (
-                  <img src={open.url} alt={open.name} className="max-h-[60vh] max-w-full object-contain" />
-                ) : (
-                  <a href={open.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-2 p-10 text-sky-700 dark:text-sky-300 hover:underline">
-                    <FileIcon className="h-10 w-10" aria-hidden /> Открыть файл
-                  </a>
-                )}
+                <a href={open.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-2 p-10 text-sky-700 dark:text-sky-300 hover:underline">
+                  <FileIcon className="h-10 w-10" aria-hidden /> Открыть файл
+                </a>
               </div>
               {open.generationPrompt && (
                 <div className="text-sm">

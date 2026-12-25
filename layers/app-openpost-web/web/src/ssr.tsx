@@ -3,6 +3,7 @@ import { renderToString } from "react-dom/server";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { MediaViewerProvider } from "@/components/v2/media/MediaViewerProvider";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./index.css";
 
@@ -28,7 +29,9 @@ export async function renderPage(page: {
     setup({ App, props }) {
       return (
         <TooltipProvider>
-          <App {...props} />
+          <MediaViewerProvider>
+            <App {...props} />
+          </MediaViewerProvider>
           <Toaster />
           <Sonner />
         </TooltipProvider>
