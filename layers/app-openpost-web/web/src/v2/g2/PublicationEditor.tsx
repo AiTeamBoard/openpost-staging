@@ -15,12 +15,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ApprovalBar, FormatBadge, NetworkIcon, PostPreviewPanel, VariantStatusBadge, VideoEditsContext } from "@/components/v2";
+import { ApprovalBar, FormatBadge, NetworkIcon, PostPreviewPanel, ShareButton, VariantStatusBadge, VideoEditsContext } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { formatAgo, formatLongDateTime, shortId } from "@/v2/format";
 import { networkMeta, languageLabel } from "@/v2/networks";
 import { routes } from "@/v2/routes";
 import { setUrlModels, setUrlParams } from "@/v2/url";
+import { publicationShareUrl } from "@/v2/share";
 import { OutdatedLink } from "./OutdatedLink";
 import { ACTOR_LABELS } from "@/v2/statuses";
 import type { PreviewMode } from "@/v2/types";
@@ -209,7 +210,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   }, [activeId]);
 
   React.useEffect(() => {
-    if (activeId !== null) setUrlVariant(activeId, rightTab === "video" || tabChosen.current ? rightTab : null);
+    if (activeId !== null) setUrlVariant(activeId, tabChosen.current ? rightTab : null);
   }, [activeId, rightTab]);
 
   // The address names the platform and the version too. «Видео» and «История» put the version they show there themselves.
@@ -317,15 +318,24 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           </span>
         )}
         {reloading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Обновляем" />}
-        {variant && (
-          <a
-            href={routes.history(projectId, pub.id, variant.id)}
-            className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <HistoryIcon className="h-3.5 w-3.5" aria-hidden />
-            История на весь экран
-          </a>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          <ShareButton
+            variant="ghost"
+            size="sm"
+            className="h-8 text-xs text-muted-foreground hover:text-foreground"
+            url={() => publicationShareUrl(window.location.origin, projectId, pub.id, variant?.id ?? null)}
+            title={pub.name}
+          />
+          {variant && (
+            <a
+              href={routes.history(projectId, pub.id, variant.id)}
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <HistoryIcon className="h-3.5 w-3.5" aria-hidden />
+              История на весь экран
+            </a>
+          )}
+        </div>
       </div>
 
       {variant && outdated !== null && <OutdatedLink href={routes.history(projectId, pub.id, variant.id)} number={variant.currentRevisionNumber} />}

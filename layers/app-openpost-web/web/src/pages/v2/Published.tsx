@@ -5,7 +5,8 @@ import { AlertTriangle, Download, ExternalLink, Hand } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { NetworkBadge, VariantStatusBadge } from "@/components/v2";
+import { NetworkBadge, ShareButton, VariantStatusBadge } from "@/components/v2";
+import { publicationShareUrl } from "@/v2/share";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
 import { navigate } from "@/lib/navigation";
@@ -222,13 +223,24 @@ export default function PublishedPage(props: V2ServerProps) {
                       )}
                     </TableCell>
                     <TableCell>
-                      {v.externalUrl ? (
-                        <a href={v.externalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline" title={v.externalUrl}>
-                          Открыть <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                        </a>
-                      ) : (
-                        "—"
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {v.externalUrl ? (
+                          <a href={v.externalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-300 hover:underline" title={v.externalUrl}>
+                            Открыть <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                          </a>
+                        ) : (
+                          "—"
+                        )}
+                        <ShareButton
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 text-muted-foreground"
+                          iconOnly
+                          label="Поделиться ссылкой в OpenPost"
+                          title={v.publication.name}
+                          url={() => publicationShareUrl(window.location.origin, projectId, v.publicationId, v.id)}
+                        />
+                      </div>
                     </TableCell>
                     <TableCell>
                       {v.screenshotUrl ? (

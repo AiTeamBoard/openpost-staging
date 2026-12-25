@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
+import { ShareButton } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
 import { setUrlParams } from "@/v2/url";
@@ -335,7 +336,7 @@ export default function ConsultPage(props: V2ServerProps) {
   }, [threadId, items]);
 
   return (
-    <V2Page server={props} section="consult" title="Беседы">
+    <V2Page server={props} section="consult" title="Беседы" headerActions={<ShareButton title="Беседы" />}>
       <div className="space-y-4">
         <p className="rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
           Беседа — разговор, а не задание. Агент здесь только читает проект и отвечает; файлы, контент и задания он не меняет. Менять проект — через

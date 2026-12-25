@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/sonner";
-import { NetworkIcon, TaskStatusBadge } from "@/components/v2";
+import { NetworkIcon, ShareButton, TaskStatusBadge } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -337,9 +337,12 @@ export default function PlansPage(props: V2ServerProps) {
       title="Контент-планы"
       headerActions={
         selection.kind === "list" ? (
-          <Button size="sm" onClick={() => go({ kind: "new" })}>
-            <Plus className="mr-1.5 h-4 w-4" aria-hidden /> План
-          </Button>
+          <div className="flex items-center gap-2">
+            <ShareButton title="Контент-планы" />
+            <Button size="sm" onClick={() => go({ kind: "new" })}>
+              <Plus className="mr-1.5 h-4 w-4" aria-hidden /> План
+            </Button>
+          </div>
         ) : undefined
       }
     >

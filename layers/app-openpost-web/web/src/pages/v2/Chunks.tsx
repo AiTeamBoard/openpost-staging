@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
-import { NetworkIcon } from "@/components/v2";
+import { NetworkIcon, ShareButton } from "@/components/v2";
 import { networkMeta } from "@/v2/networks";
 import { formatShortDateTime, shortId } from "@/v2/format";
 import { errorText, gql, readError, useGql } from "@/v2/g1/api";
@@ -425,6 +425,13 @@ function ChunkDialog({
 
           <FormError error={error} />
           <DialogFooter>
+            {chunk && (
+              <ShareButton
+                className="mr-auto"
+                title={chunk.name}
+                url={() => new URL(`/project/${projectId}/chunks/chunk/${chunk.id}`, window.location.origin).toString()}
+              />
+            )}
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
               Отмена
             </Button>

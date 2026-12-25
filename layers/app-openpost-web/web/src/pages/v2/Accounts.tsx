@@ -17,7 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/sonner";
-import { CategoryBadge, FormatBadge, NetworkIcon } from "@/components/v2";
+import { CategoryBadge, FormatBadge, NetworkIcon, ShareButton } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { ACCOUNT_CATEGORIES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, type AccountCategory, type FeedbackCheck } from "@/v2/types";
@@ -308,6 +308,13 @@ function AccountDialog({
           </div>
           <FormError error={error} />
           <DialogFooter>
+            {account && (
+              <ShareButton
+                className="mr-auto"
+                title={account.name}
+                url={() => new URL(`/project/${projectId}/accounts/account/${account.id}`, window.location.origin).toString()}
+              />
+            )}
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
               Отмена
             </Button>
@@ -460,6 +467,18 @@ export default function AccountsPage(props: V2ServerProps) {
   const allAccounts = React.useMemo(() => data?.accountGroups.flatMap((g) => g.accounts), [data]);
   const openAccount = React.useCallback((account: AccountRow) => setDialog({ account }), []);
   useUrlEntity("account", allAccounts, dialog?.account?.id ?? null, openAccount);
+
+  // Scroll to audiences / post-types when opened via `?section=audiences` or `?section=post-types`.
+  const scrolledSection = React.useRef(false);
+  React.useEffect(() => {
+    if (scrolledSection.current || total === 0 || typeof window === "undefined") return;
+    const section = new URLSearchParams(window.location.search).get("section");
+    if (section !== "audiences" && section !== "post-types") return;
+    scrolledSection.current = true;
+    requestAnimationFrame(() => {
+      document.getElementById(section)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [total]);
 
   const patch = (id: string, p: Partial<AccountRow>) =>
     setData((d) => (d ? { accountGroups: d.accountGroups.map((g) => ({ ...g, accounts: g.accounts.map((a) => (a.id === id ? { ...a, ...p } : a)) })) } : d));

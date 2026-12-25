@@ -25,7 +25,18 @@ export function useAssistantAgent(active: boolean): { state: AgentState; retry: 
   const start = React.useCallback(() => {
     setState({ phase: "loading" });
     ensureSession(true)
-      .then(async (session) => ({ session, Agent: await loadAgent(session.routePrefix) }))
+      .then(async (session) => {
+        const linkedConv =
+          typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("c")?.trim() || null : null;
+        if (linkedConv) {
+          // Select the linked conversation before mounting adminizer's <Agent> (no submodule changes needed).
+          await fetch(
+            `${session.routePrefix}/api/ai-assistant/agent/${encodeURIComponent(session.model)}/conversations/${encodeURIComponent(linkedConv)}/select`,
+            { method: "POST", credentials: "include" },
+          ).catch(() => undefined);
+        }
+        return { session, Agent: await loadAgent(session.routePrefix) };
+      })
       .then(({ session, Agent }) => setState({ phase: "ready", Agent, session }))
       .catch((error) =>
         setState({

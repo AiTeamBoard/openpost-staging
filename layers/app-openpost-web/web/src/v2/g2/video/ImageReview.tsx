@@ -9,6 +9,7 @@ import * as React from "react";
 import { ImageOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
+import { ShareButton } from "@/components/v2";
 import { errorMessage, videoNoteMutations, type GMedia, type GVariantFull, type GVideoNote, type VideoNoteInput, type VideoNoteKind, type VideoNoteProps } from "../api";
 import { EmptyState } from "../ui";
 import { DEFAULT_PROPS, NotesPanel, type NoteDraft } from "./NotesPanel";
@@ -188,6 +189,17 @@ export function ImageReview({ variant, projectId, userNames, workerNames, reload
         <span className="ml-auto text-xs text-muted-foreground">
           {openCount > 0 ? `Открытых правок: ${openCount}` : "Кликните по картинке — метка, протяните — область"}
         </span>
+        <ShareButton
+          size="sm"
+          className="h-8 gap-1.5 text-xs"
+          url={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("tab", "images");
+            if (image && image.id !== images[0]?.id) url.searchParams.set("image", image.id);
+            else url.searchParams.delete("image");
+            return url.toString();
+          }}
+        />
       </div>
 
       <div className="grid min-h-0 gap-3 lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]">

@@ -5,7 +5,7 @@ import * as React from "react";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
-import { NetworkIcon, VariantStatusBadge } from "@/components/v2";
+import { NetworkIcon, ShareButton, VariantStatusBadge } from "@/components/v2";
 import { networkMeta } from "@/v2/networks";
 import { routes } from "@/v2/routes";
 import { setUrlModels, setUrlParams } from "@/v2/url";
@@ -102,6 +102,7 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
         <h1 className="text-lg font-semibold">
           Публикация #{shortId(pub.id)} · {pub.name}
         </h1>
+        <ShareButton className="ml-auto" title={pub.name} />
       </div>
       <div role="tablist" aria-label="Площадки" className="flex flex-wrap gap-1.5">
         {pub.variants.map((v) => (

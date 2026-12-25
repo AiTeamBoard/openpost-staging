@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowRight, CalendarClock, Clock, Loader2, Send } from "
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { NetworkBadge, NetworkIcon, TaskTypeBadge, VariantStatusBadge } from "@/components/v2";
+import { NetworkBadge, NetworkIcon, ShareButton, TaskTypeBadge, VariantStatusBadge } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -90,7 +90,17 @@ export default function ProjectHomePage(props: V2ServerProps) {
   const d = state.data;
 
   return (
-    <V2Page server={props} section="home" title={d?.project?.name ?? "Главная"}>
+    <V2Page
+      server={props}
+      section="home"
+      title={d?.project?.name ?? "Главная"}
+      headerActions={
+        <ShareButton
+          title={d?.project?.name ?? "OpenPost"}
+          url={() => new URL(routes.project(projectId), window.location.origin).toString()}
+        />
+      }
+    >
       {state.error && !d ? (
         <ErrorBlock message={state.error} onRetry={state.reload} />
       ) : !d ? (

@@ -20,7 +20,7 @@ import { ChevronLeft, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
-import { FormatBadge, NetworkBadge, NetworkIcon, VariantStatusBadge } from "@/components/v2";
+import { FormatBadge, NetworkBadge, NetworkIcon, ShareButton, VariantStatusBadge } from "@/components/v2";
 import { formatLabel, normalizeFormat } from "@/v2/formats";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -117,6 +117,7 @@ export default function ContentPage(props: V2ServerProps) {
       title="Контент"
       headerActions={
         <>
+          <ShareButton title="Контент" />
           <Button size="sm" variant="outline" asChild>
             <a href={routes.newTask(projectId)}>
               <Sparkles aria-hidden /> Задание агенту

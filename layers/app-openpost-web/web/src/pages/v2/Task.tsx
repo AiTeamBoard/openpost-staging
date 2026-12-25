@@ -7,7 +7,7 @@ import { AlertTriangle, Ban, CheckCheck, ChevronDown, ExternalLink, Link2, Rotat
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { NetworkBadge, ReviewTimeline, TaskStatusBadge, TaskTypeBadge, VariantStatusBadge } from "@/components/v2";
+import { NetworkBadge, ReviewTimeline, ShareButton, TaskStatusBadge, TaskTypeBadge, VariantStatusBadge } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -103,7 +103,12 @@ export default function TaskPage(props: V2ServerProps) {
   const title = ctx ? ctx.task.title : "Задание";
 
   return (
-    <V2Page server={props} section="tasks" title={title}>
+    <V2Page
+      server={props}
+      section="tasks"
+      title={title}
+      headerActions={taskId ? <ShareButton title={title} url={() => new URL(routes.task(projectId, taskId), window.location.origin).toString()} /> : undefined}
+    >
       <a href={routes.tasks(projectId)} className="mb-3 inline-block text-sm text-muted-foreground hover:underline">
         ← Задания
       </a>

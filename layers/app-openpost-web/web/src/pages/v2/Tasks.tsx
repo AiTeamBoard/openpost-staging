@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { TaskStatusBadge, TaskTypeBadge } from "@/components/v2";
+import { ShareButton, TaskStatusBadge, TaskTypeBadge } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { V2Page, useV2Shell, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -66,7 +66,10 @@ export default function TasksPage(props: V2ServerProps) {
   const projectId = String(props.projectId ?? props.params.projectId);
   return (
     <V2Page server={props} section="tasks" title="Задания" headerActions={
-      <Button size="sm" asChild><a href={routes.newTask(projectId)}><Plus aria-hidden /> Задание</a></Button>
+      <>
+        <ShareButton title="Задания" />
+        <Button size="sm" asChild><a href={routes.newTask(projectId)}><Plus aria-hidden /> Задание</a></Button>
+      </>
     }>
       <TasksContent key={projectId} projectId={projectId} query={props.query} />
     </V2Page>

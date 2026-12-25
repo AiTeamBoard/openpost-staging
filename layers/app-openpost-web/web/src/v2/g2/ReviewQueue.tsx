@@ -8,7 +8,8 @@ import * as React from "react";
 import { Bot, ExternalLink, PencilLine, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
-import { ApprovalBar, FormatBadge, MediaThumb, NetworkIcon, PostPreviewPanel, VideoEditsContext } from "@/components/v2";
+import { ApprovalBar, FormatBadge, MediaThumb, NetworkIcon, PostPreviewPanel, ShareButton, VideoEditsContext } from "@/components/v2";
+import { publicationShareUrl } from "@/v2/share";
 import { formatAgo, formatLongDateTime, shortId } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
@@ -467,6 +468,14 @@ function QuickReview({
         <FormatBadge network={network} format={v.format} />
         <span className="truncate text-muted-foreground">· {row.group.publication.name}</span>
         <span className="ml-auto text-xs text-muted-foreground">{position}</span>
+        <ShareButton
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7"
+          iconOnly
+          url={() => publicationShareUrl(window.location.origin, projectId, v.publicationId, v.id)}
+          title={row.group.publication.name}
+        />
         <a href={editorHref(projectId, v)} className="inline-flex h-7 items-center gap-1 rounded-md border bg-card px-2 text-xs font-medium hover:bg-accent">
           Редактировать <ExternalLink className="h-3 w-3" aria-hidden />
         </a>

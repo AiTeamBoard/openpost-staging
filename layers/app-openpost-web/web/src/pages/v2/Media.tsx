@@ -5,6 +5,7 @@ import { Bot, FileIcon, Play, Trash2, Upload, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ShareButton } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { formatShortDateTime, shortId } from "@/v2/format";
 import { plural } from "@/v2/networks";
@@ -204,7 +205,12 @@ export default function MediaPage(props: V2ServerProps) {
                 ) : (
                   <span className="text-muted-foreground">Не привязан к публикации</span>
                 )}
-                <Button variant="outline" size="sm" asChild className="ml-auto">
+                <ShareButton
+                  className="ml-auto"
+                  title={open.name}
+                  url={() => new URL(`/project/${projectId}/media/media-file/${open.id}`, window.location.origin).toString()}
+                />
+                <Button variant="outline" size="sm" asChild>
                   <a href={open.url} target="_blank" rel="noopener noreferrer" download={open.name}>
                     Скачать
                   </a>

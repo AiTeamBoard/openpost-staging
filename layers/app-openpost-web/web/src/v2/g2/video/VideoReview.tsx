@@ -4,6 +4,7 @@
  * open notes to the agent; its answers come back on the same notes.
  */
 import { setUrlModels, urlId } from "@/v2/url";
+import { shareUrl, videoReviewShareUrl } from "@/v2/share";
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Download, Info, Link2, Loader2, Maximize, Minimize, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -590,16 +591,16 @@ export function VideoReview({
   const revLabel = (r: GRevision) => `v${r.number} · ${author(r)} · ${formatAgo(r.createdAt, new Date())}${r.id === currentId ? " (текущая)" : ""}`;
 
   const copyLink = () => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("variant", String(variant.id));
-    url.searchParams.set("video", "1");
-    url.searchParams.set("t", time.toFixed(1));
-    if (feed) url.searchParams.set("feed", "1");
-    else url.searchParams.delete("feed");
-    void navigator.clipboard?.writeText(url.toString()).then(
-      () => toast.success(`Ссылка на ${formatTime(time)} скопирована`),
-      () => toast.error("Не удалось скопировать"),
-    );
+    const target = videoReviewShareUrl(window.location.origin, {
+      projectId,
+      publicationId: variant.publicationId,
+      variantId: variant.id,
+      revisionId: viewRev.id,
+      noteId: selectedId,
+      time,
+      feed,
+    });
+    void shareUrl(target, variant.publication?.name, `Ссылка на ${formatTime(time)} скопирована`);
   };
 
   return (

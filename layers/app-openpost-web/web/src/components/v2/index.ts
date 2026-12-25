@@ -11,3 +11,4 @@ export type { NetworkPreviewProps } from "./preview/networks";
 export * from "./approval/ApprovalBar";
 export * from "./history/RevisionDiff";
 export * from "./history/ReviewTimeline";
+export * from "./ShareButton";

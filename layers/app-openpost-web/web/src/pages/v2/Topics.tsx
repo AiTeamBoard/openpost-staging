@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/sonner";
+import { ShareButton } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { blankToNull, formatLabel, gql, readError, TOPIC_FIELDS, useGql, type TopicRow } from "@/v2/g1/api";
 import { ConfirmDialog, EmptyState, ErrorState, Field, FormatPicker, FormError, LoadingState } from "@/v2/g1/ui";
@@ -136,6 +137,13 @@ function TopicDialog({
           </Field>
           <FormError error={error} />
           <DialogFooter>
+            {topic && (
+              <ShareButton
+                className="mr-auto"
+                title={topic.name}
+                url={() => new URL(`/project/${projectId}/topics/topic/${topic.id}`, window.location.origin).toString()}
+              />
+            )}
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
               Отмена
             </Button>
