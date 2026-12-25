@@ -14,6 +14,7 @@ import { formatAgo, formatLongDateTime, shortId } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
 import { setUrlModels, setUrlParams, urlId } from "@/v2/url";
+import { ProjectQuestions } from "@/v2/g3/Questions";
 import { toPreviewMedia, type PreviewMode } from "@/v2/types";
 import type { V2ServerProps } from "@/v2/V2Page";
 import {
@@ -173,6 +174,8 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
       if (document.querySelector("[role=dialog]")) return;
+      // Enter and the arrows on an agent's question belong to the question, not to the queue.
+      if (t?.closest("[data-questions]")) return;
       const key = e.key.toLowerCase();
       const next = key === "arrowright" || key === "arrowdown" || key === "j" || key === "о";
       const prev = key === "arrowleft" || key === "arrowup" || key === "k" || key === "л";
@@ -245,6 +248,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
 
   return (
     <div className="space-y-4">
+      <ProjectQuestions projectId={projectId} />
       {filters}
       {rows.length === 0 ? (
         <EmptyState title={accountId || topicId ? "По этим фильтрам ничего не ждёт решения" : "Всё согласовано"}>

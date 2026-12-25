@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { formatAgo } from "@/v2/format";
 import { routes } from "@/v2/routes";
-import { errorText, gql } from "./api";
+import { errorText, gql, useGql } from "./api";
 
 export interface GTaskQuestion {
   id: string;
@@ -202,5 +202,38 @@ export function QuestionCard({
         )
       )}
     </div>
+  );
+}
+
+const OPEN_QUESTIONS = `query G3OpenQuestions($projectId: ID!) {
+  taskQuestions(projectId: $projectId) { ${QUESTION_FIELDS} task { id title projectId } } }`;
+
+/**
+ * The open questions of a project's agents, answered in place: a block of its own above a screen where the human
+ * decides. Nothing is drawn while there is nothing to answer. `data-questions` keeps the screen's hotkeys off it.
+ */
+export function ProjectQuestions({ projectId }: { projectId: string }) {
+  const state = useGql<{ taskQuestions: GTaskQuestion[] }>(OPEN_QUESTIONS, { projectId });
+  const list = state.data?.taskQuestions ?? [];
+  if (state.error && !state.data) {
+    return (
+      <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+        Не удалось загрузить вопросы агентов: {state.error}{" "}
+        <button type="button" className="underline" onClick={state.reload}>
+          Повторить
+        </button>
+      </p>
+    );
+  }
+  if (list.length === 0) return null;
+  return (
+    <section aria-label="Вопросы агентов" data-questions className="space-y-2">
+      <h2 className="text-sm font-semibold">
+        Вопросы агентов <span className="font-normal text-muted-foreground">{list.length}</span>
+      </h2>
+      {list.map((q) => (
+        <QuestionCard key={q.id} q={q} showTask onAnswered={state.reload} />
+      ))}
+    </section>
   );
 }

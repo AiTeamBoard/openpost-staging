@@ -194,6 +194,8 @@ export function ApprovalBar({
       if (e.ctrlKey || e.metaKey || e.altKey || dialog) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      // A on a ticked option of an agent's question must not approve the publication below it.
+      if (t?.closest("[data-questions]")) return;
       const key = e.key.toLowerCase();
       if ((key === "a" || key === "ф") && onApprove) {
         e.preventDefault();
