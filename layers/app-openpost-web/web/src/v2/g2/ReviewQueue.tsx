@@ -5,11 +5,10 @@
  */
 import { useLiveRefresh } from "@/lib/live";
 import * as React from "react";
-import { Bot, Clapperboard, ExternalLink, Eye, Loader2, PencilLine, User } from "lucide-react";
+import { Bot, ExternalLink, PencilLine, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { ApprovalBar, FormatBadge, MediaThumb, NetworkIcon, PostPreviewPanel, VideoEditsContext } from "@/components/v2";
-import { FORMAT_META } from "@/v2/formats";
 import { formatAgo, formatLongDateTime, shortId } from "@/v2/format";
 import { checkLimits, networkMeta, plainText } from "@/v2/networks";
 import { routes } from "@/v2/routes";
@@ -31,14 +30,11 @@ import {
   type GTopic,
   type GVariant,
   type GVariantFull, fetchPublication } from "./api";
-import { VideoReview } from "./video/VideoReview";
 import { G2Page, useReloadShell } from "./G2Page";
 import { OutdatedLink } from "./OutdatedLink";
-import { EmptyState, ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
+import { EmptyState, ErrorState, LoadingState, NativeSelect, networkOf, previewAccount, previewMediaList } from "./ui";
 
-type Panel = "video" | "post";
-
-/** The variant's current revision has a video → the queue shows the video review. */
+/** Does the current revision have a video? */
 function hasVideoNow(v: GVariant): boolean {
   return (v.currentRevision?.media ?? v.media).some((m) => m.kind === "video");
 }
@@ -72,12 +68,6 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   /** The version the link names: kept in the address and pointed out when it is no longer the current one. */
   const [linked] = React.useState(() => ({ variant: idParam(server.query.variant), revision: idParam(server.query.revision) }));
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
-  /** Video variants: timeline review (default) or the post preview. */
-  const [panel, setPanel] = React.useState<Panel>(server.query.panel === "post" ? "post" : "video");
-  const [userNames] = React.useState<Record<string, string>>(() => {
-    const id = Number(server.user.id);
-    return Number.isFinite(id) ? { [id]: server.user.name || server.user.email || "Вы" } : {};
-  });
   const listRef = React.useRef<HTMLOListElement>(null);
 
   const rows: Row[] = React.useMemo(() => (groups ?? []).flatMap((group) => group.variants.map((variant) => ({ variant, group }))), [groups]);
@@ -288,10 +278,7 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
                       now={server.now}
                       workerNames={workerNames}
                       onSelect={() => setSelectedId(v.id)}
-                      onEdits={() => {
-                        setSelectedId(v.id);
-                        setPanel("video");
-                      }}
+                      onEdits={() => window.location.assign(`${editorHref(projectId, v)}&video=1`)}
                       href={editorHref(projectId, v)}
                     />
                   ))}
@@ -311,10 +298,6 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
                 setMode={setMode}
                 position={`${index + 1} из ${rows.length}`}
                 decide={decide}
-                panel={panel}
-                setPanel={setPanel}
-                userNames={userNames}
-                workerNames={workerNames}
               />
             </div>
           )}
@@ -324,10 +307,8 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   );
 }
 
-/** Shorts, videos and video notes open on their video review (the post is the video). */
 function editorHref(projectId: string, v: GVariant): string {
-  const video = FORMAT_META[v.format]?.videoFirst && hasVideoNow(v);
-  return `${routes.publication(projectId, v.publicationId, v.id)}?from=review${video ? "&video=1" : ""}`;
+  return `${routes.publication(projectId, v.publicationId, v.id)}?from=review`;
 }
 
 function QueueRow({
@@ -447,10 +428,6 @@ function QuickReview({
   setMode,
   position,
   decide,
-  panel,
-  setPanel,
-  userNames,
-  workerNames,
 }: {
   /** The link names an older version than the one shown. */
   outdated: boolean;
@@ -460,10 +437,6 @@ function QuickReview({
   setMode: (m: PreviewMode) => void;
   position: string;
   decide: (fn: () => Promise<unknown>, success: string) => Promise<void>;
-  panel: Panel;
-  setPanel: (p: Panel) => void;
-  userNames: Record<string, string>;
-  workerNames: Record<string, string>;
 }) {
   const v = row.variant;
   const network = networkOf(v);
@@ -472,18 +445,14 @@ function QuickReview({
   const mediaById = Object.fromEntries([...(rev?.media ?? []), ...v.media].map((m) => [m.id, m]));
   const mediaIds = rev?.mediaIds ?? v.mediaIds;
   const withVideo = hasVideoNow(v);
-  const showVideo = withVideo && panel === "video";
-  const [focusMediaId, setFocusMediaId] = React.useState<string | null>(null);
 
-  // The video review needs the whole variant (revisions, notes): loaded here, refreshed live.
+  // Load notes for the preview and approval bar, and keep them current.
   const [full, setFull] = React.useState<GVariantFull | null>(null);
-  const [fullError, setFullError] = React.useState<string | null>(null);
   const loadFull = React.useCallback(async () => {
     try {
       setFull(await fetchVariantFull(v.id));
-      setFullError(null);
-    } catch (e) {
-      setFullError(errorMessage(e));
+    } catch {
+      setFull(null);
     }
   }, [v.id]);
   React.useEffect(() => {
@@ -491,27 +460,6 @@ function QuickReview({
   }, [withVideo, loadFull, v.currentRevisionId]);
   useLiveRefresh(() => void loadFull(), withVideo);
   const openNotes = (full?.videoNotes ?? []).filter((n) => n.status === "open").length;
-
-  const tabs = withVideo ? (
-    <Segmented<Panel>
-      label="Что показать"
-      value={panel}
-      onChange={setPanel}
-      items={[
-        {
-          value: "video",
-          label: (
-            <>
-              <Clapperboard className="h-3.5 w-3.5" aria-hidden />
-              Видео
-              {openNotes > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{openNotes}</span>}
-            </>
-          ),
-        },
-        { value: "post", label: <><Eye className="h-3.5 w-3.5" aria-hidden />{v.format === "post" ? "Пост" : "Предпросмотр"}</> },
-      ]}
-    />
-  ) : null;
 
   return (
     <section aria-label={`Предпросмотр: ${name}`} className="overflow-clip rounded-xl border bg-card">
@@ -526,37 +474,10 @@ function QuickReview({
         </a>
       </div>
       {outdated && <OutdatedLink href={routes.history(projectId, v.publicationId, v.id)} number={v.currentRevisionNumber} />}
-      {showVideo ? (
-        full ? (
-          <VideoReview
-            variant={full}
-            projectId={projectId}
-            network={network}
-            userNames={userNames}
-            workerNames={workerNames}
-            reload={loadFull}
-            header={tabs}
-            compact
-            readOnly
-            focusMediaId={focusMediaId}
-          />
-        ) : fullError ? (
-          <ErrorState message={fullError} onRetry={() => void loadFull()} />
-        ) : (
-          <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            Загружаем видео…
-          </div>
-        )
-      ) : (
       <div className="max-h-[calc(100vh-260px)] overflow-auto bg-muted/30 p-3">
-        {tabs && <div className="mb-3 flex justify-center">{tabs}</div>}
         <VideoEditsContext.Provider
           value={{
-            onEdits: (mediaId) => {
-              setFocusMediaId(mediaId ?? null);
-              setPanel("video");
-            },
+            onEdits: (mediaId) => window.location.assign(`${editorHref(projectId, v)}&video=1${mediaId ? `&media=${encodeURIComponent(mediaId)}` : ""}`),
             openCount: openNotes,
           }}
         >
@@ -573,11 +494,8 @@ function QuickReview({
         />
         </VideoEditsContext.Provider>
       </div>
-      )}
       <ApprovalBar
         key={`${v.id}-${v.currentRevisionId}`}
-        // Video review is tall: the decision stays at the bottom of the screen.
-        className={showVideo ? "sticky bottom-0 z-30 shadow-[0_-4px_12px_-8px_rgba(0,0,0,0.25)]" : undefined}
         variant={{
           id: v.id,
           status: v.status,

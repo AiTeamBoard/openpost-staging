@@ -42,6 +42,8 @@ export interface PlayerProps {
   onCommit: (key: string, props: VideoNoteProps) => void;
   /** Click on the empty picture (e.g. place a comment pin while drafting). */
   onPictureClick?: (x: number, y: number) => void;
+  /** Draw an area for a comment on the frame. */
+  onPictureArea?: (props: VideoNoteProps) => void;
   /** Share of the window height the picture may take. */
   maxHeightRatio?: number;
   /** Take the whole height of the parent instead (full screen). */
@@ -70,6 +72,7 @@ export function Player({
   onMove,
   onCommit,
   onPictureClick,
+  onPictureArea,
   maxHeightRatio = 0.6,
   fill = false,
   className,
@@ -79,6 +82,12 @@ export function Player({
   const [outerW, setOuterW] = React.useState(0);
   const [natural, setNatural] = React.useState<{ w: number; h: number } | null>(null);
   const [maxH, setMaxH] = React.useState(600);
+  const [drawing, setDrawing] = React.useState<{ start: { x: number; y: number }; end: { x: number; y: number } } | null>(null);
+  const drawingRef = React.useRef<typeof drawing>(null);
+  const point = (e: React.PointerEvent<HTMLVideoElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: clamp((e.clientX - r.left) / r.width * 100, 0, 100), y: clamp((e.clientY - r.top) / r.height * 100, 0, 100) };
+  };
 
   React.useEffect(() => {
     const el = outerRef.current;
@@ -132,8 +141,33 @@ export function Player({
               const v = e.currentTarget;
               if (v.videoWidth && v.videoHeight) setNatural({ w: v.videoWidth, h: v.videoHeight });
             }}
+            style={onPictureArea ? { cursor: "crosshair", touchAction: "none" } : undefined}
+            onPointerDown={(e) => {
+              if (!onPictureArea || e.button !== 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const p = point(e);
+              drawingRef.current = { start: p, end: p };
+              setDrawing(drawingRef.current);
+            }}
+            onPointerMove={(e) => {
+              if (!drawingRef.current) return;
+              drawingRef.current = { ...drawingRef.current, end: point(e) };
+              setDrawing(drawingRef.current);
+            }}
+            onPointerUp={(e) => {
+              const d = drawingRef.current;
+              if (!d || !onPictureArea) return;
+              const end = point(e);
+              drawingRef.current = null;
+              setDrawing(null);
+              const w = Math.abs(end.x - d.start.x), h = Math.abs(end.y - d.start.y);
+              onPictureArea(w > 2 && h > 2
+                ? { x: round((d.start.x + end.x) / 2), y: round((d.start.y + end.y) / 2), w: round(w), h: round(h) }
+                : { x: round(end.x), y: round(end.y), w: undefined, h: undefined });
+            }}
+            onPointerCancel={() => { drawingRef.current = null; setDrawing(null); }}
             onClick={(e) => {
-              if (!onPictureClick) return;
+              if (onPictureArea || !onPictureClick) return;
               const r = e.currentTarget.getBoundingClientRect();
               onPictureClick(((e.clientX - r.left) / r.width) * 100, ((e.clientY - r.top) / r.height) * 100);
             }}
@@ -171,6 +205,7 @@ export function Player({
               )}
             </>
           )}
+          {drawing && <div aria-hidden className="pointer-events-none absolute border-2 border-dashed border-violet-300 bg-violet-400/20" style={{ left: `${Math.min(drawing.start.x, drawing.end.x)}%`, top: `${Math.min(drawing.start.y, drawing.end.y)}%`, width: `${Math.abs(drawing.end.x - drawing.start.x)}%`, height: `${Math.abs(drawing.end.y - drawing.start.y)}%` }} />}
           {overlays.map((o) => (
             <OverlayBox
               key={o.key}
@@ -260,6 +295,9 @@ function OverlayBox({
   if (o.kind === "comment" || o.kind === "chunk") {
     // A pin at the spot the comment (or the chunk) is about.
     if (p.x == null || p.y == null) return null;
+    if (o.kind === "comment" && p.w != null && p.h != null) {
+      return <div role="button" tabIndex={0} aria-label="Область замечания" onPointerDown={(e) => startDrag(e, "move")} onKeyDown={nudge} className={cn("absolute border-2 border-violet-300 bg-violet-400/20", o.selected && "ring-2 ring-violet-300", o.ghost && "opacity-40", o.editable && "cursor-move")} style={{ left: `${x - p.w / 2}%`, top: `${y - p.h / 2}%`, width: `${p.w}%`, height: `${p.h}%` }} />;
+    }
     return (
       <div
         role="button"

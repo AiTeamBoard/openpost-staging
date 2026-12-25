@@ -492,7 +492,7 @@ function VariantWorkspace({
   act,
 }: WorkspaceProps) {
   const withVideo = hasVideo(variant);
-  const [focusMediaId, setFocusMediaId] = React.useState<string | null>(null);
+  const [focusMediaId, setFocusMediaId] = React.useState<string | null>(() => typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("media"));
   const withImages = hasImages(variant);
   const openNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open").length;
   const openVideoNotes = (variant.videoNotes ?? []).filter((n) => n.status === "open" && n.mediaKind !== "image").length;
