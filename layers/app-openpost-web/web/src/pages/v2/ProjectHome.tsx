@@ -251,18 +251,20 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
             ) : (
               <ul className="space-y-1.5 text-sm">
                 {accounts.map((a) => (
-                  <li key={a.id} className="flex items-center gap-2">
-                    <NetworkIcon network={a.socialNetwork} size="sm" decorative />
-                    <span className={cn("min-w-0 flex-1 truncate", a.isActive === false && "text-muted-foreground")}>{a.name}</span>
-                    {a.failedCount ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-red-700 dark:text-red-300">
-                        <AlertTriangle className="h-3 w-3" aria-hidden /> ошибка
-                      </span>
-                    ) : a.lastPublishedAt ? (
-                      <span className="text-xs text-muted-foreground">опубл. {formatAgo(a.lastPublishedAt, now)}</span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">{a.category === "listing" ? "карточка" : "ещё не было"}</span>
-                    )}
+                  <li key={a.id}>
+                    <a href={routes.account(projectId, a.id)} className="flex items-center gap-2 hover:underline">
+                      <NetworkIcon network={a.socialNetwork} size="sm" decorative />
+                      <span className={cn("min-w-0 flex-1 truncate", a.isActive === false && "text-muted-foreground")}>{a.name}</span>
+                      {a.failedCount ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-red-700 dark:text-red-300">
+                          <AlertTriangle className="h-3 w-3" aria-hidden /> ошибка
+                        </span>
+                      ) : a.lastPublishedAt ? (
+                        <span className="text-xs text-muted-foreground">опубл. {formatAgo(a.lastPublishedAt, now)}</span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">{a.category === "listing" ? "карточка" : "ещё не было"}</span>
+                      )}
+                    </a>
                   </li>
                 ))}
               </ul>
