@@ -1,5 +1,8 @@
 import { isId } from "../../models/ids.js";
 import { Op, literal, type Transaction, type WhereOptions } from "sequelize";
+import { buildAdaptPlan, carryBrief, selectedItems } from "../adaptPlan.js";
+import { findPostType, postFormatPlan, type PostFormatPlan } from "../postTypes.js";
+import { PostTypeModel } from "../../models/PostType.js";
 import { AccountModel } from "../../models/Account.js";
 import { AudienceModel } from "../../models/Audience.js";
 import { audienceSnapshot } from "../audiences.js";
@@ -665,6 +668,14 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     return given ?? chosen;
   }
 
+  async function assertUnusedFormat(t: Transaction, publicationId: string, accountId: string, format: VariantFormat) {
+    const existing = await PostVariantModel.findOne({
+      where: { publicationId, accountId, format, status: { [Op.ne]: "cancelled" } },
+      transaction: t,
+    });
+    if (existing) throw new WorkflowError("CONFLICT", "This publication already has this format for the account", { variantId: idOf(existing.id) });
+  }
+
   // ---- prototype ----
 
   /** The publication's prototype tasks (cancelled ones no longer count) and the tasks made after them. */
@@ -684,16 +695,20 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const prototype = prototypeOf(task.payload);
       return prototype ? [{ task, prototype }] : [];
     });
-    return { origins, next: tasks.filter((task) => jsonObject(task.payload).prototypeVariantId != null) };
+    return { tasks, origins, next: tasks.filter((task) => jsonObject(task.payload).prototypeVariantId != null) };
   }
 
-  async function prototypeState(publicationId: string, t?: Transaction) {
-    const { origins, next } = await prototypeTasks(publicationId, t);
+  type GenerationTasks = Awaited<ReturnType<typeof prototypeTasks>>;
+
+  async function prototypeState(publicationId: string, t?: Transaction, generation?: GenerationTasks) {
+    const { origins, next } = generation ?? await prototypeTasks(publicationId, t);
     if (!origins.length) return null;
-    const variants = await PostVariantModel.findAll({ where: { publicationId, status: { [Op.ne]: "cancelled" } }, transaction: t });
+    const variants = await PostVariantModel.findAll({ where: { publicationId, status: { [Op.ne]: "cancelled" } }, order: [["id", "ASC"]], transaction: t });
     const { accountId } = origins[0].prototype;
-    const variant = variants.find((v) => idOrNull(v.accountId) === accountId) ?? null;
-    const made = new Set(variants.map((v) => idOrNull(v.accountId)));
+    const primary = variantFormatsOf(jsonObject(origins[0].task.payload).variantFormats);
+    const made = new Set(variants.filter((v) => !primary[String(v.accountId)] || normalizeFormat(v.format) === primary[String(v.accountId)]).map((v) => idOrNull(v.accountId)));
+    const candidates = variants.filter((v) => idOrNull(v.accountId) === accountId);
+    const variant = candidates.find((v) => normalizeFormat(v.format) === primary[accountId]) ?? candidates[0] ?? null;
     const queued = new Set(next.filter((task) => OPEN_TASK.includes(task.status)).flatMap((task) => jsonArray(task.accountIds).map(String)));
     const rest = [...new Set(origins.flatMap((o) => o.prototype.restAccountIds))].filter((id) => !made.has(id));
     return {
@@ -706,6 +721,55 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         queuedAccountIds: rest.filter((id) => queued.has(id)),
       },
     };
+  }
+
+  async function formatPlanState(publication: PublicationModel, t?: Transaction, generation?: GenerationTasks) {
+    const publicationId = idOf(publication.id);
+    const projectId = idOf(publication.projectId);
+    const { tasks, origins, next } = generation ?? await prototypeTasks(publicationId, t);
+    const origin = tasks.find((item) => postTypeOf(jsonObject(item.payload).postType));
+    if (!publication.formatPlan && !origin) return null;
+    const payload = jsonObject(origin?.payload);
+    const variants = await PostVariantModel.findAll({
+      where: { publicationId, status: { [Op.ne]: "cancelled" } },
+      order: [["id", "ASC"]],
+      transaction: t,
+    });
+    let plan = publication.formatPlan ?? (payload.formatPlan as PostFormatPlan | undefined);
+    if (!plan && origin) {
+      // Publications started before type formats were saved still have the plan's run targets.
+      const type = postTypeOf(payload.postType)!;
+      const typeRow = await PostTypeModel.findOne({ where: { id: type.id, projectId }, transaction: t });
+      const ids = [...new Set([
+        ...jsonArray(origin.accountIds).map(String),
+        ...jsonArray(jsonObject(payload.plan).accountIds).map(String),
+        ...origins.flatMap((item) => item.prototype.restAccountIds),
+      ])];
+      const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: ids } }, transaction: t });
+      const existing = Object.fromEntries(variants.map((variant) => [String(variant.accountId), normalizeFormat(variant.format)]));
+      plan = postFormatPlan(typeRow ?? type, accounts, { ...existing, ...variantFormatsOf(payload.variantFormats) });
+    }
+    if (!plan) return null;
+
+    const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: Object.keys(plan.formats) }, isActive: true }, transaction: t });
+    const byId = new Map(accounts.map((account) => [idOf(account.id), account]));
+    const targets = Object.entries(plan.formats).flatMap(([accountId, formats]) => {
+      const account = byId.get(accountId);
+      if (!account) return [];
+      const allowed = formatsOf(account.socialNetwork);
+      return formats.filter((format) => allowed.includes(format)).map((format) => ({ accountId, format }));
+    });
+    const queued = next.filter((task) => OPEN_TASK.includes(task.status));
+    const missing = targets.filter(({ accountId, format }) =>
+      !variants.some((v) => idOrNull(v.accountId) === accountId && normalizeFormat(v.format) === format) &&
+      !queued.some((task) => {
+        if (!jsonArray(task.accountIds).map(String).includes(accountId)) return false;
+        const assigned = variantFormatsOf(jsonObject(task.payload).variantFormats)[accountId];
+        return !assigned || assigned === format;
+      }),
+    );
+    const canFill = variants.some((v) => v.status !== "rejected" && v.approvedRevisionId != null);
+    return { name: plan.name, targets, missing, canFill, byId };
   }
 
   /**
@@ -1410,9 +1474,22 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         const chosenFormats = await variantFormatsInput(input.variantFormats, accountIds);
         if (Object.keys(chosenFormats).length) payload.variantFormats = chosenFormats;
       }
+      delete payload.formatPlan;
+      const postType = postTypeOf(payload.postType);
+      if (postType && input.type === "generate" && input.variantId == null && publicationId == null) {
+        const type = await findPostType(projectId, postType.id);
+        const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: accountIds } } });
+        const plan = postFormatPlan(type, accounts, variantFormatsOf(payload.variantFormats));
+        payload.formatPlan = plan;
+        payload.variantFormats = Object.fromEntries(Object.entries(plan.formats).map(([id, formats]) => [id, formats[0]]));
+      }
       // New posts for several platforms start with one of them (services/prototype.ts).
       let taskAccountIds = accountIds;
       const chosen = input.prototypeAccountId == null ? null : String(input.prototypeAccountId);
+      if (input.selection && chosen && payload.formatPlan) {
+        // An ideas run always starts from a plain Telegram post, even if the type adds other formats.
+        payload.variantFormats = { ...variantFormatsOf(payload.variantFormats), [chosen]: "post" };
+      }
       const field = "prototypeAccountId";
       if (chosen != null) {
         if (input.type !== "generate" || input.variantId != null) throw validation("A prototype is for new posts only", { field });
@@ -1891,6 +1968,13 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         selection ? ("post" as const) : chosenFormat(actor, taskPayload, String(v.accountId), v.format),
       );
       const submit = input.submit !== false;
+      let formatPlan: PostFormatPlan | null = null;
+      if (input.postTypeId != null) {
+        const type = await findPostType(projectId, input.postTypeId);
+        const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: accountIds } } });
+        formatPlan = postFormatPlan(type, accounts, Object.fromEntries(accountIds.map((id, index) => [id, formats[index]])));
+        for (const [index, id] of accountIds.entries()) formats[index] ??= formatPlan.formats[id][0];
+      }
 
       const publication = await runTx(async (t) => {
         if (selection && actor.type === "agent") {
@@ -1911,6 +1995,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             name,
             rubricId: input.topicId ?? null,
             scheduledAt: input.scheduledAt ?? null,
+            formatPlan,
             planId: origin?.planId ?? null,
             originTaskId: origin?.id ?? null,
           },
@@ -1945,8 +2030,65 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Publication");
         throw e;
       }
-      const found = await prototypeState(idOf(publication.id));
-      return { ...(await publicationDTO(publication)), prototype: found?.state ?? null };
+      const generation = await prototypeTasks(idOf(publication.id));
+      const found = await prototypeState(idOf(publication.id), undefined, generation);
+      const plan = await formatPlanState(publication, undefined, generation);
+      const formatPlan = plan && { name: plan.name, targets: plan.targets, missing: plan.missing, canFill: plan.canFill };
+      return { ...(await publicationDTO(publication)), prototype: found?.state ?? null, formatPlan };
+    },
+
+    async fillPublicationFormats(actor, publicationId) {
+      assertHuman(actor);
+      const publication = await PublicationModel.findByPk(publicationId);
+      if (!publication) throw notFound("Publication");
+      const projectId = idOf(publication.projectId);
+      await assertProject(actor, projectId);
+      return runTx(async (t) => {
+        const row = await PublicationModel.findByPk(publicationId, { transaction: t, lock: t.LOCK.UPDATE });
+        if (!row) throw notFound("Publication");
+        const plan = await formatPlanState(row, t);
+        if (!plan) throw validation("This publication has no post type");
+        if (!plan.canFill) throw new WorkflowError("CONFLICT", "Approve a variant before filling the remaining formats");
+
+        for (const target of plan.missing) {
+          const account = plan.byId.get(target.accountId)!;
+          const human = normalizePublishMode(account.publishMode) === "human";
+          const adaptation = await buildAdaptPlan({ publicationId, ...target, approvedOnly: true }, t);
+          if (!adaptation.source) throw new WorkflowError("CONFLICT", "No approved source variant");
+          const source = await PostVariantModel.findByPk(adaptation.source.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+          const revision = source?.approvedRevisionId && await VariantRevisionModel.findByPk(source.approvedRevisionId, { transaction: t });
+          if (!source || !revision || ["cancelled", "rejected"].includes(source.status)) throw new WorkflowError("CONFLICT", "The source approval has changed");
+
+          const variant = await createVariantWithRevision(t, actor, row, target.accountId, {
+            content: human ? "" : revision.content,
+            title: human ? null : revision.title,
+            mediaIds: human ? [] : jsonArray(revision.mediaIds).map(String),
+          }, { submit: false, format: target.format });
+          if (human) continue;
+
+          const picked = selectedItems(adaptation);
+          const chunks = picked.filter((item) => item.chunkId != null);
+          const label = formatLabel(account.socialNetwork, target.format);
+          const instructions = [
+            `Адаптируй согласованный вариант «${adaptation.source.name}» для площадки «${account.name}», формат «${label}». Сохрани замысел и подготовь текст и медиа под требования формата.`,
+            adaptation.language && `Язык площадки: ${adaptation.language}.`,
+            carryBrief(adaptation, picked),
+          ].filter(Boolean).join("\n\n");
+          await insertTask(t, actor, {
+            projectId, type: "revise", publicationId, variantId: idOf(variant.id), accountIds: [target.accountId],
+            title: `Адаптация: ${row.name} — ${account.name} · ${label}`,
+            instructions,
+            payload: {
+              adaptFromVariantId: adaptation.source.variantId,
+              adaptFromRevisionId: idOf(revision.id),
+              variantFormats: { [target.accountId]: target.format },
+              chunkIds: chunks.map((item) => item.chunkId),
+              chunkNotes: Object.fromEntries(chunks.filter((item) => item.note).map((item) => [item.chunkId!, item.note])),
+            },
+          });
+        }
+        return plan.missing.length;
+      });
     },
 
     async continuePrototype(actor, publicationId, accountIds) {
@@ -2000,11 +2142,6 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       await assertMedia(pubDto.projectId, normalizeRevision(revision).mediaIds);
       const variant = await runTx(async (t) => {
         const publication = (await PublicationModel.findByPk(publicationId, { transaction: t, lock: t.LOCK.UPDATE }))!;
-        const existing = await PostVariantModel.findOne({
-          where: { publicationId, accountId, status: { [Op.ne]: "cancelled" } },
-          transaction: t,
-        });
-        if (existing) throw new WorkflowError("CONFLICT", "This publication already has a variant for the account", { variantId: idOf(existing.id) });
         await assertAgentMayAdd(actor, idOf(publication.id), String(accountId), t);
         const tasks = await AgentTaskModel.findAll({
           where: { publicationId, type: "generate", status: { [Op.ne]: "cancelled" } },
@@ -2012,9 +2149,12 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           transaction: t,
         });
         const payload = tasks.find((task) => jsonArray(task.accountIds).map(String).includes(String(accountId)))?.payload;
+        const account = await AccountModel.findByPk(accountId, { attributes: ["socialNetwork"], transaction: t });
+        const format = formatFor(account?.socialNetwork ?? "other", chosenFormat(actor, payload ?? {}, String(accountId), opts.format));
+        await assertUnusedFormat(t, publicationId, accountId, format);
         return createVariantWithRevision(t, actor, publication, String(accountId), revision, {
           submit: opts.submit !== false,
-          format: chosenFormat(actor, payload ?? {}, String(accountId), opts.format),
+          format,
         });
       });
       return variantDTO(variant);
@@ -2179,7 +2319,9 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
 
     async setVariantFormat(actor, variantId, format) {
       assertActor(actor);
+      const { publication } = await loadVariant(actor, variantId);
       const variant = await runTx(async (t) => {
+        await PublicationModel.findByPk(publication.id, { transaction: t, lock: t.LOCK.UPDATE });
         const { variant } = await loadVariant(actor, variantId, t);
         await assertAgentMayWrite(actor, [idOrNull(variant.accountId)], t);
         const account = variant.accountId == null ? null : await AccountModel.findByPk(variant.accountId, { attributes: ["socialNetwork"], transaction: t });
@@ -2192,6 +2334,9 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             variantId: idOf(variant.id),
             status: variant.status,
           });
+        }
+        if (variant.accountId != null) {
+          await assertUnusedFormat(t, idOf(publication.id), idOf(variant.accountId), next);
         }
         variant.format = next;
         await variant.save({ transaction: t });

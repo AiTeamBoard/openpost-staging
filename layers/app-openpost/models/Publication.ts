@@ -13,6 +13,7 @@ import {
 } from "sequelize-typescript";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
+import type { PostFormatPlan } from "../services/postTypes.js";
 import { RubricModel } from "./Rubric.js";
 
 @AdminizerModel({
@@ -57,6 +58,9 @@ export class PublicationModel extends Model {
   /** The `generate` task that made it; one run may make several posts. */
   @Column({ type: DataType.UUID, allowNull: true, field: "origin_task_id" })
   declare originTaskId: string | null;
+
+  @Column({ type: DataType.JSON, allowNull: true, field: "format_plan" })
+  declare formatPlan: PostFormatPlan | null;
 
   @BelongsTo(() => ProjectModel, { foreignKey: "projectId", as: "project" })
   declare project?: ProjectModel;

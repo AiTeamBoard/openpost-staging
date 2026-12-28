@@ -32,6 +32,7 @@ import {
   type TaskRow,
   type TopicRow,
 } from "./api";
+import { formatLabel } from "@/v2/formats";
 import { ChannelFormats, channelFormats, type FormatPicks } from "@/v2/channelFormats";
 import { PlatformChooser, PrototypeSelect, prototypeInput, defaultPostType, typeAccountIds, usePlatformChoices, type ChoiceAccount, type PostTypeRow } from "@/v2/postTypes";
 import { AccountMultiSelect, ConfirmDialog, EmptyState, ErrorState, Field, FormatPicker, FormError, LoadingState } from "./ui";
@@ -104,7 +105,10 @@ function draftFrom(plan: PlanRow | null): PlanDraft {
     // A new plan has no topic yet: nothing is marked until one is chosen.
     formats: plan?.formats ?? [],
     // A saved plan keeps exactly what was marked.
-    formatPicks: plan ? Object.fromEntries(plan.accounts.map((a) => [a.id, (plan.variantFormats[a.id] as FormatPicks[number]) ?? null])) : {},
+    formatPicks: plan ? {
+      ...Object.fromEntries(plan.postTypeId == null ? plan.accounts.map((a) => [a.id, null]) : []),
+      ...plan.variantFormats as FormatPicks,
+    } : {},
   };
 }
 
@@ -340,14 +344,19 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       : ideaNumbersError(draft.ideas, draft.picks)
     : null;
 
+  const postType = choices.postTypes.find((type) => type.id === draft.postTypeId);
+  const requirePostType = !plan || plan.postTypeId != null;
   const valid =
     !ideasError &&
+    (!requirePostType || !!postType) &&
     draft.name.trim() &&
     draft.brief.trim() &&
     (draft.mode === "custom" ? draft.cron.trim() : /^\d{1,2}:\d{2}$/.test(draft.time)) &&
     (draft.mode !== "weekly" || draft.weekdays.length > 0);
 
   const topicFormats = topics.find((t) => t.id === draft.topicId)?.formats ?? [];
+  const typeFormats = postType?.variantFormats ?? {};
+  const firstFormats = channelFormats(choices.accounts, draft.accountIds, topicFormats, draft.formatPicks, typeFormats);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -369,7 +378,9 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       prototypeAccountId: prototypeInput(draft.prototypeAccountId, draft.accountIds, choices.accounts),
       chunkIds: draft.chunkIds,
       formats: draft.formats,
-      variantFormats: channelFormats(choices.accounts, draft.accountIds, topicFormats, draft.formatPicks),
+      variantFormats: Object.fromEntries(Object.entries(firstFormats).filter(([id]) =>
+        draft.formatPicks[id] != null || !typeFormats[id]?.length,
+      )),
       ...(schedule ? { schedule } : { cron: draft.cron.trim() }),
     };
     try {
@@ -562,10 +573,12 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                   aria-invalid={badField === "brief" || undefined}
                 />
               </Field>
-              <Field label="Площадки">
+              <Field label="Тип поста и площадки">
                 <div className={cn(badField === "accountIds" && "rounded-md ring-1 ring-red-500")}>
                   {choices.loading ? (
-                    <AccountMultiSelect groups={groups} value={draft.accountIds} onChange={(v) => set("accountIds", v)} />
+                    requirePostType
+                      ? <p className="text-sm text-muted-foreground">Загружаем типы постов…</p>
+                      : <AccountMultiSelect groups={groups} value={draft.accountIds} onChange={(v) => set("accountIds", v)} />
                   ) : (
                     <PlatformChooser
                       projectId={projectId}
@@ -575,13 +588,13 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                       value={draft.accountIds}
                       onChange={(next) => setDraft((d) => ({ ...d, postTypeId: next.postTypeId, accountIds: next.accountIds }))}
                       typeOnly
+                      requirePostType={requirePostType}
                       includeInactive
                     />
                   )}
                   {draft.postTypeId != null && (
                     <p className="mt-1.5 text-xs text-muted-foreground">
-                      План следует типу поста: площадки, добавленные в тип позже, тоже получат посты. Чтобы выбрать площадки вне типа — «Свой
-                      набор».
+                      Площадки, добавленные в тип позже, будут доступны при следующих запусках плана.
                     </p>
                   )}
                   <div className="mt-2">
@@ -594,13 +607,21 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                   </div>
                 </div>
               </Field>
-              <Field label="Формат по каналам">
+              <Field label={postType ? "Первый формат по площадкам" : "Формат по каналам"}>
                 <ChannelFormats
                   accounts={choices.accounts}
                   selected={draft.accountIds}
-                  value={channelFormats(choices.accounts, draft.accountIds, topicFormats, draft.formatPicks)}
+                  value={firstFormats}
+                  hint={postType ? "Остальные форматы можно заполнить в публикации после согласования." : undefined}
                   onPick={(id, format) => setDraft((d) => ({ ...d, formatPicks: { ...d.formatPicks, [id]: format } }))}
                 />
+                {choices.accounts.filter((account) => draft.accountIds.includes(account.id)).map((account) => {
+                  const additional = (typeFormats[account.id] ?? []).filter((format) => format !== firstFormats[account.id]);
+                  if (!additional.length) return null;
+                  return <p key={account.id} className="text-xs text-muted-foreground">
+                    {account.name} · ещё {additional.map((format) => formatLabel(account.socialNetwork, format)).join(", ")}
+                  </p>;
+                })}
               </Field>
               <Field label="Чанки" hint="Заготовки проекта для каждого запуска: логотипы, ссылки, шаблоны, промпты. Чанки с привязками подключаются сами.">
                 <ChunkPicker

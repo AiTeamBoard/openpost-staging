@@ -262,7 +262,7 @@ export const contentTools: IMcpTool[] = [
     group: GROUP,
     description:
       "Add a variant for another account (platform) to an existing publication, starting at revision #1 " +
-      "(e.g. a generate task with `publicationId` set). One live variant per account: CONFLICT if it exists — then use " +
+      "(e.g. a generate task with `publicationId` set). One live variant per account and format: CONFLICT if it exists — then use " +
       "`variants.upsert` on that variant instead.",
     inputSchema: {
       type: "object",

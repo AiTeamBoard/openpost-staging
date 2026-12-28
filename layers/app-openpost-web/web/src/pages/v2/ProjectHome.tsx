@@ -438,7 +438,7 @@ function QuickTask({
           prototypeAccountId: prototypeInput(prototypeId, accountIds, accounts),
           topicId: topic ? topic.id : null,
           formats: topic?.formats.length ? topic.formats : null,
-          variantFormats: channelFormats(accounts, accountIds, topic?.formats ?? [], {}),
+          variantFormats: channelFormats(accounts, accountIds, topic?.formats ?? [], {}, postTypes.find((type) => type.id === postTypeId)?.variantFormats),
         },
       });
       navigate(routes.task(projectId, r.createTask.id));

@@ -260,6 +260,17 @@ export interface PublicationDTO {
   variants: VariantDTO[];
   /** Set by getPublication when the publication started from a prototype. */
   prototype?: PrototypeState | null;
+  formatPlan?: {
+    name: string;
+    targets: PublicationFormatTarget[];
+    missing: PublicationFormatTarget[];
+    canFill: boolean;
+  } | null;
+}
+
+export interface PublicationFormatTarget {
+  accountId: string;
+  format: VariantFormat;
 }
 
 export interface PrototypeState {
@@ -457,6 +468,7 @@ export interface CreatePublicationInput {
   name: string;
   topicId?: string | null;
   scheduledAt?: Date | null;
+  postTypeId?: string | null;
   /** The generate task this answers (closed by completeTask, not here). */
   taskId?: string | null;
   /** One variant per platform, each starting with revision #1. */
@@ -584,7 +596,7 @@ export interface WorkflowService {
   // content
   createPublication(actor: Actor, input: CreatePublicationInput): Promise<PublicationDTO>;
   getPublication(actor: Actor, publicationId: string): Promise<PublicationDTO>;
-  /** Adds variant for another platform to an existing publication. */
+  fillPublicationFormats(actor: Actor, publicationId: string): Promise<number>;
   /** After the prototype is approved: a task for some of the waiting platforms. */
   continuePrototype(actor: Actor, publicationId: string, accountIds: string[]): Promise<TaskDTO>;
   addVariant(

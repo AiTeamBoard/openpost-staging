@@ -336,6 +336,7 @@ type PostType {
   "What kind of post this is; passed to the agent."
   description: String
   accountIds: [ID!]!
+  variantFormats: JSON!
   "The type's accounts in its order (deleted accounts dropped)."
   accounts: [Account!]!
   "Preselected in new publications and tasks (one per project)."
@@ -348,6 +349,7 @@ input PostTypeInput {
   name: String
   description: String
   accountIds: [ID!]
+  variantFormats: JSON
   isDefault: Boolean
 }
 
@@ -879,6 +881,19 @@ type Publication {
   variants: [Variant!]!
   "Only from publication(id): set when it started from a prototype."
   prototype: PublicationPrototype
+  formatPlan: PublicationFormatPlan
+}
+
+type PublicationFormatPlan {
+  name: String!
+  targets: [PublicationFormatTarget!]!
+  missing: [PublicationFormatTarget!]!
+  canFill: Boolean!
+}
+
+type PublicationFormatTarget {
+  accountId: ID!
+  format: String!
 }
 
 type PublicationPrototype {
@@ -932,6 +947,7 @@ input CreatePublicationInput {
   projectId: ID!
   name: String!
   topicId: ID
+  postTypeId: ID
   scheduledAt: String
   submit: Boolean
   variants: [PublicationVariantInput!]!
@@ -1364,6 +1380,7 @@ extend type Mutation {
   saveVariantRevision(variantId: ID!, content: String!, title: String, mediaIds: [ID!], note: String, approve: Boolean): SaveRevisionResult!
   addVariantComment(variantId: ID!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
+  fillPublicationFormats(publicationId: ID!): Int!
   addVariant(publicationId: ID!, accountId: ID!, content: String!, title: String, mediaIds: [ID!], submit: Boolean, format: String): Variant!
   "Add a platform from the closest approved variant and give the agent the rework: language, frame, note, and the edits and chunks left on (exclude turns off, include turns on by key)."
   adaptVariant(publicationId: ID!, accountId: ID!, format: String, variantId: ID, translate: Boolean, frame: String, convert: String, note: String, include: [String!], exclude: [String!]): AdaptResult!

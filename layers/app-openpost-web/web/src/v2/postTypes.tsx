@@ -22,6 +22,7 @@ import { routes } from "@/v2/routes";
 import { ACCOUNT_CATEGORIES, type AccountCategory } from "@/v2/types";
 import { audienceLabel } from "@/v2/audiences";
 import { blankToNull, errorText, gql, readError, useGql } from "@/v2/g1/api";
+import { formatLabel, formatsOfNetwork, type VariantFormat } from "@/v2/formats";
 import { ConfirmDialog, Field, FormError } from "@/v2/g1/ui";
 
 // ---- data --------------------------------------------------------------------------------
@@ -32,10 +33,11 @@ export interface PostTypeRow {
   name: string;
   description: string | null;
   accountIds: string[];
+  variantFormats: Record<string, VariantFormat[]>;
   isDefault: boolean;
 }
 
-export const POST_TYPE_FIELDS = `id projectId name description accountIds isDefault`;
+export const POST_TYPE_FIELDS = `id projectId name description accountIds variantFormats isDefault`;
 
 /** The minimum a platform chip needs (GAccount, AccountRow and friends all fit). */
 export interface ChoiceAccount {
@@ -259,6 +261,7 @@ export interface PlatformChooserProps {
   onChange: (next: { postTypeId: string | null; accountIds: string[] }) => void;
   /** Content plans follow the type: only its own platforms can be switched off, no extra ones. */
   typeOnly?: boolean;
+  requirePostType?: boolean;
   /** Offer switched-off platforms too (plans may list them; they are skipped while off). */
   includeInactive?: boolean;
   compact?: boolean;
@@ -277,6 +280,7 @@ export function PlatformChooser({
   value,
   onChange,
   typeOnly,
+  requirePostType,
   includeInactive,
   compact,
 }: PlatformChooserProps) {
@@ -342,18 +346,20 @@ export function PlatformChooser({
             </button>
           );
         })}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={postTypeId == null}
-          onClick={() => pickType(null)}
-          className={cn(
-            "inline-flex h-8 items-center rounded-md border border-dashed px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            postTypeId == null ? "border-primary bg-primary/5 font-medium" : "text-muted-foreground hover:bg-accent",
-          )}
-        >
-          Свой набор
-        </button>
+        {!requirePostType && (
+          <button
+            type="button"
+            role="radio"
+            aria-checked={postTypeId == null}
+            onClick={() => pickType(null)}
+            className={cn(
+              "inline-flex h-8 items-center rounded-md border border-dashed px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              postTypeId == null ? "border-primary bg-primary/5 font-medium" : "text-muted-foreground hover:bg-accent",
+            )}
+          >
+            Свой набор
+          </button>
+        )}
         <a href={routes.accounts(projectId)} className="ml-1 text-xs text-muted-foreground underline-offset-2 hover:underline">
           {postTypes.length ? "Настроить типы" : "Создать тип поста, чтобы не выбирать площадки каждый раз"}
         </a>
@@ -403,6 +409,8 @@ export function PlatformChooser({
             </div>
           )}
         </div>
+      ) : requirePostType ? (
+        postTypes.length > 0 && <p className="text-sm text-muted-foreground">Выберите тип поста для контент-плана.</p>
       ) : (
         <GroupedChips accounts={accounts} value={value} onToggle={toggle} />
       )}
@@ -416,13 +424,14 @@ interface Draft {
   name: string;
   description: string;
   accountIds: string[];
+  variantFormats: Record<string, VariantFormat[]>;
   isDefault: boolean;
 }
 
 function draftOf(t: PostTypeRow | null): Draft {
   return t
-    ? { name: t.name, description: t.description ?? "", accountIds: t.accountIds, isDefault: t.isDefault }
-    : { name: "", description: "", accountIds: [], isDefault: false };
+    ? { name: t.name, description: t.description ?? "", accountIds: t.accountIds, variantFormats: t.variantFormats, isDefault: t.isDefault }
+    : { name: "", description: "", accountIds: [], variantFormats: {}, isDefault: false };
 }
 
 function PostTypeDialog({
@@ -467,6 +476,7 @@ function PostTypeDialog({
       name: draft.name.trim(),
       description: blankToNull(draft.description),
       accountIds: draft.accountIds,
+      variantFormats: Object.fromEntries(Object.entries(draft.variantFormats).filter(([id]) => draft.accountIds.includes(id))),
       isDefault: draft.isDefault,
     };
     try {
@@ -498,8 +508,7 @@ function PostTypeDialog({
           <DialogHeader>
             <DialogTitle>{postType ? "Тип поста" : "Новый тип поста"}</DialogTitle>
             <DialogDescription>
-              Набор площадок, на которые обычно уходит такой пост. В новой публикации, задании и плане его площадки выбираются сразу, лишние
-              можно снять для конкретного поста. Язык у каждой площадки — её аудитории.
+              Площадки и форматы для публикаций, заданий и контент-планов этого типа.
             </DialogDescription>
           </DialogHeader>
           <Field label="Название" htmlFor="pt-name">
@@ -549,6 +558,40 @@ function PostTypeDialog({
               <p className="text-sm text-muted-foreground">Сначала добавьте площадки проекта.</p>
             )}
           </div>
+          {draft.accountIds.length > 0 && (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Форматы по площадкам</legend>
+              <p className="text-xs text-muted-foreground">Первый выбранный формат используется для первого варианта на площадке.</p>
+              {accounts.filter((a) => draft.accountIds.includes(a.id)).map((account) => {
+                const allowed = formatsOfNetwork(account.socialNetwork, account.formats);
+                const configured = (draft.variantFormats[account.id] ?? []).filter((format) => allowed.includes(format));
+                const selected = configured.length ? configured : [allowed[0]];
+                return (
+                  <div key={account.id} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={account.name}>
+                    <span className="mr-1 text-sm">{account.name}</span>
+                    {allowed.map((format) => (
+                      <Button
+                        key={format}
+                        type="button"
+                        size="sm"
+                        className="h-7"
+                        variant={selected.includes(format) ? "secondary" : "outline"}
+                        aria-pressed={selected.includes(format)}
+                        disabled={allowed.length === 1}
+                        onClick={() => {
+                          const next = selected.includes(format) ? selected.filter((item) => item !== format) : [...selected, format];
+                          set("variantFormats", { ...draft.variantFormats, [account.id]: next });
+                        }}
+                      >
+                        {formatLabel(account.socialNetwork, format)}
+                        {selected[0] === format && <Star className="h-3 w-3" aria-label="Первый формат" />}
+                      </Button>
+                    ))}
+                  </div>
+                );
+              })}
+            </fieldset>
+          )}
           <div className="flex items-center gap-2">
             <Switch id="pt-default" checked={draft.isDefault} onCheckedChange={(v) => set("isDefault", v)} />
             <Label htmlFor="pt-default" className="text-sm font-normal">
@@ -634,6 +677,10 @@ export function PostTypesSection({ projectId, version }: { projectId: string; ve
                       >
                         <NetworkIcon network={a.socialNetwork} url={a.url} size="xs" decorative />
                         <span className="max-w-[9rem] truncate">{a.name}</span>
+                        <span className="text-muted-foreground">
+                          · {(t.variantFormats[a.id]?.length ? t.variantFormats[a.id] : formatsOfNetwork(a.socialNetwork, a.formats).slice(0, 1))
+                            .map((format) => formatLabel(a.socialNetwork, format)).join(", ")}
+                        </span>
                       </li>
                     ))}
                   </ul>

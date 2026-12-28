@@ -15,9 +15,11 @@ const FORMAT_EDITABLE = new Set(["draft", "generating", "pending_review", "chang
 
 export function FormatPicker({
   variant,
+  occupiedFormats,
   act,
 }: {
   variant: GVariantFull;
+  occupiedFormats: VariantFormat[];
   act: (fn: () => Promise<unknown>, opts?: { success?: string }) => Promise<void>;
 }) {
   const network = networkOf(variant);
@@ -27,7 +29,7 @@ export function FormatPicker({
   const lockedHint = editable ? undefined : "Формат меняется до утверждения. Отзовите утверждение, чтобы сменить.";
 
   const pick = async (f: VariantFormat) => {
-    if (f === variant.format || !editable) return;
+    if (f === variant.format || occupiedFormats.includes(f) || !editable || busy) return;
     setBusy(f);
     try {
       await act(() => mutations.setFormat(variant.id, f), { success: `Формат: ${formatLabel(network, f)}` });
@@ -60,15 +62,16 @@ export function FormatPicker({
         {formats.map((f) => {
           const meta = FORMAT_META[f];
           const active = f === variant.format;
+          const occupied = !active && occupiedFormats.includes(f);
           return (
             <button
               key={f}
               type="button"
               role="radio"
               aria-checked={active}
-              disabled={!editable && !active}
+              disabled={busy != null || (!active && (!editable || occupied))}
               onClick={() => void pick(f)}
-              title={meta.hint}
+              title={occupied ? "Вариант этого формата уже добавлен" : meta.hint}
               className={cn(
                 "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
                 active ? cn(meta.tone, "ring-1 ring-current") : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",

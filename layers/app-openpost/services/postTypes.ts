@@ -3,6 +3,8 @@ import { Op } from "sequelize";
 import { AccountModel } from "../models/Account.js";
 import type { ContentPlanModel } from "../models/ContentPlan.js";
 import { PostTypeModel } from "../models/PostType.js";
+import { formatFor, formatsOf, isVariantFormat } from "./formats.js";
+import type { VariantFormat } from "../models/enums.js";
 import { WorkflowError } from "./workflow/contracts.js";
 
 /**
@@ -82,12 +84,55 @@ function storedIds(value: unknown): string[] {
 
 export const postTypeAccountIds = (row: PostTypeModel): string[] => storedIds(row.accountIds);
 
+export interface PostFormatPlan {
+  postTypeId: string;
+  name: string;
+  /** First format is the one to make with the initial generation task. */
+  formats: Record<string, VariantFormat[]>;
+}
+
+export function postFormatPlan(
+  type: { id: string; name: string; variantFormats?: Record<string, VariantFormat[]> },
+  accounts: Array<Pick<AccountModel, "id" | "socialNetwork">>,
+  primary: Record<string, VariantFormat | null | undefined>,
+): PostFormatPlan {
+  const formats = Object.fromEntries(accounts.map((account) => {
+    const id = String(account.id);
+    const allowed = formatsOf(account.socialNetwork);
+    const configured = [...new Set([primary[id], ...(type.variantFormats?.[id] ?? [])])]
+      .filter((format): format is VariantFormat => format != null && allowed.includes(format));
+    return [id, configured.length ? configured : [allowed[0]]];
+  }));
+  return { postTypeId: String(type.id), name: type.name, formats };
+}
+
+async function postTypeFormats(
+  projectId: string,
+  accountIds: string[],
+  input: unknown,
+): Promise<Record<string, VariantFormat[]>> {
+  const field = "variantFormats";
+  if (typeof input !== "object" || !input || Array.isArray(input)) throw invalid("variantFormats must be an object", { field });
+  const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: accountIds } }, attributes: ["id", "socialNetwork"] });
+  const byId = new Map(accounts.map((account) => [String(account.id), account.socialNetwork]));
+  const entries: Array<[string, VariantFormat[]]> = [];
+  for (const [id, formats] of Object.entries(input)) {
+    const network = byId.get(id);
+    if (!network) throw invalid("The account must belong to the post type", { field, accountId: id });
+    if (!Array.isArray(formats) || !formats.every(isVariantFormat)) throw invalid("Expected a list of formats for the account", { field, accountId: id });
+    const valid = [...new Set(formats.map((format) => formatFor(network, format, field)))];
+    if (valid.length) entries.push([id, valid]);
+  }
+  return Object.fromEntries(entries);
+}
+
 export async function createPostType(projectId: string, input: Record<string, unknown>): Promise<PostTypeModel> {
   const fields = postTypeFields(input);
   if (!fields.name) throw invalid("name is required", { field: "name" });
   await assertAccountsInProject(projectId, fields.accountIds);
   const isFirst = (await PostTypeModel.count({ where: { projectId } })) === 0;
-  const row = await PostTypeModel.create({ accountIds: [], ...fields, isDefault: fields.isDefault ?? isFirst, projectId } as never);
+  const variantFormats = await postTypeFormats(projectId, fields.accountIds ?? [], input.variantFormats ?? {});
+  const row = await PostTypeModel.create({ accountIds: [], ...fields, variantFormats, isDefault: fields.isDefault ?? isFirst, projectId } as never);
   if (row.isDefault) await clearOtherDefaults(row);
   return row;
 }
@@ -95,7 +140,11 @@ export async function createPostType(projectId: string, input: Record<string, un
 export async function updatePostType(row: PostTypeModel, input: Record<string, unknown>): Promise<PostTypeModel> {
   const fields = postTypeFields(input);
   await assertAccountsInProject(String(row.projectId), fields.accountIds);
-  await row.update(fields);
+  const accountIds = fields.accountIds ?? postTypeAccountIds(row);
+  const variantFormats = input.variantFormats != null
+    ? await postTypeFormats(String(row.projectId), accountIds, input.variantFormats)
+    : Object.fromEntries(Object.entries(row.variantFormats ?? {}).filter(([id]) => accountIds.includes(id)));
+  await row.update({ ...fields, variantFormats });
   if (fields.isDefault) await clearOtherDefaults(row);
   return row;
 }
@@ -127,6 +176,7 @@ export function postTypeDTO(row: PostTypeModel) {
     name: row.name,
     description: row.description ?? null,
     accountIds: postTypeAccountIds(row),
+    variantFormats: row.variantFormats ?? {},
     isDefault: Boolean(row.isDefault),
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),

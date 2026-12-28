@@ -982,3 +982,63 @@ describe("an agent acting for its owner", () => {
     }
   });
 });
+
+describe("formats of a post type", () => {
+  it("uses the plan's first format and fills only missing account/format pairs after approval", async () => {
+    const w = await world();
+    const settings = `mutation($p: ID!, $a: [ID!]!, $formats: JSON!) {
+      createPostType(projectId: $p, input: {name: "Из индустрии", accountIds: $a, variantFormats: $formats}) { id variantFormats }
+    }`;
+    const accounts = { p: w.projectId, a: [w.vkId, w.tgId] };
+    expect(await errCode(w.userId, settings, { ...accounts, formats: { [w.vkId]: ["video_note"] } })).toBe("VALIDATION");
+    const typeFormats = { [w.vkId]: ["short", "post", "video", "story"], [w.tgId]: ["post"] };
+    const { createPostType: type } = await ok(w.userId, settings, { ...accounts, formats: typeFormats });
+    expect(type.variantFormats).toEqual(typeFormats);
+
+    const { createContentPlan: plan } = await ok(w.userId, `mutation($p: ID!, $type: ID!, $prototype: ID!, $first: JSON!) {
+      createContentPlan(projectId: $p, input: {
+        name: "Новости", brief: "Расскажи о событии", cron: "0 10 * * 1", postTypeId: $type,
+        prototypeAccountId: $prototype, variantFormats: $first
+      }) { id }
+    }`, { p: w.projectId, type: type.id, prototype: w.vkId, first: { [w.vkId]: "post" } });
+    const { runPlanNow: run } = await ok(w.userId, `mutation($id: ID!) { runPlanNow(id: $id) { taskId } }`, { id: plan.id });
+    const svc = createWorkflowService();
+    const publication = await svc.createPublication(w.agent, {
+      projectId: w.projectId,
+      taskId: run.taskId,
+      name: "Новость",
+      variants: [{ accountId: w.vkId, revision: { content: "Согласованный текст" } }],
+    });
+    const [prototype] = publication.variants;
+    expect(prototype.format).toBe("post");
+
+    const fill = `mutation($id: ID!) { fillPublicationFormats(publicationId: $id) }`;
+    const id = publication.id;
+    expect(await errCode(w.userId, fill, { id })).toBe("CONFLICT");
+    const add = `mutation($id: ID!, $account: ID!, $format: String!) {
+      addVariant(publicationId: $id, accountId: $account, format: $format, content: "Сторис вручную") { id format }
+    }`;
+    const { addVariant: story } = await ok(w.userId, add, { id, account: w.vkId, format: "story" });
+    expect(story.format).toBe("story");
+    expect(await errCode(w.userId, add, { id, account: w.vkId, format: "story" })).toBe("CONFLICT");
+    await ok(w.userId, `mutation($id: ID!, $r: ID!) { approveVariant(variantId: $id, expectedRevisionId: $r) { id } }`, {
+      id: prototype.id, r: prototype.currentRevisionId,
+    });
+    const results = await Promise.all([ok(w.userId, fill, { id }), ok(w.userId, fill, { id })]);
+    expect(results.map((result) => result.fillPublicationFormats).sort()).toEqual([0, 3]);
+
+    const state = await svc.getPublication(w.agent, id);
+    expect(state.formatPlan).toMatchObject({ name: "Из индустрии", canFill: true, missing: [] });
+    expect(state.prototype?.waitingAccountIds).toEqual([]);
+    expect(state.variants.filter((v) => v.accountId === w.vkId).map((v) => v.format).sort()).toEqual(["post", "short", "story", "video"]);
+    expect(state.variants.find((v) => v.id === prototype.id)?.approvedRevisionId).toBe(prototype.currentRevisionId);
+    expect(state.variants.find((v) => v.id === story.id)?.content).toBe("Сторис вручную");
+    expect(await errCode(w.userId, `mutation($id: ID!) { setVariantFormat(variantId: $id, format: "short") { id } }`, { id: story.id })).toBe("CONFLICT");
+
+    const tasks = await AgentTaskModel.findAll({ where: { publicationId: id, type: "revise" } });
+    expect(tasks).toHaveLength(3);
+    expect(tasks.every((task) => task.payload.adaptFromRevisionId === prototype.currentRevisionId)).toBe(true);
+    const claim = await svc.claimTask(w.agent, { projectId: w.projectId, types: ["revise"] });
+    expect(claim?.variant).toMatchObject({ content: "Согласованный текст" });
+  });
+});

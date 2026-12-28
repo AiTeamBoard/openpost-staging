@@ -532,6 +532,7 @@ export const contentMutations: Record<string, Resolver> = {
       projectId: id(input.projectId, "projectId"),
       name,
       topicId: optId(input.topicId, "topicId") ?? null,
+      postTypeId: optId(input.postTypeId, "postTypeId") ?? null,
       scheduledAt: date(input.scheduledAt, "scheduledAt") ?? null,
       submit: input.submit === true,
       variants: (input.variants as Array<Record<string, unknown>>).map((v) => ({
@@ -542,6 +543,8 @@ export const contentMutations: Record<string, Resolver> = {
       })),
     });
   }),
+
+  fillPublicationFormats: authed((actor, args) => wf().fillPublicationFormats(actor, id(args.publicationId, "publicationId"))),
 
   addVariant: authed((actor, args) =>
     wf().addVariant(actor, id(args.publicationId, "publicationId"), id(args.accountId, "accountId"), revisionInput(args), {
