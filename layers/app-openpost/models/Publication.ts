@@ -13,6 +13,7 @@ import {
 } from "sequelize-typescript";
 import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
+import type { PostFormatPlan } from "../services/postTypes.js";
 import { RubricModel } from "./Rubric.js";
 
 @AdminizerModel({
@@ -49,6 +50,9 @@ export class PublicationModel extends Model {
   @AdminizerField({ title: "Scheduled At", type: "datetime" })
   @Column({ type: DataType.DATE, allowNull: true, field: "scheduled_at" })
   declare scheduledAt: Date | null;
+
+  @Column({ type: DataType.JSON, allowNull: true, field: "format_plan" })
+  declare formatPlan: PostFormatPlan | null;
 
   @BelongsTo(() => ProjectModel, { foreignKey: "projectId", as: "project" })
   declare project?: ProjectModel;

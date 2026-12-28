@@ -22,6 +22,8 @@ import { down as downV21, up as upV21 } from "./umzug/1766500000000_v21_exec.js"
 import { down as downV22, up as upV22 } from "./umzug/1766600000000_v22_project_notes.js";
 import { down as downV23, up as upV23 } from "./umzug/1766700000000_v23_consult.js";
 
+import { down as downPostTypeFormats, up as upPostTypeFormats } from "./umzug/1767000000000_post_type_formats.js";
+
 /**
  * The layer's schema. A model change needs a new migration here: ORM_ALTER=false, so nothing
  * is synced from the models. Names must never change — umzug stores them as `app-openpost:<name>`.
@@ -49,4 +51,5 @@ export const migrations: Migration[] = [
   { name: "v21_exec", timestamp: 1766500000000, up: upV21, down: downV21 },
   { name: "v22_project_notes", timestamp: 1766600000000, up: upV22, down: downV22 },
   { name: "v23_consult", timestamp: 1766700000000, up: upV23, down: downV23 },
+  { name: "post_type_formats", timestamp: 1767000000000, up: upPostTypeFormats, down: downPostTypeFormats },
 ];

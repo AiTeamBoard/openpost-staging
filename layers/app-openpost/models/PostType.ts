@@ -1,5 +1,6 @@
 import { newId } from "./ids.js";
 import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
+import type { VariantFormat } from "./enums.js";
 import { ProjectModel } from "./Project.js";
 
 /**
@@ -31,6 +32,11 @@ export class PostTypeModel extends Model {
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false, field: "account_ids" })
   declare accountIds: string[];
+
+  /** Formats to make for each account, in order. */
+  @Default({})
+  @Column({ type: DataType.JSON, allowNull: false, field: "variant_formats" })
+  declare variantFormats: Record<string, VariantFormat[]>;
 
   /** Preselected in new publications and tasks. At most one per project. */
   @Default(false)

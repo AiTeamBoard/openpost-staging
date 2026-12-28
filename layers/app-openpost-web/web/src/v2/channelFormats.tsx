@@ -34,12 +34,17 @@ function suggested(account: FormatAccount, topicFormats: string[]): VariantForma
 }
 
 /** What is marked now, for the selected platforms only. */
-export function channelFormats(accounts: FormatAccount[], selected: string[], topicFormats: string[], picks: FormatPicks): Record<string, VariantFormat> {
+export function channelFormats(
+  accounts: FormatAccount[], selected: string[], topicFormats: string[], picks: FormatPicks,
+  typeFormats: Record<string, VariantFormat[]> = {},
+): Record<string, VariantFormat> {
   const out: Record<string, VariantFormat> = {};
   for (const a of accounts) {
     if (!selected.includes(a.id)) continue;
-    const value = a.id in picks ? picks[a.id] : suggested(a, topicFormats);
-    if (value) out[a.id] = value;
+    const allowed = formatsOfNetwork(a.socialNetwork, a.formats);
+    const configured = typeFormats[a.id]?.find((format) => allowed.includes(format));
+    const value = a.id in picks ? picks[a.id] ?? configured : configured ?? suggested(a, topicFormats);
+    if (value && allowed.includes(value)) out[a.id] = value;
   }
   return out;
 }
@@ -49,11 +54,13 @@ export function ChannelFormats({
   selected,
   value,
   onPick,
+  hint = "Где ничего не отмечено, формат выберет агент.",
 }: {
   accounts: FormatAccount[];
   selected: string[];
   value: Record<string, VariantFormat>;
   onPick: (accountId: string, format: VariantFormat | null) => void;
+  hint?: string;
 }) {
   const rows = accounts.filter((a) => selected.includes(a.id));
   if (!rows.length) return <p className="text-xs text-muted-foreground">Сначала выберите площадки.</p>;
@@ -88,7 +95,7 @@ export function ChannelFormats({
           </span>
         </div>
       ))}
-      <p className="text-xs text-muted-foreground">Где ничего не отмечено, формат выберет агент.</p>
+      <p className="text-xs text-muted-foreground">{hint}</p>
     </div>
   );
 }

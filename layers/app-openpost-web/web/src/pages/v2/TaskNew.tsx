@@ -128,6 +128,8 @@ export default function TaskNewPage(props: V2ServerProps) {
   if (when === "at" && !publishAt) problems.push("Укажите дату и время публикации");
   if (when === "at" && publishAt && isPast(new Date(publishAt))) problems.push("Время публикации уже прошло");
 
+  const typeFormats = state.data?.postTypes.find((item) => item.id === postTypeId)?.variantFormats;
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setTouched(true);
@@ -149,7 +151,7 @@ export default function TaskNewPage(props: V2ServerProps) {
           prototypeAccountId: type === "generate" ? prototypeInput(prototypeId, accountIds, allAccounts) : null,
           formats: formats.length ? formats : null,
           chunkIds: chunkIds.length ? chunkIds : null,
-          variantFormats: type === "generate" ? channelFormats(allAccounts, accountIds, topic?.formats ?? [], formatPicks) : null,
+          variantFormats: type === "generate" ? channelFormats(allAccounts, accountIds, topic?.formats ?? [], formatPicks, typeFormats) : null,
           publishAt: when === "at" && publishAt ? new Date(publishAt).toISOString() : null,
           references: references.length ? references : null,
           referenceMediaIds: refs.length ? refs.map((m) => m.id) : null,
@@ -277,7 +279,8 @@ export default function TaskNewPage(props: V2ServerProps) {
                 <ChannelFormats
                   accounts={allAccounts}
                   selected={accountIds}
-                  value={channelFormats(allAccounts, accountIds, topic?.formats ?? [], formatPicks)}
+                  value={channelFormats(allAccounts, accountIds, topic?.formats ?? [], formatPicks, typeFormats)}
+                  hint={postTypeId ? "Остальные форматы можно заполнить после согласования." : undefined}
                   onPick={(id, format) => setFormatPicks((p) => ({ ...p, [id]: format }))}
                 />
               </fieldset>

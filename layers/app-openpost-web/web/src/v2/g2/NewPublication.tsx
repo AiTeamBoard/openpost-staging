@@ -7,7 +7,7 @@ import { Loader2, Save, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { FormatBadge, LimitWarnings, PostPreviewPanel } from "@/components/v2";
+import { LimitWarnings, PostPreviewPanel } from "@/components/v2";
 import { FORMAT_META, VARIANT_FORMATS, formatLabel, formatsOfNetwork, type VariantFormat } from "@/v2/formats";
 import { cn } from "@/lib/utils";
 import { navigate } from "@/lib/navigation";
@@ -48,7 +48,8 @@ function NewPublication({ projectId }: { projectId: string }) {
   const [error, setError] = React.useState<string | null>(null);
   const [touched, setTouched] = React.useState(false);
   /** «Формат публикации»: each platform gets it when it has it, else its own default (YouTube: Shorts). */
-  const [kind, setKind] = React.useState<VariantFormat>("post");
+  const [kind, setKind] = React.useState<VariantFormat | null>(null);
+  const [formatPicks, setFormatPicks] = React.useState<Record<string, VariantFormat>>({});
 
   const load = React.useCallback(() => {
     setLoadError(null);
@@ -88,12 +89,13 @@ function NewPublication({ projectId }: { projectId: string }) {
   const chosen = accounts.filter((a) => selected.includes(a.id));
   const previewAcc = chosen.find((a) => a.id === previewId) ?? chosen[0] ?? null;
   const media = previewMediaList(draft.mediaIds, mediaById);
+  const postType = choices.postTypes.find((type) => type.id === postTypeId);
   const formatOf = (a: GAccount): VariantFormat => {
     const list = formatsOfNetwork(a.socialNetwork, a.formats);
-    return list.includes(kind) ? kind : list[0];
+    const preferred = formatPicks[a.id] ?? kind ?? postType?.variantFormats[a.id]?.[0] ?? "post";
+    return list.includes(preferred) ? preferred : list[0];
   };
-  const fallback = chosen.filter((a) => formatOf(a) !== kind);
-  const previewFormat = previewAcc ? formatOf(previewAcc) : kind;
+  const previewFormat = previewAcc ? formatOf(previewAcc) : kind ?? "post";
   const allIssues = chosen.flatMap((a) => checkLimits(a.socialNetwork, { content: draft.content, title: draft.title, media }, formatOf(a)));
   const issues = allIssues.filter((i, idx) => allIssues.findIndex((j) => j.message === i.message) === idx).map((i, idx) => ({ ...i, code: `${i.code}-${idx}` as typeof i.code }));
   const nameMissing = !name.trim();
@@ -109,6 +111,7 @@ function NewPublication({ projectId }: { projectId: string }) {
         projectId,
         name: name.trim(),
         topicId,
+        postTypeId,
         scheduledAt: fromLocalInput(scheduledAt),
         submit,
         variants: chosen.map((a) => ({
@@ -181,7 +184,7 @@ function NewPublication({ projectId }: { projectId: string }) {
                   role="radio"
                   aria-checked={active}
                   title={meta.hint}
-                  onClick={() => setKind(f)}
+                  onClick={() => { setKind(kind === f ? null : f); setFormatPicks({}); }}
                   className={cn(
                     "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active ? cn(meta.tone, "ring-1 ring-current") : "text-muted-foreground hover:bg-accent hover:text-foreground",
@@ -193,22 +196,20 @@ function NewPublication({ projectId }: { projectId: string }) {
               );
             })}
           </div>
-          <p className="text-xs text-muted-foreground">{FORMAT_META[kind].hint}. Формат можно поменять у каждой площадки в редакторе.</p>
-          {chosen.length > 0 && (kind !== "post" || fallback.length > 0) && (
-            <ul className="flex flex-wrap gap-1.5 text-xs" aria-label="Что уйдёт на каждую площадку">
-              {chosen.map((a) => (
-                <li key={a.id} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5">
-                  {a.name}:
-                  <FormatBadge network={a.socialNetwork} format={formatOf(a)} size="xs" showPost />
-                </li>
-              ))}
-            </ul>
-          )}
-          {fallback.length > 0 && (
-            <p className="text-xs text-amber-800 dark:text-amber-200">
-              Нет формата «{FORMAT_META[kind].label}»: {fallback.map((a) => `${a.name} → ${formatLabel(a.socialNetwork, formatOf(a))}`).join(", ")}.
-            </p>
-          )}
+          {chosen.map((account) => (
+            <div key={account.id} className="flex flex-wrap items-center gap-2">
+              <Label htmlFor={`new-pub-format-${account.id}`}>{account.name}</Label>
+              <NativeSelect
+                id={`new-pub-format-${account.id}`}
+                value={formatOf(account)}
+                onChange={(e) => setFormatPicks((picks) => ({ ...picks, [account.id]: e.target.value as VariantFormat }))}
+              >
+                {formatsOfNetwork(account.socialNetwork, account.formats).map((format) => (
+                  <option key={format} value={format}>{formatLabel(account.socialNetwork, format)}</option>
+                ))}
+              </NativeSelect>
+            </div>
+          ))}
         </fieldset>
 
         <fieldset className="space-y-2">

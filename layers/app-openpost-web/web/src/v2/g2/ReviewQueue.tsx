@@ -546,9 +546,12 @@ function QuickReview({
         peerPlatforms={new Set([...(full?.videoPeers ?? []), ...(full?.imagePeers ?? [])].map((p) => p.variantId)).size}
         onApprove={async ({ variantId, expectedRevisionId }) => {
           await decide(() => mutations.approve(variantId, expectedRevisionId), `${name}: утверждено`);
-          // A prototype: go and choose which platforms come next.
-          const prototype = (await fetchPublication(v.publicationId).catch(() => null))?.prototype;
-          if (prototype?.approved && prototype.waitingAccountIds.length) window.location.assign(editorHref(projectId, v));
+          const publication = await fetchPublication(v.publicationId).catch(() => null);
+          const prototype = publication?.prototype;
+          const formats = publication?.formatPlan;
+          if ((formats?.canFill && formats.missing.length) || (prototype?.approved && prototype.waitingAccountIds.length)) {
+            window.location.assign(editorHref(projectId, v));
+          }
         }}
         projectId={projectId}
         onRequestChanges={({ variantId, comment, chunks, allPlatforms }) => decide(() => mutations.requestChanges(variantId, comment, chunks, allPlatforms), `${name}: отправлено на доработку`)}

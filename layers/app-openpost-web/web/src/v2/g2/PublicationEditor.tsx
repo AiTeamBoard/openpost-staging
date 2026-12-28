@@ -251,9 +251,14 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   if (!pub) return <LoadingState label="Загружаем публикацию…" />;
 
   const variant = pub.variants.find((v) => v.id === activeId) ?? pub.variants[0] ?? null;
-  // A cancelled platform is free again: it can be added anew.
-  const usedAccountIds = new Set(pub.variants.filter((v) => v.status !== "cancelled").map((v) => v.accountId));
-  const freeAccounts = accounts.filter((a) => !usedAccountIds.has(a.id));
+  const availableFormats = Object.fromEntries(accounts.map((account) => [
+    account.id,
+    formatsOfNetwork(account.socialNetwork, account.formats).filter((format) =>
+      !pub.variants.some((v) => v.accountId === account.id && v.format === format && v.status !== "cancelled"),
+    ),
+  ]));
+  const freeAccounts = accounts.filter((account) => availableFormats[account.id].length > 0);
+  const formatPlan = pub.formatPlan;
 
   /** After a decision from the queue, open the next waiting variant (UI-v2 §7). */
   const goNextInQueue = async (decidedId: string) => {
@@ -293,7 +298,9 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
     reloadShell();
     if (opts?.success) toast.success(opts.success);
     if (fromReview && opts?.decided) {
-      const prototype = (await fetchPublication(publicationId)).prototype;
+      const updated = await fetchPublication(publicationId);
+      if (updated.formatPlan?.canFill && updated.formatPlan.missing.length) return;
+      const prototype = updated.prototype;
       if (!prototype?.approved || !prototype.waitingAccountIds.length) await goNextInQueue(opts.decided);
     }
   };
@@ -363,7 +370,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
             </button>
           );
         })}
-        <Button variant="ghost" size="sm" className="h-8 rounded-full" onClick={() => setAddOpen(true)} disabled={freeAccounts.length === 0} title={freeAccounts.length === 0 ? "Все площадки проекта уже добавлены" : undefined}>
+        <Button variant="ghost" size="sm" className="h-8 rounded-full" onClick={() => setAddOpen(true)} disabled={freeAccounts.length === 0} title={freeAccounts.length === 0 ? "Все доступные форматы площадок уже добавлены" : undefined}>
           <Plus aria-hidden />
           Площадка
         </Button>
@@ -404,10 +411,25 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         />
       )}
 
-      <AddVariantDialog
-        open={addOpen}
+      {formatPlan && formatPlan.missing.length > 0 && (
+        <FillFormats
+          plan={formatPlan}
+          accounts={accounts}
+          onFill={async () => {
+            let count = 0;
+            await act(async () => { count = await mutations.fillFormats(pub.id); });
+            toast.success(`Добавлено вариантов: ${count}`);
+          }}
+        />
+      )}
+
+      {addOpen && <AddVariantDialog
+        open
         onOpenChange={setAddOpen}
         accounts={freeAccounts}
+        availableFormats={availableFormats}
+        targets={formatPlan?.targets ?? []}
+        sourceVariantId={variant?.id}
         initial={variant ? drafts[variant.id]?.value ?? baseOf(variant) : { title: "", content: "", mediaIds: [] }}
         initialFormat={variant?.format ?? "post"}
         sourceName={variant ? label(variant) : ""}
@@ -418,7 +440,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           let newId = "";
           await act(
             async () => {
-              const r = await mutations.adaptVariant({ publicationId: pub.id, ...input });
+              const r = await mutations.adaptVariant({ publicationId: pub.id, variantId: variant?.id, ...input });
               newId = r.variant.id;
             },
             { success: "Площадка добавлена, адаптация отправлена агенту" },
@@ -444,8 +466,52 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
             toast.error(`Площадка добавлена, но задание на адаптацию не отправлено: ${errorMessage(e)}`);
           }
         }}
-      />
+      />}
     </div>
+  );
+}
+
+function FillFormats({ plan, accounts, onFill }: {
+  plan: NonNullable<GPublication["formatPlan"]>;
+  accounts: GAccount[];
+  onFill: () => Promise<void>;
+}) {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const byAccount = new Map(accounts.map((account) => [account.id, account]));
+  return (
+    <section className="mt-auto space-y-2 border-t bg-card px-4 py-3" aria-label="Форматы типа поста">
+      <p className="text-sm font-medium">Тип поста «{plan.name}»</p>
+      <ul className="flex flex-wrap gap-1.5">
+        {plan.missing.map(({ accountId, format }) => {
+          const account = byAccount.get(accountId);
+          if (!account) return null;
+          return (
+            <li key={`${accountId}:${format}`} className="rounded-full border px-2 py-0.5 text-xs">
+              {account.name} · {formatLabel(account.socialNetwork, format)}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={busy || !plan.canFill} onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await onFill();
+          } catch (e) {
+            setError(errorMessage(e));
+          } finally {
+            setBusy(false);
+          }
+        }}>
+          {busy && <Loader2 className="animate-spin" aria-hidden />}
+          Заполнить все форматы ({plan.missing.length})
+        </Button>
+        {!plan.canFill && <p className="text-xs text-muted-foreground">Сначала согласуйте один вариант.</p>}
+      </div>
+      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    </section>
   );
 }
 
@@ -692,7 +758,11 @@ function VariantWorkspace({
             )}
           </div>
 
-          <FormatPicker variant={variant} act={act} />
+          <FormatPicker
+            variant={variant}
+            occupiedFormats={otherVariants.filter((v) => v.accountId === variant.accountId && v.status !== "cancelled").map((v) => v.format)}
+            act={act}
+          />
           {!["published", "publishing", "cancelled"].includes(variant.status) && (
             <CancelPlatform
               name={name}
@@ -886,7 +956,7 @@ function CopyFrom({ others, labelOf, onPick }: { others: GVariantFull[]; labelOf
         <option value="">— выберите —</option>
         {others.map((o) => (
           <option key={o.id} value={o.id}>
-            {labelOf(o)}
+            {labelOf(o)} · {formatLabel(networkOf(o), o.format)}
           </option>
         ))}
       </NativeSelect>
@@ -1018,6 +1088,9 @@ function AddVariantDialog({
   open,
   onOpenChange,
   accounts,
+  availableFormats,
+  targets,
+  sourceVariantId,
   initial,
   initialFormat,
   sourceName,
@@ -1030,6 +1103,9 @@ function AddVariantDialog({
   open: boolean;
   onOpenChange: (o: boolean) => void;
   accounts: GAccount[];
+  availableFormats: Record<string, VariantFormat[]>;
+  targets: NonNullable<GPublication["formatPlan"]>["targets"];
+  sourceVariantId?: string;
   initial: DraftContent;
   /** The open tab's format: kept when the new platform has it. */
   initialFormat: VariantFormat;
@@ -1043,14 +1119,16 @@ function AddVariantDialog({
   onAdapt: (input: { accountId: string; format: VariantFormat; translate: boolean | null; frame: string | null; convert: string | null; note: string | null; include: string[]; exclude: string[] }) => Promise<void>;
   onAdd: (input: { accountId: string; content: string; title: string | null; mediaIds: string[]; submit: boolean; format: VariantFormat; adaptComment: string | null }) => Promise<void>;
 }) {
-  const [accountId, setAccountId] = React.useState<string | null>(null);
-  const account = accounts.find((a) => a.id === accountId) ?? null;
-  const formats = account ? formatsOfNetwork(account.socialNetwork, account.formats) : (["post"] as VariantFormat[]);
-  const [format, setFormat] = React.useState<VariantFormat>("post");
-  React.useEffect(() => {
-    setFormat(formats.includes(initialFormat) ? initialFormat : formats[0]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-pick when the platform changes
-  }, [accountId, initialFormat]);
+  const groups = audienceGroups(accounts);
+  const [selectedId, setSelectedId] = React.useState(() => (groups?.[0].accounts[0] ?? accounts[0])?.id);
+  const account = accounts.find((a) => a.id === selectedId) ?? accounts[0] ?? null;
+  const accountId = account?.id ?? null;
+  const formats = accountId ? availableFormats[accountId] : [];
+  const [formatPick, setFormatPick] = React.useState<VariantFormat | null>(null);
+  const recommended = targets.find((target) => target.accountId === accountId && formats.includes(target.format));
+  const format = formatPick && formats.includes(formatPick)
+    ? formatPick
+    : recommended?.format ?? (formats.includes(initialFormat) ? initialFormat : formats[0]);
   const [copy, setCopy] = React.useState(true);
   const [submit, setSubmit] = React.useState(false);
   const [adapt, setAdapt] = React.useState(false);
@@ -1063,10 +1141,10 @@ function AddVariantDialog({
   const hasVideo = kinds.includes("video");
   const hasImage = kinds.includes("image");
   // A video format (Shorts, Клип, Reels, «кружок») from pictures only: suggest making a video and its frame.
-  const videoFirst = FORMAT_META[format].videoFirst;
+  const videoFirst = format != null && FORMAT_META[format].videoFirst;
   React.useEffect(() => {
     if (!open) return;
-    const toVideo = videoFirst && hasImage && !hasVideo;
+    const toVideo = !!format && videoFirst && hasImage && !hasVideo;
     setConvert(toVideo ? "video" : "");
     setFrame(toVideo ? FORMAT_ASPECT[format] ?? "" : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-suggest when the platform / format changes
@@ -1084,7 +1162,7 @@ function AddVariantDialog({
   const [planError, setPlanError] = React.useState<string | null>(null);
   const [picked, setPicked] = React.useState<Record<string, boolean>>({});
   React.useEffect(() => {
-    if (!open || !accountId) {
+    if (!open || !accountId || !format) {
       setPlan(null);
       return;
     }
@@ -1092,7 +1170,7 @@ function AddVariantDialog({
     setPlan(null);
     setPlanError(null);
     mutations
-      .adaptPlan(publicationId, accountId, format)
+      .adaptPlan(publicationId, accountId, format, sourceVariantId)
       .then((p) => {
         if (!live) return;
         setPlan(p);
@@ -1102,20 +1180,10 @@ function AddVariantDialog({
     return () => {
       live = false;
     };
-  }, [open, accountId, format, publicationId]);
+  }, [open, accountId, format, publicationId, sourceVariantId]);
   const planItems = plan?.items ?? [];
   const onItems = planItems.filter((i) => picked[i.key]);
   const useAdaptFlow = !!plan?.source && (hasTask || onItems.length > 0);
-
-  React.useEffect(() => {
-    if (open) {
-      setAccountId((audienceGroups(accounts)?.[0].accounts[0] ?? accounts[0])?.id ?? null);
-      setCopy(true);
-      setSubmit(false);
-      setNote("");
-      setError(null);
-    }
-  }, [open, accounts]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
@@ -1125,7 +1193,7 @@ function AddVariantDialog({
           className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!accountId) return;
+            if (!accountId || !format) return;
             setBusy(true);
             setError(null);
             try {
@@ -1165,15 +1233,15 @@ function AddVariantDialog({
         >
           <DialogHeader>
             <DialogTitle>Добавить площадку</DialogTitle>
-            <DialogDescription>Новый вариант публикации для другой площадки. Его согласуют отдельно.</DialogDescription>
+            <DialogDescription>Выберите площадку и формат нового варианта. Его согласуют отдельно.</DialogDescription>
           </DialogHeader>
           {accounts.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Все площадки проекта уже есть в публикации.</p>
+            <p className="text-sm text-muted-foreground">Все доступные форматы площадок уже добавлены.</p>
           ) : (
             <div className="grid gap-1.5">
               <Label htmlFor="add-variant-account">Площадка</Label>
-              <NativeSelect id="add-variant-account" className="w-full truncate" value={accountId ?? ""} onChange={(e) => setAccountId(e.target.value)}>
-                {(audienceGroups(accounts) ?? [{ key: "all", label: "", accounts }]).map((g) => {
+              <NativeSelect id="add-variant-account" className="w-full truncate" value={accountId ?? ""} onChange={(e) => { setSelectedId(e.target.value); setFormatPick(null); }}>
+                {(groups ?? [{ key: "all", label: "", accounts }]).map((g) => {
                   const options = (g.accounts as GAccount[]).map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name} · {networkMeta(a.socialNetwork).label}
@@ -1194,13 +1262,14 @@ function AddVariantDialog({
           {account && (
             <div className="grid gap-1.5">
               <Label htmlFor="add-variant-format">Формат</Label>
-              <NativeSelect id="add-variant-format" className="w-full truncate" value={format} onChange={(e) => setFormat(e.target.value as VariantFormat)}>
+              <NativeSelect id="add-variant-format" className="w-full truncate" value={format} onChange={(e) => setFormatPick(e.target.value as VariantFormat)}>
                 {formats.map((f) => (
                   <option key={f} value={f}>
-                    {formatLabel(account.socialNetwork, f)} — {FORMAT_META[f].hint}
+                    {formatLabel(account.socialNetwork, f)}{targets.some((target) => target.accountId === accountId && target.format === f) ? " · по типу поста" : ""}
                   </option>
                 ))}
               </NativeSelect>
+              {format && <p className="text-xs text-muted-foreground">{FORMAT_META[format].hint}</p>}
             </div>
           )}
           <div className="grid gap-3 rounded-md border p-3">
@@ -1336,7 +1405,7 @@ function AddVariantDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
               Отмена
             </Button>
-            <Button type="submit" disabled={busy || !accountId}>
+            <Button type="submit" disabled={busy || !accountId || !format}>
               {busy && <Loader2 className="animate-spin" aria-hidden />}
               Добавить
             </Button>

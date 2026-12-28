@@ -29,6 +29,11 @@ const fieldsSchema = {
     items: idItemSchema,
     description: "Accounts (platforms) of the same project. Replaces the whole list on update.",
   },
+  variantFormats: {
+    type: "object",
+    additionalProperties: { type: "array", items: { type: "string" } },
+    description: "Account ID to its ordered list of formats (e.g. post, short, story).",
+  },
   isDefault: { type: "boolean", description: "Preselected in new posts and tasks; one per project." },
 };
 

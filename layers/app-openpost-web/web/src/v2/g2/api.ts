@@ -228,6 +228,12 @@ export interface GPublication {
   scheduledAt: string | null;
   rollup: string;
   variants: GVariantFull[];
+  formatPlan?: {
+    name: string;
+    targets: Array<{ accountId: string; format: VariantFormat }>;
+    missing: Array<{ accountId: string; format: VariantFormat }>;
+    canFill: boolean;
+  } | null;
   prototype?: { accountId: string; approved: boolean; waitingAccountIds: string[]; queuedAccountIds: string[] } | null;
 }
 
@@ -320,7 +326,7 @@ export function fetchWorkers() {
 export function fetchPublication(id: string) {
   return graphqlRequest<{ publication: GPublication }>(
     `query G2Publication($id: ID!) {
-      publication(id: $id) { id projectId name topicId topic { id name color } scheduledAt rollup prototype { accountId approved waitingAccountIds queuedAccountIds } variants { ${VARIANT_FULL} } }
+      publication(id: $id) { id projectId name topicId topic { id name color } scheduledAt rollup prototype { accountId approved waitingAccountIds queuedAccountIds } formatPlan { name canFill targets { accountId format } missing { accountId format } } variants { ${VARIANT_FULL} } }
     }`,
     { id },
   ).then((d) => d.publication);
@@ -403,6 +409,11 @@ export const mutations = {
       `mutation G2Schedule($variantId: ID!, $scheduledAt: String) { setVariantSchedule(variantId: $variantId, scheduledAt: $scheduledAt) { id scheduledAt } }`,
       { variantId, scheduledAt },
     ),
+  fillFormats: (publicationId: string) =>
+    graphqlRequest<{ fillPublicationFormats: number }>(
+      `mutation G2FillFormats($publicationId: ID!) { fillPublicationFormats(publicationId: $publicationId) }`,
+      { publicationId },
+    ).then((d) => d.fillPublicationFormats),
   addVariant: (input: {
     publicationId: string;
     accountId: string;
@@ -419,20 +430,21 @@ export const mutations = {
       { ...input, format: input.format ?? null },
     ).then((d) => d.addVariant),
   /** What a new platform would carry over from the publication's other platforms (nothing is created). */
-  adaptPlan: (publicationId: string, accountId: string, format: VariantFormat | null) =>
+  adaptPlan: (publicationId: string, accountId: string, format: VariantFormat, variantId?: string) =>
     graphqlRequest<{ adaptPlan: GAdaptPlan }>(
-      `query G2AdaptPlan($publicationId: ID!, $accountId: ID!, $format: String) {
-        adaptPlan(publicationId: $publicationId, accountId: $accountId, format: $format) {
+      `query G2AdaptPlan($publicationId: ID!, $accountId: ID!, $format: String, $variantId: ID) {
+        adaptPlan(publicationId: $publicationId, accountId: $accountId, format: $format, variantId: $variantId) {
           language
           source { variantId name language status format approved }
           items { key kind title detail from fromLanguage translate include reason }
         }
       }`,
-      { publicationId, accountId, format },
+      { publicationId, accountId, format, variantId },
     ).then((d) => d.adaptPlan),
   /** Add the platform from the closest approved variant and queue the agent's rework with what stays on. */
   adaptVariant: (input: {
     publicationId: string;
+    variantId?: string;
     accountId: string;
     format: VariantFormat | null;
     translate: boolean | null;
@@ -443,8 +455,8 @@ export const mutations = {
     exclude: string[];
   }) =>
     graphqlRequest<{ adaptVariant: { taskId: string; variant: { id: string } } }>(
-      `mutation G2AdaptVariant($publicationId: ID!, $accountId: ID!, $format: String, $translate: Boolean, $frame: String, $convert: String, $note: String, $include: [String!], $exclude: [String!]) {
-        adaptVariant(publicationId: $publicationId, accountId: $accountId, format: $format, translate: $translate, frame: $frame, convert: $convert, note: $note, include: $include, exclude: $exclude) { taskId variant { id } }
+      `mutation G2AdaptVariant($publicationId: ID!, $accountId: ID!, $format: String, $variantId: ID, $translate: Boolean, $frame: String, $convert: String, $note: String, $include: [String!], $exclude: [String!]) {
+        adaptVariant(publicationId: $publicationId, accountId: $accountId, format: $format, variantId: $variantId, translate: $translate, frame: $frame, convert: $convert, note: $note, include: $include, exclude: $exclude) { taskId variant { id } }
       }`,
       input,
     ).then((d) => d.adaptVariant),
@@ -457,6 +469,7 @@ export const mutations = {
     projectId: string;
     name: string;
     topicId: string | null;
+    postTypeId?: string | null;
     scheduledAt: string | null;
     submit: boolean;
     variants: Array<{ accountId: string; content: string; title: string | null; mediaIds: string[]; format?: VariantFormat | null }>;

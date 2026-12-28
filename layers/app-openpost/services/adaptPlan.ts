@@ -1,4 +1,4 @@
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import { AccountModel } from "../models/Account.js";
 import { AgentTaskModel } from "../models/AgentTask.js";
 import { AudienceModel } from "../models/Audience.js";
@@ -11,7 +11,7 @@ import { VideoNoteModel } from "../models/VideoNote.js";
 import { formatTime, noteLine, toDTOs, type VideoNoteDTO } from "./video/notes.js";
 import { idOf, idOrNull } from "./workflow/dto.js";
 import { notFound, type Actor, type VariantDTO, type TaskDTO, type WorkflowService } from "./workflow/contracts.js";
-import { defaultFormat } from "./formats.js";
+import { formatFor } from "./formats.js";
 import { adaptInstructions, type Conversion, type Reframe } from "./adapt.js";
 
 /**
@@ -116,17 +116,17 @@ function languageOf(n: VideoNoteDTO, byVariant: Map<string, VariantInfo>, byAcco
 const TEXTY = new Set(["comment", "text", "audio", "image", "chunk"]);
 
 /** Everything that could go into the new platform, each with its default. */
-export async function buildAdaptPlan(input: { publicationId: string; accountId: string; format?: string | null; sourceVariantId?: string | null }): Promise<AdaptPlan> {
-  const publication = await PublicationModel.findByPk(input.publicationId);
+export async function buildAdaptPlan(input: { publicationId: string; accountId: string; format?: string | null; sourceVariantId?: string | null; approvedOnly?: boolean }, t?: Transaction): Promise<AdaptPlan> {
+  const publication = await PublicationModel.findByPk(input.publicationId, { transaction: t });
   if (!publication) throw notFound("Publication");
   const projectId = idOf(publication.projectId);
-  const rows = await PostVariantModel.findAll({ where: { publicationId: input.publicationId } });
+  const rows = await PostVariantModel.findAll({ where: { publicationId: input.publicationId }, order: [["id", "ASC"]], transaction: t });
   const accountIds = [...new Set([input.accountId, ...rows.map((r) => (r.accountId == null ? null : idOf(r.accountId))).filter((x): x is string => x != null)])];
-  const accounts = await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId }, attributes: ["id", "name", "language", "socialNetwork", "audienceId"] });
+  const accounts = await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId }, attributes: ["id", "name", "language", "socialNetwork", "audienceId"], transaction: t });
   const byAccount = new Map(accounts.map((a) => [idOf(a.id), a]));
   const target = byAccount.get(input.accountId);
   if (!target) throw notFound("Account");
-  const format = input.format || defaultFormat(target.socialNetwork);
+  const format = formatFor(target.socialNetwork, input.format);
   const language = target.language || null;
 
   const variants: VariantInfo[] = rows.map((r) => {
@@ -135,18 +135,20 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
   });
   const byVariant = new Map(variants.map((v) => [v.id, v]));
   const langOfAccount = new Map(accounts.map((a) => [idOf(a.id), a.language ?? null]));
-  const source = pickSourceVariant(variants, language, format, input.sourceVariantId ?? null);
+  const approvedIds = new Set(rows.filter((row) => row.approvedRevisionId != null).map((row) => idOf(row.id)));
+  const candidates = input.approvedOnly ? variants.filter((variant) => approvedIds.has(variant.id)) : variants;
+  const source = pickSourceVariant(candidates, language, format, input.sourceVariantId ?? null);
 
-  const audiences = await AudienceModel.findAll({ where: { projectId }, attributes: ["id", "name"] });
+  const audiences = await AudienceModel.findAll({ where: { projectId }, attributes: ["id", "name"], transaction: t });
   const audienceNames = new Map(audiences.map((a) => [idOf(a.id), a.name]));
   const chunkTarget: ChunkTarget = {
-    topicId: null,
-    postTypeId: null,
+    topicId: idOrNull(publication.rubricId),
+    postTypeId: publication.formatPlan?.postTypeId ?? null,
     accounts: [{ id: idOf(target.id), socialNetwork: target.socialNetwork, audienceId: idOrNull(target.audienceId), format: format as VariantFormat }],
   };
 
   // The publication's tasks: the post type, and the chunks pinned there.
-  const tasks = await AgentTaskModel.findAll({ where: { publicationId: input.publicationId }, attributes: ["payload"], order: [["id", "ASC"]] });
+  const tasks = await AgentTaskModel.findAll({ where: { publicationId: input.publicationId }, attributes: ["payload"], order: [["id", "ASC"]], transaction: t });
   const pinned = new Set<string>();
   for (const t of tasks) {
     const payload = (t.payload ?? {}) as Record<string, unknown>;
@@ -160,11 +162,12 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
     ? await VideoNoteModel.findAll({
         where: { status: "done", [Op.or]: [{ publicationId: input.publicationId }, { variantId: { [Op.in]: variants.map((v) => v.id) } }] },
         order: [["startSec", "ASC"], ["id", "ASC"]],
+        transaction: t,
       })
     : [];
-  const notes = (await toDTOs(noteRows)).filter((n) => byVariant.has(n.variantId) || n.audience.length);
+  const notes = (await toDTOs(noteRows, t)).filter((n) => byVariant.has(n.variantId) || n.audience.length);
 
-  const chunkRows = await ChunkModel.findAll({ where: { projectId } });
+  const chunkRows = await ChunkModel.findAll({ where: { projectId }, transaction: t });
   const chunks = new Map(chunkRows.map((c) => [idOf(c.id), c]));
   const items: AdaptPlanItem[] = [];
   const seenChunk = new Set<string>();
