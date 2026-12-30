@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>OpenPost · Демо редактора</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--blue:#2256cf;--ink:#112749;--mut:#63738b;--bg:#f4f6fa;--pale:#ebf1ff;--line:#e2e7ef;--green:#087658;--orange:#a15304;--red:#b43835;--shadow:0 2px 3px #17284904;--gap:14px;color:#162640;font:15px/1.4 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Arial,sans-serif;background:var(--bg);font-synthesis:weight}
+body,h1,h2,h3,p,figure{margin:0}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit;line-height:inherit;touch-action:manipulation}
+button:active{opacity:.74}
+button:disabled{opacity:.48;cursor:default}
+button:focus-visible{outline:3px solid #79a9fe;outline-offset:2px}
+input,textarea,select{width:100%;border:1px solid #d7dfeb;padding:12px;background:#fff;border-radius:11px;outline-color:var(--blue);font-size:16px}
+textarea{display:block;resize:vertical;line-height:1.5}
+a{color:inherit}
+svg.ic{fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+.flex,.line,.nav,header,footer,.btn,.pill,.center,.tabs,.rail,.row,.pick,.label,.notice,.action,.subhead{display:flex;align-items:center;gap:10px}
+.center,.btn,.pill{justify-content:center}
+.flex,.line,.row,.label,.pick{width:100%}
+.line,.label,.subhead{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.end{margin-left:auto}.right{text-align:right}.thin{font-weight:400}
+b,strong,h2,h3,.btn{font-weight:650}
+h1{font-size:28px;line-height:1.14;font-weight:740;letter-spacing:-.9px;color:#11233e}
+h2{font-size:19px;letter-spacing:-.3px;line-height:1.25}h3{font-size:16px;line-height:1.32;letter-spacing:-.15px}
+small,.muted,.subhead,.label{color:var(--mut);font-size:13px;line-height:1.42}
+small{display:block;margin-top:3px}
+.stack,.col,.sheet,.group,.frame{display:flex;flex-direction:column;gap:var(--gap);min-width:0}.stack{gap:9px}
+a,button,div,span{overflow-wrap:anywhere}
+#shell{max-width:500px;margin:auto;position:relative;display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+header{flex:none;background:var(--bg);padding:12px 17px 8px;height:58px}
+.brand{background:var(--ink);color:white;font-weight:810;font-size:21px;letter-spacing:-1px;width:33px;height:33px;border-radius:10px;display:grid;place-items:center}
+header .flex{width:auto;font-size:16px;font-weight:670;gap:7px}
+.avatar{width:32px;height:32px;display:grid;place-items:center;background:#f6d9ce;color:#9c452b;font-size:12px;font-weight:700;border-radius:50%}
+.badge{position:relative;padding:5px}.badge:after{position:absolute;content:'';width:7px;height:7px;background:#f67247;top:4px;right:5px;border-radius:50%;border:2px solid var(--bg)}
+header .head{font-size:17px;letter-spacing:-.3px;font-weight:680;flex:1;text-align:center}
+header button.center{width:34px;height:35px}
+#page{flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:none}
+#page::-webkit-scrollbar,.rail::-webkit-scrollbar{display:none}
+main{padding:10px 16px 22px}
+.stack>h3{margin:2px 0}
+.nav,footer{background:#fff;border-top:1px solid var(--line);padding:12px 16px;flex:none}
+.nav{padding:7px 5px 6px;gap:0;justify-content:space-around}
+.nav button{display:flex;align-items:center;flex-direction:column;gap:3px;min-width:58px;font-size:10px;color:#66778f;font-weight:550;line-height:1.3}
+.nav .on{color:var(--blue);font-weight:650}
+.nav button>span{padding:4px 14px;border-radius:16px}.nav .on span{background:var(--pale)}
+.btn{border:1px solid #d4ddea;border-radius:12px;background:white;padding:11px 14px;min-height:44px;color:var(--ink);font-size:15px;text-align:center;gap:7px;letter-spacing:-.14px}
+.btn.primary{background:var(--ink);border-color:var(--ink);color:white}
+.btn.danger{background:#b13833;color:white;border-color:#b13833}
+.btn.soft{background:var(--pale);color:#1e4cb5;border-color:transparent}
+.btn.sm{font-size:13px;padding:8px 11px;min-height:36px;border-radius:10px}
+footer .btn{flex:1;min-height:47px}footer .btn.primary{flex:1.7}
+footer{gap:8px}
+.textbtn{color:var(--blue);font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:5px;min-height:26px}
+.pill{width:fit-content;display:inline-flex;gap:5px;font-weight:610;font-size:12px;line-height:1.35;padding:5px 9px;border-radius:8px;white-space:nowrap;color:var(--mut);background:#f0f3f7}
+.blue{color:#244fb7!important;background:#eaf0ff!important}.amber{color:#955006!important;background:#fff2da!important}.green{color:var(--green)!important;background:#e2f5ee!important}.red{color:var(--red)!important;background:#ffedeb!important}.purple{color:#6946b8!important;background:#f1ecff!important}
+.link{color:var(--blue)}.positive{color:var(--green)}.negative{color:var(--red)}
+.card,.sheet,.notice{background:white;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:15px;min-width:0}
+.card.flush{padding:0;overflow:hidden}
+.notice{gap:10px;font-size:14px;line-height:1.44;align-items:flex-start;padding:13px;border-color:transparent;border-radius:13px}.notice small{color:inherit}
+.row,.pick{padding:13px 0;gap:12px}.row+.row,.pick+.pick,.sep{border-top:1px solid var(--line)}
+.row:first-child,.pick:first-child{padding-top:0}.row:last-child,.pick:last-child{padding-bottom:0}
+.row>span>small,.pick small{margin-top:2px}
+.row>b{font-size:14px}
+.iconbox{display:inline-grid;place-items:center;flex:none;width:38px;height:38px;border-radius:12px;background:#f1f4f9;color:#58708c}
+.net{display:inline-grid;place-items:center;background:white;border-radius:11px;border:1px solid var(--line);width:39px;height:39px;flex:none}
+.tick,.dot{width:22px;height:22px;border-radius:7px;border:1.5px solid #c6d2e1;flex:none;display:grid;place-items:center;background:white}
+.tick.on{background:var(--blue);border-color:var(--blue);color:white}.dot{border-radius:50%;width:21px;height:21px}.dot.on{border:6px solid var(--blue)}
+.rail{gap:8px;overflow-x:auto;scrollbar-width:none;padding:1px 0}
+.chip{flex:none;font-weight:560;border:1px solid var(--line);padding:8px 13px;border-radius:21px;background:white;font-size:14px}
+.chip.on{background:var(--ink);border-color:var(--ink);color:white}.chip em{font-style:normal;margin-left:4px;opacity:.72}
+.label{font-size:14px;font-weight:600;margin:3px 1px -3px;letter-spacing:-.1px;color:#576880}
+.tabs{background:#e7ebf2;border-radius:12px;gap:3px;padding:4px}
+.tabs button{text-align:center;flex:1;padding:8px 3px;border-radius:9px;font-size:14px;font-weight:600;color:#617289}
+.tabs .on{background:white;color:var(--ink);box-shadow:0 1px 4px #1f3b6320}
+.tile{border:1px solid var(--line);border-radius:15px;background:white;padding:15px;display:flex;gap:12px;align-items:center}
+.agent{display:block;color:var(--blue);font-weight:600;margin-top:5px}.tile.idea{align-items:flex-start}.tile.on{background:#f3f7ff;border-color:#7399eb;box-shadow:0 0 0 .4px #7399eb}
+.subhead{font-weight:560}.count{width:24px;height:24px;background:#e3eaf8;color:#25489c;border-radius:50%;font-weight:650}
+.meter{height:6px;flex:1;border-radius:6px;background:#e9eef4;overflow:hidden}.meter>div{height:100%;background:#3970df;border-radius:6px}
+.cover{display:block;width:100%;aspect-ratio:2.25;object-fit:cover;overflow:hidden;position:relative;border-radius:11px}
+.cover svg{width:100%;height:100%;display:block}
+.pic{flex:none;width:82px;aspect-ratio:1;border-radius:11px;overflow:hidden}
+.pic svg{height:100%;width:100%}
+.poster{position:relative;border-radius:13px;overflow:hidden;background:#15203a;min-height:178px;display:grid;place-items:center}
+.poster .movie svg{background:#d1eee3}.poster .movie{aspect-ratio:9/16;height:185px;position:relative;overflow:hidden;border:1px solid #ffffffaa}
+.poster .movie.land{aspect-ratio:16/9;max-width:100%;height:auto;width:100%}
+.poster .movie.square{aspect-ratio:1}
+.poster .movie svg{height:100%;width:100%;display:block}
+.poster .time{position:absolute;right:12px;bottom:10px;color:white;font-weight:600;font-size:12px;padding:3px 6px;background:#1420379e;border-radius:6px}
+.play{position:absolute;inset:0;margin:auto;display:grid;place-items:center;background:#13203fb0;color:white;width:42px;height:42px;border-radius:50%}
+.post{line-height:1.5;white-space:pre-line;font-size:15px}
+.sheet{gap:11px}.spaced{margin-top:5px}.window{min-width:0}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.trio b{font-size:22px;font-weight:690}.trio small{font-size:12px}
+.trio .meter{height:5px;margin-top:9px}
+hr{border:0;border-top:1px solid var(--line);width:100%;margin:0}
+.toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);z-index:12;max-width:90%;width:max-content;font-size:14px;font-weight:550;padding:12px 17px;border-radius:13px;background:#122946;color:white;box-shadow:0 3px 12px #132d4e20}
+#side,.desktop,.inspector{display:none}
+@media(max-width:365px){main{padding-left:11px;padding-right:11px}.btn{padding:10px 9px;font-size:14px}.card,.sheet,.tile{padding:12px}.rail{gap:6px}.chip{font-size:13px;padding:8px 10px}h1{font-size:25px}.pic{width:68px}.pill{font-size:11px}.row{gap:9px}}
+/* desktop rules */
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true"><defs>
+<!--
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Simple Icons (CC0), OpenPost networkIcons.ts
+-->
+<symbol viewBox="0 0 24 24" id="iHome"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></symbol><symbol viewBox="0 0 24 24" id="iCircleCheck"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></symbol><symbol viewBox="0 0 24 24" id="iCalendarDays"><path d="M8 2v4"></path><path d="M16 2v4"></path><rect width="18" height="18" x="3" y="4" rx="2"></rect><path d="M3 10h18"></path><path d="M8 14h.01"></path><path d="M12 14h.01"></path><path d="M16 14h.01"></path><path d="M8 18h.01"></path><path d="M12 18h.01"></path><path d="M16 18h.01"></path></symbol><symbol viewBox="0 0 24 24" id="iLayers"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"></path><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"></path><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"></path></symbol><symbol viewBox="0 0 24 24" id="iSettings2"><path d="M20 7h-9"></path><path d="M14 17H5"></path><circle cx="17" cy="17" r="3"></circle><circle cx="7" cy="7" r="3"></circle></symbol><symbol viewBox="0 0 24 24" id="iCircleHelp"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></symbol><symbol viewBox="0 0 24 24" id="iLayoutGrid"><rect width="7" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect></symbol><symbol viewBox="0 0 24 24" id="iUsers"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></symbol><symbol viewBox="0 0 24 24" id="iNotebookPen"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"></path><path d="M2 6h4"></path><path d="M2 10h4"></path><path d="M2 14h4"></path><path d="M2 18h4"></path><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"></path></symbol><symbol viewBox="0 0 24 24" id="iFileText"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></symbol><symbol viewBox="0 0 24 24" id="iTimer"><line x1="10" x2="14" y1="2" y2="2"></line><line x1="12" x2="15" y1="14" y2="11"></line><circle cx="12" cy="14" r="8"></circle></symbol><symbol viewBox="0 0 24 24" id="iMessageCircle"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"></path></symbol><symbol viewBox="0 0 24 24" id="iArrowLeft"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></symbol><symbol viewBox="0 0 24 24" id="iArrowRight"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></symbol><symbol viewBox="0 0 24 24" id="iCheck"><path d="M20 6 9 17l-5-5"></path></symbol><symbol viewBox="0 0 24 24" id="iCheckCheck"><path d="M18 6 7 17l-5-5"></path><path d="m22 10-7.5 7.5L13 16"></path></symbol><symbol viewBox="0 0 24 24" id="iClipboardCheck"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="m9 14 2 2 4-4"></path></symbol><symbol viewBox="0 0 24 24" id="iClipboardList"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></symbol><symbol viewBox="0 0 24 24" id="iPlay"><polygon points="6 3 20 12 6 21 6 3"></polygon></symbol><symbol viewBox="0 0 24 24" id="iImage"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path></symbol><symbol viewBox="0 0 24 24" id="iVideo"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"></path><rect x="2" y="6" width="14" height="12" rx="2"></rect></symbol><symbol viewBox="0 0 24 24" id="iSend"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"></path><path d="m21.854 2.147-10.94 10.939"></path></symbol><symbol viewBox="0 0 24 24" id="iPlus"><path d="M5 12h14"></path><path d="M12 5v14"></path></symbol><symbol viewBox="0 0 24 24" id="iX"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></symbol><symbol viewBox="0 0 24 24" id="iSlidersHorizontal"><line x1="21" x2="14" y1="4" y2="4"></line><line x1="10" x2="3" y1="4" y2="4"></line><line x1="21" x2="12" y1="12" y2="12"></line><line x1="8" x2="3" y1="12" y2="12"></line><line x1="21" x2="16" y1="20" y2="20"></line><line x1="12" x2="3" y1="20" y2="20"></line><line x1="14" x2="14" y1="2" y2="6"></line><line x1="8" x2="8" y1="10" y2="14"></line><line x1="16" x2="16" y1="18" y2="22"></line></symbol><symbol viewBox="0 0 24 24" id="iClock"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></symbol><symbol viewBox="0 0 24 24" id="iBell"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></symbol><symbol viewBox="0 0 24 24" id="iMoreHorizontal"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></symbol><symbol viewBox="0 0 24 24" id="iEllipsis"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></symbol><symbol viewBox="0 0 24 24" id="iCalendarClock"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"></path><path d="M16 2v4"></path><path d="M8 2v4"></path><path d="M3 10h5"></path><path d="M17.5 17.5 16 16.3V14"></path><circle cx="16" cy="16" r="6"></circle></symbol><symbol viewBox="0 0 24 24" id="iChevronRight"><path d="m9 18 6-6-6-6"></path></symbol><symbol viewBox="0 0 24 24" id="iChevronDown"><path d="m6 9 6 6 6-6"></path></symbol><symbol viewBox="0 0 24 24" id="iChevronLeft"><path d="m15 18-6-6 6-6"></path></symbol><symbol viewBox="0 0 24 24" id="iCircleAlert"><circle cx="12" cy="12" r="10"></circle><line x1="12" x2="12" y1="8" y2="12"></line><line x1="12" x2="12.01" y1="16" y2="16"></line></symbol><symbol viewBox="0 0 24 24" id="iTriangleAlert"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></symbol><symbol viewBox="0 0 24 24" id="iCircleX"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></symbol><symbol viewBox="0 0 24 24" id="iCheckCircle2"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></symbol><symbol viewBox="0 0 24 24" id="iEye"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></symbol><symbol viewBox="0 0 24 24" id="iWaypoints"><circle cx="12" cy="4.5" r="2.5"></circle><path d="m10.2 6.3-3.9 3.9"></path><circle cx="4.5" cy="12" r="2.5"></circle><path d="M7 12h10"></path><circle cx="19.5" cy="12" r="2.5"></circle><path d="m13.8 17.7 3.9-3.9"></path><circle cx="12" cy="19.5" r="2.5"></circle></symbol><symbol viewBox="0 0 24 24" id="iPaperclip"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></symbol><symbol viewBox="0 0 24 24" id="iWandSparkles"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"></path><path d="m14 7 3 3"></path><path d="M5 6v4"></path><path d="M19 14v4"></path><path d="M10 2v2"></path><path d="M7 8H3"></path><path d="M21 16h-4"></path><path d="M11 3H9"></path></symbol><symbol viewBox="0 0 24 24" id="iSparkles"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path></symbol><symbol viewBox="0 0 24 24" id="iLanguages"><path d="m5 8 6 6"></path><path d="m4 14 6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path><path d="m22 22-5-10-5 10"></path><path d="M14 18h6"></path></symbol><symbol viewBox="0 0 24 24" id="iSearch"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></symbol><symbol viewBox="0 0 24 24" id="iScanLine"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><path d="M7 12h10"></path></symbol><symbol viewBox="0 0 24 24" id="iFilm"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M7 3v18"></path><path d="M3 7.5h4"></path><path d="M3 12h18"></path><path d="M3 16.5h4"></path><path d="M17 3v18"></path><path d="M17 7.5h4"></path><path d="M17 16.5h4"></path></symbol><symbol viewBox="0 0 24 24" id="iCircleDot"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="1"></circle></symbol><symbol viewBox="0 0 24 24" id="iGlobe"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></symbol><symbol viewBox="0 0 24 24" id="iPencil"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path></symbol><symbol viewBox="0 0 24 24" id="iSquarePen"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"></path></symbol><symbol viewBox="0 0 24 24" id="iImages"><path d="M18 22H4a2 2 0 0 1-2-2V6"></path><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"></path><circle cx="12" cy="8" r="2"></circle><rect width="16" height="16" x="6" y="2" rx="2"></rect></symbol><symbol viewBox="0 0 24 24" id="iBookOpen"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></symbol><symbol viewBox="0 0 24 24" id="iBookmark"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path></symbol><symbol viewBox="0 0 24 24" id="iFolderOpen"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></symbol><symbol viewBox="0 0 24 24" id="iMonitorSmartphone"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"></path><path d="M10 19v-3.96 3.15"></path><path d="M7 19h5"></path><rect width="6" height="10" x="16" y="12" rx="2"></rect></symbol><symbol viewBox="0 0 24 24" id="iSmartphone"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></symbol><symbol viewBox="0 0 24 24" id="iRefreshCw"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></symbol><symbol viewBox="0 0 24 24" id="iShieldCheck"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></symbol><symbol viewBox="0 0 24 24" id="iLink2"><path d="M9 17H7A5 5 0 0 1 7 7h2"></path><path d="M15 7h2a5 5 0 1 1 0 10h-2"></path><line x1="8" x2="16" y1="12" y2="12"></line></symbol><symbol viewBox="0 0 24 24" id="iExternalLink"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></symbol><symbol viewBox="0 0 24 24" id="iUndo2"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path></symbol><symbol viewBox="0 0 24 24" id="iSquareDashed"><path d="M5 3a2 2 0 0 0-2 2"></path><path d="M19 3a2 2 0 0 1 2 2"></path><path d="M21 19a2 2 0 0 1-2 2"></path><path d="M5 21a2 2 0 0 1-2-2"></path><path d="M9 3h1"></path><path d="M9 21h1"></path><path d="M14 3h1"></path><path d="M14 21h1"></path><path d="M3 9v1"></path><path d="M21 9v1"></path><path d="M3 14v1"></path><path d="M21 14v1"></path></symbol><symbol viewBox="0 0 24 24" id="iMousePointerClick"><path d="M14 4.1 12 6"></path><path d="m5.1 8-2.9-.8"></path><path d="m6 12-1.9 2"></path><path d="M7.2 2.2 8 5.1"></path><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z"></path></symbol><symbol viewBox="0 0 24 24" id="iPause"><rect x="14" y="4" width="4" height="16" rx="1"></rect><rect x="6" y="4" width="4" height="16" rx="1"></rect></symbol><symbol viewBox="0 0 24 24" id="iCirclePlay"><circle cx="12" cy="12" r="10"></circle><polygon points="10 8 16 12 10 16 10 8"></polygon></symbol><symbol viewBox="0 0 24 24" id="iCrop"><path d="M6 2v14a2 2 0 0 0 2 2h14"></path><path d="M18 22V8a2 2 0 0 0-2-2H2"></path></symbol><symbol viewBox="0 0 24 24" id="iScissors"><circle cx="6" cy="6" r="3"></circle><path d="M8.12 8.12 12 12"></path><path d="M20 4 8.12 15.88"></path><circle cx="6" cy="18" r="3"></circle><path d="M14.8 14.8 20 20"></path></symbol><symbol viewBox="0 0 24 24" id="iLock"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></symbol><symbol viewBox="0 0 24 24" id="iKeyRound"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></symbol><symbol viewBox="0 0 24 24" id="iListChecks"><path d="m3 17 2 2 4-4"></path><path d="m3 7 2 2 4-4"></path><path d="M13 6h8"></path><path d="M13 12h8"></path><path d="M13 18h8"></path></symbol><symbol viewBox="0 0 24 24" id="iListFilter"><path d="M3 6h18"></path><path d="M7 12h10"></path><path d="M10 18h4"></path></symbol><symbol viewBox="0 0 24 24" id="iList"><path d="M3 12h.01"></path><path d="M3 18h.01"></path><path d="M3 6h.01"></path><path d="M8 12h13"></path><path d="M8 18h13"></path><path d="M8 6h13"></path></symbol><symbol viewBox="0 0 24 24" id="iMinus"><path d="M5 12h14"></path></symbol><symbol viewBox="0 0 24 24" id="iMapPin"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></symbol><symbol viewBox="0 0 24 24" id="iUtensils"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"></path><path d="M7 2v20"></path><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"></path></symbol><symbol viewBox="0 0 24 24" id="iPackage"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"></path><path d="M12 22V12"></path><path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"></path><path d="m7.5 4.27 9 5.15"></path></symbol><symbol viewBox="0 0 24 24" id="iPackageCheck"><path d="m16 16 2 2 4-4"></path><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"></path><path d="m7.5 4.27 9 5.15"></path><polyline points="3.29 7 12 12 20.71 7"></polyline><line x1="12" x2="12" y1="22" y2="12"></line></symbol><symbol viewBox="0 0 24 24" id="iZap"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"></path></symbol><symbol viewBox="0 0 24 24" id="iCircle"><circle cx="12" cy="12" r="10"></circle></symbol><symbol viewBox="0 0 24 24" id="iArrowUpRight"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></symbol><symbol viewBox="0 0 24 24" id="iTruck"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"></path><path d="M15 18H9"></path><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"></path><circle cx="17" cy="18" r="2"></circle><circle cx="7" cy="18" r="2"></circle></symbol><symbol viewBox="0 0 24 24" id="iChevronUp"><path d="m18 15-6-6-6 6"></path></symbol><symbol viewBox="0 0 24 24" id="iCpu"><rect width="16" height="16" x="4" y="4" rx="2"></rect><rect width="6" height="6" x="9" y="9" rx="1"></rect><path d="M15 2v2"></path><path d="M15 20v2"></path><path d="M2 15h2"></path><path d="M2 9h2"></path><path d="M20 15h2"></path><path d="M20 9h2"></path><path d="M9 2v2"></path><path d="M9 20v2"></path></symbol><symbol viewBox="0 0 24 24" id="iAlignLeft"><path d="M15 12H3"></path><path d="M17 18H3"></path><path d="M21 6H3"></path></symbol><symbol viewBox="0 0 24 24" id="iInbox"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></symbol><symbol viewBox="0 0 24 24" id="iInfo"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></symbol><symbol viewBox="0 0 24 24" id="iMessageSquare"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></symbol><symbol viewBox="0 0 24 24" id="iLightbulb"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path><path d="M9 18h6"></path><path d="M10 22h4"></path></symbol><symbol viewBox="0 0 24 24" id="iHistory"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></symbol><symbol viewBox="0 0 24 24" id="iLayoutDashboard"><rect width="7" height="9" x="3" y="3" rx="1"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1"></rect></symbol><symbol viewBox="0 0 24 24" id="iPanelsTopLeft"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M3 9h18"></path><path d="M9 21V9"></path></symbol><symbol viewBox="0 0 24 24" id="iAppWindow"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="M10 4v4"></path><path d="M2 8h20"></path><path d="M6 4v4"></path></symbol><symbol viewBox="0 0 24 24" id="iChartNoAxesColumn"><line x1="18" x2="18" y1="20" y2="10"></line><line x1="12" x2="12" y1="20" y2="4"></line><line x1="6" x2="6" y1="20" y2="14"></line></symbol><symbol viewBox="0 0 24 24" id="iSlidersVertical"><line x1="4" x2="4" y1="21" y2="14"></line><line x1="4" x2="4" y1="10" y2="3"></line><line x1="12" x2="12" y1="21" y2="12"></line><line x1="12" x2="12" y1="8" y2="3"></line><line x1="20" x2="20" y1="21" y2="16"></line><line x1="20" x2="20" y1="12" y2="3"></line><line x1="2" x2="6" y1="14" y2="14"></line><line x1="10" x2="14" y1="8" y2="8"></line><line x1="18" x2="22" y1="16" y2="16"></line></symbol><symbol viewBox="0 0 24 24" id="iSettings"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></symbol><symbol viewBox="0 0 24 24" id="iUserRound"><circle cx="12" cy="8" r="5"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></symbol><symbol viewBox="0 0 24 24" id="iRotateCcw"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></symbol><symbol viewBox="0 0 24 24" id="iShare2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"></line><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"></line></symbol><symbol viewBox="0 0 24 24" id="iCamera"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path><circle cx="12" cy="13" r="3"></circle></symbol><symbol viewBox="0 0 24 24" id="iChefHat"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"></path><path d="M6 17h12"></path></symbol><symbol viewBox="0 0 24 24" id="iBriefcaseBusiness"><path d="M12 12h.01"></path><path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"></path><path d="M22 13a18.15 18.15 0 0 1-20 0"></path><rect width="20" height="14" x="2" y="6" rx="2"></rect></symbol><symbol viewBox="0 0 24 24" id="itelegram"><path fill="#26A5E4" stroke="none" d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></symbol><symbol viewBox="0 0 24 24" id="ivk"><path fill="#0077FF" stroke="none" d="m9.489.004.729-.003h3.564l.73.003.914.01.433.007.418.011.403.014.388.016.374.021.36.025.345.03.333.033c1.74.196 2.933.616 3.833 1.516.9.9 1.32 2.092 1.516 3.833l.034.333.029.346.025.36.02.373.025.588.012.41.013.644.009.915.004.98-.001 3.313-.003.73-.01.914-.007.433-.011.418-.014.403-.016.388-.021.374-.025.36-.03.345-.033.333c-.196 1.74-.616 2.933-1.516 3.833-.9.9-2.092 1.32-3.833 1.516l-.333.034-.346.029-.36.025-.373.02-.588.025-.41.012-.644.013-.915.009-.98.004-3.313-.001-.73-.003-.914-.01-.433-.007-.418-.011-.403-.014-.388-.016-.374-.021-.36-.025-.345-.03-.333-.033c-1.74-.196-2.933-.616-3.833-1.516-.9-.9-1.32-2.092-1.516-3.833l-.034-.333-.029-.346-.025-.36-.02-.373-.025-.588-.012-.41-.013-.644-.009-.915-.004-.98.001-3.313.003-.73.01-.914.007-.433.011-.418.014-.403.016-.388.021-.374.025-.36.03-.345.033-.333c.196-1.74.616-2.933 1.516-3.833.9-.9 2.092-1.32 3.833-1.516l.333-.034.346-.029.36-.025.373-.02.588-.025.41-.012.644-.013.915-.009ZM6.79 7.3H4.05c.13 6.24 3.25 9.99 8.72 9.99h.31v-3.57c2.01.2 3.53 1.67 4.14 3.57h2.84c-.78-2.84-2.83-4.41-4.11-5.01 1.28-.74 3.08-2.54 3.51-4.98h-2.58c-.56 1.98-2.22 3.78-3.8 3.95V7.3H10.5v6.92c-1.6-.4-3.62-2.34-3.71-6.92Z"/></symbol><symbol viewBox="0 0 24 24" id="ifacebook"><path fill="#0866FF" stroke="none" d="M9.101 23.691v-7.98H6.627v-3.667h2.474v-1.58c0-4.085 1.848-5.978 5.858-5.978.401 0 .955.042 1.468.103a8.68 8.68 0 0 1 1.141.195v3.325a8.623 8.623 0 0 0-.653-.036 26.805 26.805 0 0 0-.733-.009c-.707 0-1.259.096-1.675.309a1.686 1.686 0 0 0-.679.622c-.258.42-.374.995-.374 1.752v1.297h3.919l-.386 2.103-.287 1.564h-3.246v8.245C19.396 23.238 24 18.179 24 12.044c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.628 3.874 10.35 9.101 11.647Z"/></symbol><symbol viewBox="0 0 24 24" id="iinstagram"><path fill="#FF0069" stroke="none" d="M7.0301.084c-1.2768.0602-2.1487.264-2.911.5634-.7888.3075-1.4575.72-2.1228 1.3877-.6652.6677-1.075 1.3368-1.3802 2.127-.2954.7638-.4956 1.6365-.552 2.914-.0564 1.2775-.0689 1.6882-.0626 4.947.0062 3.2586.0206 3.6671.0825 4.9473.061 1.2765.264 2.1482.5635 2.9107.308.7889.72 1.4573 1.388 2.1228.6679.6655 1.3365 1.0743 2.1285 1.38.7632.295 1.6361.4961 2.9134.552 1.2773.056 1.6884.069 4.9462.0627 3.2578-.0062 3.668-.0207 4.9478-.0814 1.28-.0607 2.147-.2652 2.9098-.5633.7889-.3086 1.4578-.72 2.1228-1.3881.665-.6682 1.0745-1.3378 1.3795-2.1284.2957-.7632.4966-1.636.552-2.9124.056-1.2809.0692-1.6898.063-4.948-.0063-3.2583-.021-3.6668-.0817-4.9465-.0607-1.2797-.264-2.1487-.5633-2.9117-.3084-.7889-.72-1.4568-1.3876-2.1228C21.2982 1.33 20.628.9208 19.8378.6165 19.074.321 18.2017.1197 16.9244.0645 15.6471.0093 15.236-.005 11.977.0014 8.718.0076 8.31.0215 7.0301.0839m.1402 21.6932c-1.17-.0509-1.8053-.2453-2.2287-.408-.5606-.216-.96-.4771-1.3819-.895-.422-.4178-.6811-.8186-.9-1.378-.1644-.4234-.3624-1.058-.4171-2.228-.0595-1.2645-.072-1.6442-.079-4.848-.007-3.2037.0053-3.583.0607-4.848.05-1.169.2456-1.805.408-2.2282.216-.5613.4762-.96.895-1.3816.4188-.4217.8184-.6814 1.3783-.9003.423-.1651 1.0575-.3614 2.227-.4171 1.2655-.06 1.6447-.072 4.848-.079 3.2033-.007 3.5835.005 4.8495.0608 1.169.0508 1.8053.2445 2.228.408.5608.216.96.4754 1.3816.895.4217.4194.6816.8176.9005 1.3787.1653.4217.3617 1.056.4169 2.2263.0602 1.2655.0739 1.645.0796 4.848.0058 3.203-.0055 3.5834-.061 4.848-.051 1.17-.245 1.8055-.408 2.2294-.216.5604-.4763.96-.8954 1.3814-.419.4215-.8181.6811-1.3783.9-.4224.1649-1.0577.3617-2.2262.4174-1.2656.0595-1.6448.072-4.8493.079-3.2045.007-3.5825-.006-4.848-.0608M16.953 5.5864A1.44 1.44 0 1 0 18.39 4.144a1.44 1.44 0 0 0-1.437 1.4424M5.8385 12.012c.0067 3.4032 2.7706 6.1557 6.173 6.1493 3.4026-.0065 6.157-2.7701 6.1506-6.1733-.0065-3.4032-2.771-6.1565-6.174-6.1498-3.403.0067-6.156 2.771-6.1496 6.1738M8 12.0077a4 4 0 1 1 4.008 3.9921A3.9996 3.9996 0 0 1 8 12.0077"/></symbol><symbol viewBox="0 0 24 24" id="iyoutube"><path fill="#FF0000" stroke="none" d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></symbol><symbol viewBox="0 0 24 24" id="ithreads"><path fill="#000000" stroke="none" d="M18.263 11.097c-.03-3.486-1.92-5.586-5.111-5.586-2.13 0-3.922.963-4.863 2.499l2.062 1.438c.535-.843 1.272-1.543 2.628-1.543 1.528 0 2.318.85 2.544 2.431a15 15 0 0 0-2.236-.173c-4.125 0-6.068 1.867-6.068 4.336s1.943 3.99 4.804 3.99c3.139 0 5.013-2.115 5.781-4.735.798.361 1.348 1.204 1.348 2.47 0 3.387-3.907 5.232-7.22 5.232-4.885 0-8.077-3.207-8.077-8.424 0-6.392 4.223-10.487 9.9-10.487 3.808 0 5.69 1.671 6.97 3.914l2.108-1.475C21.44 2.078 18.331 0 13.663 0 6.227 0 1.168 5.277 1.168 12.934c0 7 4.953 11.066 10.856 11.066 4.878 0 9.809-2.846 9.809-7.716 0-2.545-1.46-4.231-3.569-5.187m-6.33 4.855c-1.077 0-2.026-.512-2.026-1.453 0-1.483 1.822-1.934 3.606-1.934.678 0 1.34.045 1.927.173-.422 1.927-1.671 3.215-3.508 3.214Z"/></symbol><symbol viewBox="0 0 24 24" id="ibluesky"><path fill="#1185FE" stroke="none" d="M5.202 2.857C7.954 4.922 10.913 9.11 12 11.358c1.087-2.247 4.046-6.436 6.798-8.501C20.783 1.366 24 .213 24 3.883c0 .732-.42 6.156-.667 7.037-.856 3.061-3.978 3.842-6.755 3.37 4.854.826 6.089 3.562 3.422 6.299-5.065 5.196-7.28-1.304-7.847-2.97-.104-.305-.152-.448-.153-.327 0-.121-.05.022-.153.327-.568 1.666-2.782 8.166-7.847 2.97-2.667-2.737-1.432-5.473 3.422-6.3-2.777.473-5.899-.308-6.755-3.369C.42 10.04 0 4.615 0 3.883c0-3.67 3.217-2.517 5.202-1.026"/></symbol>
+</defs></svg>
+<div id="shell"></div>
+<div id="alerts" role="status"></div>
+<script>
+'use strict'
+
+// Hand-drawn editorial illustrations, self-contained for offline builds.
+function art(theme=0,box='cover'){
+ const c=theme===0?['#ffe8cf','#ffb879','#ec623a','#126c61']:theme===1?['#c8eddf','#8cd3ba','#147465','#ffa84e']:['#dce7fc','#a9c5ff','#446edf','#f9845b']
+ const [bg,accent,deep,ink]=c
+ const content=theme===0?`
+ <ellipse cx="320" cy="327" rx="192" ry="14" fill="#a73519" opacity=".17"/>
+ <g transform="rotate(-7 294 196)" stroke="#512d24" stroke-width="4" stroke-linejoin="round">
+ <path d="M191 86h259l17 177H179z" fill="#fdf4db"/>
+ <path d="m181 205 278 15 35 74-305-8z" fill="#ffd398"/>
+ <path d="M191 86h259l-8 21H199z" fill="#ffaf69"/>
+ <path d="m181 205 278 15 35 74-305-8z" fill="#f8cd90"/>
+ <path d="M189 286l305 8-3 28-301-8z" fill="#f7ae68"/>
+ <path d="M179 205l10 81 1 28-15-15z" fill="#bd6a43"/>
+ <path d="M312 294h62v9h-62z" fill="#51322c"/>
+ <g transform="translate(327 212) scale(1 .61)">
+ <circle r="130" cy="12" fill="#b7542e"/><circle r="130" fill="#ffa141"/>
+ <circle r="113" fill="#e5582d"/><path fill="#ffdf87" stroke="none" d="M-94-30Q-96-93-39-88Q-18-114 17-96T66-69Q109-72 99-28Q116 6 90 32Q108 84 39 78Q0 114-46 94Q-99 83-84 40Q-118 13-94-30Z"/>
+ <g fill="#cc3e22" stroke="none">${[[-25,-75],[50,-60],[-71,-23],[0,0],[72,10],[-52,43],[17,69]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="21"/><path d="M${x-12} ${y-2}a13 13 0 0 1 15-10" stroke="#fe8b52" fill="none"/>`).join('')}</g>
+ <g fill="#16704d" stroke="none"><path d="M8-42q-38-3-48 28Q4-6 8-42M42 34Q2 19-9 56q37 8 51-22M-65 2q20-6 25 32Q-78 12-65 2M31-9q15-34 39-22Q59-1 31-9"/></g></g></g>
+ <g transform="translate(373 34) rotate(13 57 68)" stroke="#183747" stroke-width="4">
+ <circle cx="65" cy="65" r="62" fill="#148675"/><circle cx="65" cy="65" r="49" fill="#fffcf1"/>
+ <path d="M65 26v9M26 65h9M65 104v-9M104 65h-9" stroke-linecap="round"/>
+ <path d="M65 39v26L43 81" stroke-width="7" fill="none" stroke-linecap="round"/>
+ <circle cx="65" cy="65" r="6" fill="#f06c32"/></g>
+ <g stroke="#c55027" stroke-width="6" stroke-linecap="round"><path d="M132 113l-30-18m24 39-49-3m53 26-29 9M332 61l-4-23m23 26 11-35"/></g>`:`
+ <ellipse cx="317" cy="310" rx="202" ry="20" fill="#172346" opacity=".13"/>
+ <g transform="rotate(7 371 223)" stroke="#173041" stroke-width="5" stroke-linejoin="round">
+ <path d="M373 243h52l24 54h-86z" fill="#55758c"/>
+ <rect x="215" y="68" width="311" height="193" rx="20" fill="#243c4f"/>
+ <rect x="227" y="80" width="287" height="165" rx="10" fill="#e4f4f0" stroke="none"/>
+ ${[0,1,2].map((n)=>`<g transform="translate(${239+n*90} 97)" stroke="none"><rect width="82" height="130" rx="8" fill="white"/><rect width="82" height="26" rx="5" fill="${[deep,ink,'#6985db'][n]}"/><path d="M12 43h55M12 61h33M12 80h54M12 102h40" stroke="#b0c6ce" stroke-width="7"/></g>`).join('')}</g>
+ <g transform="rotate(-9 214 224)" stroke="#203443" stroke-width="4">
+ <rect x="135" y="47" width="133" height="257" rx="22" fill="${deep}"/>
+ <rect x="144" y="57" width="115" height="236" rx="14" fill="#fff9e7"/>
+ <path d="M182 67h40" stroke-width="9" stroke-linecap="round"/>
+ <circle cx="203" cy="141" r="42" fill="${ink}"/><path d="M182 140l16 15 26-31" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+ <g stroke="#a0b6bb" stroke-width="7" stroke-linecap="round"><path d="M165 209h73m-73 18h50"/></g>
+ <rect x="163" y="250" width="77" height="23" rx="8" stroke="none" fill="${deep}"/></g>
+ <path d="M108 87 74 71m28-7-18-30m45 20-1-33M546 153l37-27m-35 53 29-5" stroke="${deep}" stroke-width="7" fill="none" stroke-linecap="round"/>`
+ return `<div class="${box}"><svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+ <rect width="640" height="360" fill="${bg}"/><circle cx="320" cy="196" r="224" fill="${accent}" opacity=".48"/>
+ <path d="M0 260q95-44 200 0t230 10 210-30v120H0Z" fill="${accent}" opacity=".77"/>
+ <g fill="${deep}" opacity=".92">${[0,1,2,3,4].map(j=>`<rect y="${286+j*20}" x="${-8+j%2*18}" width="18" height="20"/><rect y="${286+j*20}" x="${28+j%2*18}" width="18" height="20"/><rect y="${286+j*20}" x="${65+j%2*18}" width="18" height="20"/>`).join('')}</g>
+ <g fill="white"><path d="M575 54q-3 24-26 27 22 4 26 27 6-22 27-27-23-3-27-27M88 179q-4 24-22 24 18 4 22 23 3-19 23-23-20-3-23-24"/></g>
+ ${content}</svg></div>`
+}
+
+const $=s=>document.querySelector(s)
+const icons=(name,n=20)=>`<svg class="ic" width="${n}" height="${n}" aria-hidden="true"><use href="#i${name}"/></svg>`
+const i=icons
+const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const btn=(text,cmd,cls='',symbol='')=>`<button data-do="${cmd}" class="btn ${cls}">${symbol?i(symbol,17):''}${text}</button>`
+const tap=(text,cmd,cls='textbtn')=>`<button class="${cls}" data-do="${cmd}">${text}</button>`
+const pill=(t,c='',s='')=>`<span class="pill ${c}">${s?i(s,14):''}${t}</span>`
+const band=(a,b='')=>`<div class="line"><div class="grow">${a}</div>${b}</div>`
+const txt=(a,b='')=>`<span class="grow"><b>${a}</b>${b?`<small>${b}</small>`:''}</span>`
+const stack=(...a)=>`<div class="stack">${a.join('')}</div>`
+const label=(a,b='')=>`<div class="label">${a}${b}</div>`
+const card=(v,c='')=>`<div class="card ${c}">${v}</div>`
+const sheet=(...a)=>`<section class="sheet">${a.join('')}</section>`
+const note=(title,body='',tone='blue',icon='Info')=>`<div class="notice ${tone}">${i(icon)}${txt(title,body)}</div>`
+const logo=(name,col='')=>`<span class="iconbox ${col}">${i(name)}</span>`
+const networks=['vk','facebook','youtube','telegram','threads','bluesky','instagram']
+function net(n){return networks.includes(n)?`<span class="net">${i(n,24)}</span>`:logo(n,'blue')}
+const arrow=i('ChevronRight',18)
+function row(n,a,b='',tail='',cmd='',c=''){
+const tag=cmd?'button':'div'
+return `<${tag} class="row ${c}" ${cmd?'data-do="'+cmd+'"':''}>${n?net(n):''}${txt(a,b)}${tail}${cmd&&!tail?arrow:''}</${tag}>`
+}
+const check=(yes,one=false)=>`<span class="${one?'dot':'tick'} ${yes?'on':''}">${yes&&!one?i('Check',16):''}</span>`
+function pick(a,b,yes,cmd,one=false,n=''){return tap((n?net(n):'')+txt(a,b)+check(yes,one),cmd,'pick')}
+const tabs=(list,cmd,v,rail=false)=>`<div class="${rail?'rail':'tabs'}">${list.map((a,j)=>tap(a,cmd+':'+j,(rail?'chip ':'')+(v===j?'on':''))).join('')}</div>`
+const meter=(value,n=3)=>`<div class="meter"><div style="width:${100*value/n}%;background:${value===n?'#15956d':'#3e71d8'}"></div></div>`
+const navItems=[['Home','Главная','home'],['CircleCheck','Согласование','queue'],['CalendarDays','Контент','progress'],['ClipboardList','Задания','tasks'],['Ellipsis','Ещё','all']]
+const names={queue:'Согласование',plan:'Контент-план',audience:'Выбор аудитории',bindings:'Где используется',ideas:'Выбор идей',base:'Выбор основы',progress:'План поста',review:'Согласование поста',video:'Сборка видео',assembly:'Задание на сборку',chunks:'Чанки',blocked:'Выход приостановлен',exclude:'Исключить из поста',spanish:'Выпуск без Telegram',home:'RestoApp',tasks:'Задания',all:'Все экраны',revise:'На доработку',confirm:'Проверка перед выходом',format:'Тип поста',notices:'Уведомления',edit:'Редактор поста',done:'Решение сохранено'}
+const descriptions=['Вопросы и материалы по очереди','Состав и расписание выпуска','Смена канала при прежнем количестве','Последствия смены аудитории','Своя идея и пожелание','Сравнение текста и иллюстрации','Статусы по форматам и дозаполнение','Материал, получатель и время','Кадр, длительность и способ сборки','Окно отмены и ход работы','Выбор материалов для клипа','Отключение канала после согласования','Только один формат одного поста','Испанская редакционная основа']
+let s={enText:'When should the kitchen call the courier?\\n\\nThe kitchen sends an alert five minutes before the pizza is ready. The courier can time the pickup without waiting at the counter.',filter:0,lang:0,selected:[0],wish:'',custom:'',view:1,chosen:false,schedule:0,auto:true,diff:false,format:0,frame:0,duration:0,replace:0,chunks:[0,1],chunkFilter:0,query:'',assembly:0,excluded:false,reason:'Для этого сюжета нет видеоматериала',text:'Как сократить ожидание курьера?\n\nКухня отмечает, когда пицца отправляется в печь. Курьер получает сигнал за пять минут до готовности и приезжает к выдаче.',approved:false,revise:'',reviewEdit:false,skip:false,more:false,order:false,esText:"La cocina avisa al repartidor cinco minutos antes de sacar la pizza del horno. Así el pedido sale caliente y nadie espera en la puerta.",submitted:false,postType:[0,1,2]}
+let path=location.hash.slice(1)
+if(!Object.hasOwn(names,path))path='queue'
+if(path==='audience'||path==='bindings')s.lang=1
+if(path==='spanish')s.lang=2
+if(path==='assembly')s.assembly=Date.now()+15000
+let trail=[],timer
+const ideaData=[
+ ['Как сократить ожидание курьера','Когда кухне пора позвать курьера и как обойтись без звонков.'],
+ ['Почему остывает пицца','Разбираем путь от печи до термосумки и ищем потерянные минуты.'],
+ ['Заказы в час пик','Как разделить очередь зала и доставки на одном экране.']
+]
+const esIdeas=[['¿Cuándo avisar al repartidor?','Как синхронизировать кухню и курьера.'],['La pizza llega caliente','Сколько времени занимает упаковка заказа.'],['Pedidos en hora punta','Как не потерять заказ, когда зал полон.']]
+const people=['Русскоязычные рестораторы','Англоговорящие рестораторы','Испаноговорящие рестораторы']
+const abbr=['ru','en','es']
+const accounts=[
+ [['telegram','Про доставку еды','Telegram · Пост'],['vk','RestoApp','ВКонтакте · Пост и клип']],
+ [['telegram','Food delivery','Telegram · Пост'],['facebook','RestoApp EN','Facebook · Пост'],['threads','@restoapp_en','Threads · Пост'],['youtube','About food delivery','YouTube · Shorts']],
+ [['facebook','RestoApp ES','Facebook · Пост'],['youtube','Sobre comida a domicilio','YouTube · Shorts']]
+]
+const section=()=>['home','queue','progress','tasks','all'].includes(path)?path:['plan','audience','format','bindings','spanish','exclude'].includes(path)?'progress':['assembly','video','chunks'].includes(path)?'tasks':'queue'
+const pageHead=(title,detail='')=>`<div><h1>${title}</h1>${detail?`<small style="font-size:14px;margin-top:6px">${detail}</small>`:''}</div>`
+const heading=(t,sub)=>`<div><h2>${t}</h2>${sub?`<small>${sub}</small>`:''}</div>`
+const back=`<button class="center" aria-label="Назад" data-do="back">${i('ArrowLeft',23)}</button>`
+function mobileHeader(){
+return `<header>${path==='queue'||path==='home'?`<button aria-label="Все экраны" data-do="all" class="brand">P</button>${tap('RestoApp '+i('ChevronDown',15),'home','flex')}<button aria-label="Уведомления" class="badge end" data-do="notices">${i('Bell',22)}</button>${tap("АС","all","avatar")}`:back+`<div class="head">${names[path]}</div><button aria-label="Все экраны" class="center" data-do="all">${i('LayoutGrid',20)}</button>`}</header>`
+}
+function navigation(){
+return `<nav class="nav">${navItems.map(([a,b,c])=>tap(`<span>${i(a,21)}</span>${b}`,c,c===section()?'on':'')).join('')}</nav>`
+}
+function queue(){
+const ready=!s.approved&&!s.submitted
+const nums=[Number(!s.skip&&!s.chosen)+Number(ready)+1,Number(ready),Number(!s.skip&&!s.chosen),1]
+const filters=tabs(['Все','Посты','Идеи','Проблемы'].map((x,j)=>x+'<em>'+nums[j]+'</em>'),'filter',s.filter,true)
+const ideas=tap(logo('Lightbulb','purple')+txt('Какие идеи взять?','Из индустрии · 3 идеи')+pill('Выбрать','purple')+arrow,'ideas','tile')
+const post=sheet(`<div class="flex">${net('telegram')}${txt('Про доставку еды','Telegram · Пост  ·  ru')}${pill('На проверке','amber')}</div>`,
+tap(art(0),'review','coverButton').replace('<button','<button aria-label="Открыть предпросмотр"'),tap('<h2>Как сократить ожидание курьера?</h2>','review',''),
+band(`<span class="muted">${i('CalendarClock',16)}  Сегодня, 18:30</span>`,btn('Проверить','review','sm primary','ArrowRight')))
+const warn=tap(logo('CircleAlert','red')+txt('Аккаунт отключён','RestoApp · VK Клип')+pill('Проверить','red'),'blocked','tile')
+let items=[(s.filter===0||s.filter===2)&&!s.skip&&!s.chosen?ideas:'',(s.filter===0||s.filter===1)&&ready?post:'',(!s.filter||s.filter===3)?warn:''].join('')
+return [pageHead('Согласование','RestoApp · Сегодня, 30 декабря')+filters,items||note('Всё проверено','В этом разделе больше нет открытых вопросов.','green','CircleCheck'),'']
+}
+function plan(){
+const acc=accounts[s.lang]
+return [pageHead('Из индустрии', 'План · Каждый понедельник в 10:00, МСК')+sheet(
+ row('Layers','Тип поста','Из индустрии','', 'format'),
+ row('Users','Аудитория',people[s.lang],'','audience'),
+ band('<b>Сначала предложить идеи</b>',tap(pill(s.auto?'3 → 1':'Выкл.',s.auto?'blue':''),'auto')),
+ label('К первой проверке'),tabs(['Текст','С картинкой','Видео'],'view',s.view)
+ ),stack(label('Площадки · '+acc.length,tap('Изменить','audience')),card(acc.map(([n,a,b])=>row(n,a,b,i('Check',18))).join('')),s.lang===2?note('Основа на испанском','Редакционный черновик без Telegram.'):tap('Где используется этот тип? '+arrow,'bindings')),btn('Запустить один раз',s.lang===2?'spanish':s.auto?'ideas':'base','primary','Play')]
+}
+function audience(){
+return [pageHead('Кому пишем?', 'Фильтр «Соцсети» · Из индустрии')+card(people.map((a,j)=>pick(a,abbr[j]+' · '+[2,4,2][j]+' '+(j===0?'аккаунта из 14':j===1?'аккаунта из 12':'аккаунта из 2'),s.lang===j,'lang:'+j,true)).join('')),
+s.lang===1?stack(label('Изменения состава',pill('4 → 4','blue')),card(row('bluesky','RestoApp Dev','Разработчики · en',pill('Уйдёт','red','Minus'))+row('youtube','About food delivery','Рестораторы · en',pill('Войдёт','green','Plus'))),note('Для YouTube нужен ролик','Текст с иллюстрацией не подходит. Подтвердите замену и выберите формат.','amber','TriangleAlert'),tap('Проверить привязки '+arrow,'bindings')):stack(label('В этот выпуск войдут'),card(accounts[s.lang].map(a=>row(...a,i('Check',18))).join('')),s.lang===2?note('Здесь нет Telegram','Можно начать с черновика на испанском.'):note('Только соцсети','Канал сообщества и выключенный RuTube не участвуют.')),
+btn('Назад','back')+btn(s.lang===1?'Выбрать формат':'Применить',s.lang===1?'format':s.lang===2?'spanish':'plan','primary')]
+}
+function bindings(){
+return [band(net('bluesky')+`<h1 style="margin-top:10px">RestoApp Dev</h1><small>Bluesky · Разработчики · en</small>`,pill('Активен','green'))+
+note('Смена аудитории','Один план изменится. Для уже начатого поста понадобится повторная проверка.','amber','TriangleAlert'),
+stack(label('Будущие выпуски'),card(row('CalendarDays','Из индустрии — en','Пн, 10:00 · 4 аккаунта','','plan')+row('Layers','Из индустрии','Тип поста · 2 плана','','format')+row('Paperclip','Подпись DEV','Чанк · Версия 3','','chunks')),label('В работе и запланировано'),card(row('ClipboardList','Адаптировать текст','Задание · В работе','','tasks')+row('Clock','Заказы в час пик','Завтра, 12:00 · Отложено',pill('Проверить','amber'),'blocked'))),
+btn('Сравнить состав','audience','primary','Users')]
+}
+function format(){
+const list=s.lang===1?['YouTube · Shorts','YouTube · Видео']:['Telegram · Пост','VK · Пост','VK · Клип']
+return [pageHead('Из индустрии','Тип поста · Используется в двух планах')+sheet(heading('Как выбирать площадки'),tabs(['По аудитории','Вручную'],'format',s.format),row('Users',s.format?'Конкретные аккаунты':people[s.lang],s.format?'Фиксированный список':'Категория «Соцсети»','','audience')),stack(label('Обязательные форматы'),card(list.map((v,j)=>pick(v,j===2||s.lang===1&&j===0?'Вертикальное видео · 9:16':s.lang===1?'Горизонтальное · 16:9':'Текст и иллюстрация',s.postType.includes(j),'postType:'+j)).join('')),note('Только будущие выпуски','У начатых постов останется прежний состав.')),btn('Сохранить в макете','keepType','primary')]
+}
+
+function ideas(){
+const list=s.lang===2?esIdeas:ideaData
+const total=s.selected.length+Number(!!s.custom.trim())
+return [pageHead('Какие идеи взять?','Из индустрии · '+abbr[s.lang]+' · 3 предложения')+list.map(([a,b],j)=>tap(check(s.selected.includes(j))+txt(a,b+(j===0?'<span class="agent">Рекомендация агента</span>':'')), 'idea:'+j,'tile idea '+(s.selected.includes(j)?'on':''))).join(''),
+stack(tap(i('Plus',16)+' Добавить свою идею','custom'),s.more||s.custom?`<input placeholder="Тема своего поста" aria-label="Своя идея" data-bind="custom" value="${esc(s.custom)}">`:'',
+label('Пожелание к выбранным идеям'),`<input aria-label="Пожелание" placeholder="Например, без эмодзи" data-bind="wish" value="${esc(s.wish)}">`,band(tap('Другие идеи','newIdeas'),tap('Пропустить выпуск','skip'))),
+btn('Подготовить '+total+' '+(total===1?'пост':'поста'),'prepare','primary','Sparkles').replace('<button','<button id="prepare"'+(total?'':' disabled'))]
+}
+function preview(es=false){
+const caption=es?s.esText:s.lang===1?s.enText:s.text
+return sheet(`<div class="flex">${es?logo('FileText','purple'):net('telegram')}${txt(es?'Черновик · es':s.lang===1?'Food delivery':'Про доставку еды',es?'Без привязки к каналу':'Telegram · Пост')}${pill('Версия 3')}</div>`,
+s.view===1?art(s.art||0):s.view===2?movie():'',
+`<p class="post">${esc(caption)}</p>`,band(tap(i('Pencil',16)+' Править','edit'),s.view===1?tap('Заменить картинку','revise'):tap('К сборке видео','video')))
+}
+function base(){
+ const es=s.lang===2
+ return [heading(es?'Основа на испанском':'Сравните подачи','Из индустрии · '+(s.selected.length>1?'Первый сюжет из '+s.selected.length:'Один сюжет'))+tabs(['Текст','С картинкой','Видео'],'view',s.view),
+preview(es)+note('Основа для адаптаций','Выход на площадках нужно будет утвердить отдельно.','blue','Layers'),
+btn('Выбрать основу','choose','primary','Check')]
+}
+function spanish(){
+return [pageHead('Выпуск на испанском','Как это работает внутри · es')+sheet(heading('С чего начать'),pick('Редакционный черновик','Без публикации на площадке',true,'spanish',true,'FileText'),note('Telegram не требуется','Черновик не появится в расписании.','green','CheckCircle2')),
+stack(label('Два обязательных выхода'),card(row('facebook','RestoApp ES','Facebook · Пост',pill('Текст','blue'))+row('youtube','Sobre comida a domicilio','YouTube · Shorts',pill('9:16'))),card(row('Lightbulb','Предложить 3 идеи','Выбрать одну для подготовки','','ideas'))),
+btn('К выбору идей','ideas','primary','ArrowRight')]
+}
+function progress(){
+const es=s.lang===2,n=(es?2:3)-Number(s.excluded)
+if(s.lang===1){
+ const left=4-Number(s.excluded)
+ return [heading('When should the kitchen call the courier?','Из индустрии · en')+sheet(band('<b>Готово 3 из '+left+'</b>',pill('В работе','blue')),meter(3,left),'<small>Утверждено 0 · Вышло 0</small>'),
+ stack(label('Аккаунты и форматы'),card(accounts[1].map(([n,title,b],j)=>row(n,title,b,j===3?pill(s.excluded?'Исключён':s.order?'В работе':'Нет варианта','amber'):pill('Готов','green'))).join('')),tap(s.excluded?'Вернуть Shorts в план':'Исключить Shorts из поста','exclude')),
+ btn(s.excluded?'Вернуть Shorts':s.order?'Открыть задание':'Подготовить недостающее (1)',s.excluded?'exclude':s.order?'assembly':'video','primary')]
+ }
+ const done=es||s.chosen?0:1
+
+ const vkApprove=s.approved&&s.reviewEdit
+ const tgApprove=s.approved&&!s.reviewEdit
+const status=s.excluded?pill('Исключён',''):s.order?pill('В работе','blue'):pill('Нет варианта','amber')
+let rows=es?row('facebook','RestoApp ES','Пост · es',pill('Готов','green'),'base')+row('youtube','Sobre comida a domicilio','Shorts · 9:16',status,'video'):
+row('telegram','Про доставку еды',done?'Пост · 12:00':'Пост · 18:30',done?pill('Вышел','green','CheckCheck'):pill(tgApprove?'Утверждён':'На проверке',tgApprove?'green':'blue'),done?'':'reviewTelegram')+row('vk','RestoApp','Пост · 18:30',pill(vkApprove?'Утверждён':'На проверке',vkApprove?'green':'blue'),'reviewVK')+row('vk','RestoApp','Клип · 9:16',status,s.excluded?'exclude':'video')
+return [heading(es?'¿Cuándo avisar al repartidor?':s.text.split('\n')[0],'Из индустрии · '+(es?'es':'ru'))+tabs(['По типу','Площадки'],'progressTab',0)+sheet(
+band('<b>План поста</b>',pill(s.excluded?'Исключено 1':'В работе','blue')),
+`<div class="trio">${['Готово','Утверждено','Вышло'].map((t,j)=>{let k=[es?1:2,done+Number(!es&&(vkApprove||(!done&&tgApprove))),done][j];return `<div><b>${k}<span class="muted"> / ${n}</span></b>${meter(k,n)}<small>${t}</small></div>`}).join('')}</div>`),
+stack(label('Аккаунты и форматы'),card(rows),s.excluded?note('Клип исключён',esc(s.reason),'amber'):s.order?note('Сборка в работе','После сборки клип вернётся на согласование.','blue','Film'):note(es?'Не хватает Shorts':'Не хватает клипа','Остальные варианты останутся без изменений.','amber','CircleAlert'),tap(s.excluded?'Вернуть в план поста':'Исключить только из этого поста','exclude')),
+btn(s.excluded?'Вернуть клип':s.order?'Открыть задание':'Подготовить недостающее (1)',s.excluded?'exclude':s.order?'assembly':'video','primary','WandSparkles')]
+}
+function review(){
+const network=s.reviewEdit?'vk':'telegram'
+const name=s.reviewEdit?'RestoApp':'Про доставку еды'
+return [sheet(`<div class="flex">${net(network)}${txt(name,(s.reviewEdit?'ВКонтакте':'Telegram')+' · Пост · ru')}${pill('Версия 3')}</div>`,art(0),`<p class="post">${esc(s.text)}</p>`,band(tap(i('Pencil',16)+' Изменить','edit'),tap('По типу '+arrow,'progress'))),
+card(row('Users','Русскоязычные рестораторы','RestoApp · '+(s.reviewEdit?'Отправит агент':'Отправит OpenPost'))+row('CalendarClock',s.schedule?'Завтра, 12:00':'Сегодня, 18:30','Москва · UTC+3',tap('Изменить','schedule')))+
+(s.approved?note('Выход разрешён','Материал в расписании.','green','Check'):s.submitted?note('На доработке',esc(s.revise),'amber'):note('Материал готов к выходу','Открытых правок нет. Аккаунт активен.','green','CheckCircle2')),
+s.approved?btn('Отозвать утверждение','revoke'):s.submitted?btn('К очереди','queue','primary'):btn('На доработку','revise')+btn('Утвердить','confirm','primary','Check')]
+}
+function confirm(){
+return [pageHead('Разрешить выход?','Вы подтверждаете только этот вариант.')+card(row(s.reviewEdit?'vk':'telegram',s.reviewEdit?'RestoApp':'Про доставку еды',(s.reviewEdit?'ВКонтакте':'Telegram')+' · Пост · Версия 3')+row('Users',people[0],'Язык · ru')+row('Clock',s.schedule?'Завтра в 12:00':'Сегодня в 18:30','Москва · UTC+3')),
+sheet(art(0),heading('Как сократить ожидание курьера?'))+note('Демонстрация','Действие изменит только этот макет.','blue','ShieldCheck'),
+btn('Назад','back')+btn('Подтвердить','approve','primary','Check')]
+}
+function movie(){
+return `<div class="poster">${art(1,'movie '+['','square','land'][s.frame])}<span class="play">${i('Film',23)}</span><div class="time">00:${[15,30,45][s.duration]}</div></div>`
+}
+function video(){
+const channel=s.lang!==0?'YouTube · Shorts':'VK · Клип'
+return [heading(channel+' · '+['9:16','1:1','16:9'][s.frame], 'Из фото и текста · Версия 3')+movie(),
+stack(label('Кадр'),tabs(['9:16','1:1','16:9'],'frame',s.frame),
+label('Длительность'),tabs(['15 с','30 с','45 с'],'duration',s.duration),
+card(row('Paperclip','Чанки','Выбрано · '+s.chunks.length,'','chunks')),
+tabs(['Новый вариант','Заменить'],'replace',s.replace),
+`<small>${s.frame?'Для этого формата выберите вертикальный кадр 9:16.':s.replace?'После замены потребуется новое согласование.':'Исходный пост сохранится. На отмену будет 15 секунд.'}</small>`),
+btn('Сохранить и отправить на сборку','build','primary','Film').replace('<button','<button'+(s.frame?' disabled':''))]
+}
+function assembly(){
+const left=Math.max(0,Math.ceil((s.assembly-Date.now())/1000))
+return [pageHead(left?'Сборка через '+left+' с':'В очереди', (s.lang!==0?'YouTube · Shorts':'VK · Клип')+' · 9:16 · '+[15,30,45][s.duration]+' с')+
+movie()+meter(15-left,15),sheet(row('Check','Параметры сохранены','Версия 3 · '+'чанков '+s.chunks.length,pill('Готово','green'))+row('Timer',left?'Можно отменить':'Ожидание агента',left?'Исходный пост останется на месте':'Задание доступно для сборки',pill(left?left+' с':'В очереди','blue').replace('class=', 'id="clock" class='))+row('Circle','Проверка результата','Понадобится новое утверждение')),
+btn('Отменить сборку','undo')+btn('К посту','progress','primary')]
+}
+function chunks(){
+const list=[['Знакомство','Интро · v3 · 00:04','Film'],['Логотип RestoApp','Изображение · v2','Image'],['Концовка клипа','Видео · v1 · 00:03','Video'],['Подпись DEV','Только для Bluesky · en','AlignLeft']]
+const renderRows=()=>list.map(([a,b,n],j)=>(!s.chunkFilter||s.chunkFilter===1&&j!==3||s.chunkFilter===2&&s.chunks.includes(j))&&(a+b).toLowerCase().includes(s.query.toLowerCase())?pick(a,b,s.chunks.includes(j),'chunk:'+j,false,n):'').join('')||'<small>Нет подходящих материалов</small>'
+return [pageHead('Чанки для клипа','Выбрано '+s.chunks.length+' · Закреплены версии запуска')+`<input data-bind="query" aria-label="Поиск" placeholder="Поиск по названию" value="${esc(s.query)}">`+tabs(['Все','Подходят','Выбраны'],'chunkFilter',s.chunkFilter),card(renderRows(),'chunklist')+note('Разные области применения','Подпись другого канала не попадёт в задание.'),btn('Применить ('+s.chunks.length+')','video','primary','Check')]
+}
+function blocked(){
+return [note('Аккаунт отключён','Разрешение на выход приостановлено. Публикация не отправлена.','red','TriangleAlert')+sheet(`<div class="flex">${net('vk')}${txt('RestoApp','VK · Клип · ru')}${pill('Остановлено','red')}</div>`,art(1),heading('Как сократить ожидание курьера?')),
+card(row('Clock','Сегодня, 18:30','Плановое время · Москва')+row('History','Изменение в 16:05','Аккаунт отключён после согласования')+row('Waypoints','Проверить привязки','Какие планы затронуты','','bindings'))+`<small>После подключения потребуется повторное согласование. Остальные площадки продолжат работу.</small>`,btn('Исключить из этого поста','exclude')+btn('К плану','progress','primary')]
+}
+function exclude(){
+return [pageHead(s.excluded?'Вернуть формат?':'Исключить клип?', 'Только для поста «Как сократить ожидание курьера?»')+card(row(s.lang!==0?'youtube':'vk',s.lang!==0?'YouTube · Shorts':'RestoApp · VK Клип','Вертикальное видео · 9:16')+row('ListChecks','Обязательные выходы','В других постах состав не изменится',pill(s.lang===1?(s.excluded?'3 → 4':'4 → 3'):s.lang===2?(s.excluded?'1 → 2':'2 → 1'):(s.excluded?'2 → 3':'3 → 2'),'blue'))),
+stack(label('Причина исключения'),`<textarea rows="3" data-bind="reason" aria-label="Причина" ${s.excluded?'readonly':''}>${esc(s.reason)}</textarea>`,note(s.excluded?'Нужно новое согласование':'Тип и расписание сохранятся',s.excluded?'Возврат не запускает отправку или сборку.':'Клип можно вернуть в план этого поста. Черновик и правки сохранятся.','amber','Info')),btn('Назад','back')+btn(s.excluded?'Вернуть в план':'Исключить клип','excludeNow',s.excluded?'primary':'danger')]
+}
+
+function other(){
+ if(path==='home')return [pageHead('RestoApp','Редакция · 30 декабря')+sheet(row('CircleCheck','Согласование','Материалы и вопросы','','queue')+row('CalendarDays','Из индустрии','Открыть план','','plan')+row('ClipboardList','Задания','Статус подготовки','','tasks')),sheet(row('Users','Аудитории','Выбор каналов','','audience')+row('Waypoints','Где используется','Проверка привязок','','bindings')+row('Layers','Типы постов','Требования и форматы','','format')), '']
+ if(path==='tasks'||path==='notices')return [pageHead(names[path],'RestoApp · Сегодня')+sheet(row('Lightbulb','Выберите идеи','3 варианта · Из индустрии','','ideas')+row('FileText','Материал на проверке','Про доставку еды · Telegram','','review')+row('CircleAlert','Выход приостановлен','RestoApp · VK','','blocked')),sheet(row('Film',s.order?'Сборка клипа':'Подготовить клип','Клип · 9:16','',s.order?'assembly':'video')+row('ListChecks','Проверить план поста','Аккаунты и форматы','','progress')), '']
+ if(path==='edit'||path==='revise'){
+ const edit=path==='edit',field=edit?(s.lang===2?'esText':s.lang===1?'enText':'text'):'revise'
+ return [heading('Как сократить ожидание курьера?','Версия 3')+art(0),stack(label(edit?'Текст поста':'Что изменить?'),`<textarea rows="6" aria-label="Текст" id="editor" placeholder="Например, замените иллюстрацию на фото кухни">${esc(s[field]||'')}</textarea>`,edit?tap('Настроить сборку клипа','video'):note('Правки для этого варианта','Остальные выходы останутся без изменений.')),btn('Отмена','back')+btn(edit?'Сохранить':'Вернуть агенту',edit?'saveEdit':'saveNotes','primary')]
+ }
+ if(path==='done')return [note(s.submitted?'Возвращено на доработку':'Утверждено в макете','Публикации и отправки не было.','green','CheckCircle2')+art(0),sheet(row('CalendarDays','План поста','Посмотреть остальные варианты','','progress')+row('CircleCheck','Согласование','Вернуться к очереди','','queue')),btn('Все экраны','all','primary')]
+ const items=Object.keys(names).slice(0,14).map((k,j)=>row('',(j+1)+'. '+names[k],descriptions[j],'',k))
+ return [pageHead('Экраны OpenPost','Локальный прототип · Без публикаций')+card(items.slice(0,7).join('')),card(items.slice(7).join(''))+card(row('Layers','Тип поста','Форматы по аккаунтам','','format')+row('Bell','Уведомления','Пример переходов','','notices')),btn('Начать заново','reset','','RotateCcw')]
+}
+const views={queue,plan,audience,bindings,format,ideas,base,spanish,progress,review,confirm,video,assembly,chunks,blocked,exclude}
+function layout([intro,content,actions]){
+ const foot=actions?`<footer>${actions}</footer>`:navigation()
+ return mobileHeader()+`<div id="page"><main class="col"><div class="col intro">${intro}</div><div class="col details">${content}</div></main></div>`+foot
+}
+function render(keep=false){
+ const y=keep?$('#page')?.scrollTop:0
+ const focus=document.activeElement?.dataset.bind
+ const anchor=document.activeElement?.selectionStart
+ $('#shell').innerHTML=layout((views[path]||other)())
+ $('#page').scrollTop=y||0
+ document.title=names[path]+' · OpenPost'
+ if(keep&&focus){const f=document.querySelector('[data-bind="'+focus+'"]');if(f){f.focus();if(anchor!=null)f.setSelectionRange(anchor,anchor)}}
+}
+function go(k,remember=true){
+ if(k==='back'){k=trail.pop()||'queue';remember=false}
+ if(remember&&k!==path)trail.push(path)
+ if(k==='spanish')s.lang=2
+ if(k==='review'&&path==='queue'){s.reviewEdit=false;s.lang=0}
+ if(k==='plan'&&path==='bindings')s.lang=1
+ if(k==='audience'&&['all','home','queue'].includes(path))s.lang=1
+ if(k==='assembly'&&s.assembly===0)s.assembly=Date.now()+15000
+ path=k
+ render()
+}
+function flash(t){clearTimeout(timer);$('#alerts').innerHTML='<div class="toast">'+esc(t)+'</div>';timer=setTimeout(()=>$('#alerts').replaceChildren(),2600)}
+function toggle(k,v){s[k]=s[k].includes(v)?s[k].filter(j=>j!==v):[...s[k],v]}
+document.addEventListener('input',e=>{
+ const k=e.target.dataset.bind
+ if(!k)return
+ s[k]=e.target.value
+ if(k==='custom'){
+ const n=s.selected.length+Number(!!s.custom.trim())
+ $('#prepare').disabled=!n;$('#prepare').textContent='Подготовить '+n+' '+(n===1?'пост':'поста')
+ }
+ if(k==='query')$('.chunklist').outerHTML=chunks()[1].split('<div class="notice')[0]
+})
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-do]')
+ if(!el)return
+ const [a,par]=el.dataset.do.split(':'),j=Number(par)
+ if(Object.hasOwn(names,a)||a==='back')return go(a)
+ if(['frame','duration','view','filter','format','replace','chunkFilter','lang'].includes(a)){
+  s[a]=j;return render(true)
+ }
+ switch(a){
+ case 'auto': s.auto=!s.auto;break
+ case 'postType': toggle('postType',j);break
+ case 'keepType': if(!s.postType.length)return flash('Выберите хотя бы один формат');go('plan');return flash('Изменения сохранены в макете')
+ case 'idea':toggle('selected',j);break
+ case 'custom':s.more=true;render(true);return $('[data-bind="custom"]').focus()
+ case 'newIdeas':{const arr=s.lang===2?esIdeas:ideaData;arr.push(arr.shift());s.selected=[0];flash('Подборка обновлена');break}
+ case 'prepare':{
+ if(!s.selected.length&&!s.custom.trim())return flash('Отметьте идею')
+ const item=(s.lang===2?esIdeas:ideaData)[s.selected[0]]
+ const title=item?.[0]||s.custom.trim()
+ if(s.lang===2)s.esText=title+'\n\n'+(esIdeas.indexOf(item)===0?s.esText:'Una entrega a tiempo empieza en la cocina.')
+ else {
+ s.text=title+(title.endsWith('?')?'':'?')+'\n\n'+(item?.[1]||s.wish||'Черновик для первой проверки.')
+ if(title==='Как сократить ожидание курьера')s.text=title+'?\n\nКухня отмечает, когда пицца отправляется в печь. Курьер получает сигнал за пять минут до готовности и приезжает к выдаче.'
+ }
+ s.art=s.selected[0]||0;s.skip=false;return go('base')
+ }
+ case 'skip':s.skip=true;return go('queue')
+ case 'choose':s.chosen=true;s.approved=false;s.reviewEdit=false;return go('progress')
+ case 'reviewTelegram':s.reviewEdit=false;return go('review')
+ case 'reviewVK':s.reviewEdit=true;return go('review')
+ case 'progressTab':if(j)return go('plan');break
+ case 'schedule':s.schedule=1-s.schedule;break
+ case 'approve':s.approved=true;s.submitted=false;return go('done')
+ case 'revoke':s.approved=false;break
+ case 'saveEdit':case 'saveNotes':{
+ const text=$('#editor').value.trim()
+ if(!text)return flash('Заполните поле')
+ if(a==='saveEdit'){s[s.lang===2?'esText':s.lang===1?'enText':'text']=text;s.approved=false;return go('back')}
+ s.revise=text;s.submitted=true;s.approved=false;return go('done')
+ }
+ case 'chunk':if(j===3)return flash('Подпись подходит только для Bluesky');if(j===0)return flash('Обязательное интро для клипа');toggle('chunks',j);break
+ case 'build':s.assembly=Date.now()+15000;s.order=true;return go('assembly')
+ case 'undo':s.assembly=0;s.order=false;go('video');return flash('Сборка отменена. Параметры сохранены')
+ case 'excludeNow':if(!s.reason.trim())return flash('Укажите причину');s.excluded=!s.excluded;s.order=false;return go('progress')
+ case 'reset':location.hash='queue';return location.reload()
+ }
+ render(true)
+})
+// Keep controls mounted while the clock ticks so a press cannot disappear.
+setInterval(()=>{
+ if(path!=='assembly')return
+ const seconds=Math.max(0,Math.ceil((s.assembly-Date.now())/1000))
+ const clock=$('#clock')
+ if(!clock||clock.textContent==='В очереди')return
+ if(!seconds){render(true);return}
+ clock.textContent=seconds+' с'
+ $('main h1').textContent='Сборка через '+seconds+' с'
+ $('.meter>div').style.width=100*(15-seconds)/15+'%'
+},250)
+window.addEventListener('hashchange',()=>{const k=location.hash.slice(1);if(Object.hasOwn(names,k))go(k)})
+render()
+</script></body></html>

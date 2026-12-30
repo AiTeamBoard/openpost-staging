@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self' file: blob:; connect-src 'none'; form-action 'none'">
+<title>OpenPost · Согласование экранов</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#142847;--muted:#5a6d88;--line:#dce3ee;--blue:#2358bf;background:#f3f6fa;color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Arial,sans-serif}
+body,h1,p{margin:0}
+button,select,textarea{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:10px;padding:9px 13px;min-height:40px;cursor:pointer;max-width:100%}
+button:hover{border-color:#7492c7}
+button:disabled{opacity:.38;cursor:auto}
+button:focus-visible,textarea:focus,select:focus{outline:3px solid #629afd;outline-offset:1px}
+header{height:64px;background:white;display:flex;align-items:center;gap:13px;padding:0 26px;border-bottom:1px solid var(--line)}
+header .logo{border-radius:10px;background:var(--ink);color:white;width:34px;height:34px;display:grid;place-items:center;font-weight:820;font-size:21px}
+header b{letter-spacing:-.6px;font-size:20px}.sep{border-left:1px solid var(--line);padding-left:15px;color:var(--muted)}
+header button{font-size:14px;font-weight:600}
+#totals{margin-left:auto;color:var(--muted);font-size:14px}
+main{max-width:1540px;margin:0 auto;padding:clamp(15px,2.3vw,33px)}
+.flex,.tools,.step,.heading{display:flex;align-items:center;gap:12px}.heading{justify-content:space-between;gap:16px;margin-bottom:18px}
+h1{font-size:clamp(21px,2vw,30px);line-height:1.18;letter-spacing:-.7px}
+p,.fine{color:var(--muted);line-height:1.5;font-size:14px;margin-top:6px}
+.step{gap:7px;flex-shrink:0}
+.step button{font-size:20px;font-weight:600;line-height:20px}
+.step select{min-width:180px;font-size:14px}
+#compare{display:grid;grid-template-columns:minmax(235px,23.1fr) minmax(0,76.9fr);gap:clamp(16px,2vw,35px)}
+.column{min-width:0}
+.tools{margin-bottom:10px;justify-content:space-between}
+.tools h2{font-size:17px;letter-spacing:-.25px;margin:0}
+.tools button{color:var(--blue);background:none;border:0;font-size:14px;padding:0 2px;min-height:30px;font-weight:600}
+.shot{display:block;overflow:hidden;padding:0;cursor:zoom-in;box-shadow:0 3px 12px #243d6109;background:white;width:100%;border-radius:12px}
+.column:first-child .shot{border-radius:21px}
+.shot img{display:block;width:100%}
+.note{padding:14px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.note select{font-size:14px;font-weight:600;width:100%;min-width:0}
+.note textarea{resize:vertical;display:block;cursor:text;min-height:68px;font-size:14px;width:100%;line-height:1.4}
+.note .accept{background:#e0f6ee;color:#075e4a;border-color:#bee2d6}
+.note .change{background:#fff0dd;color:#8a420a;border-color:#ffdeaa}
+.bottom{border-top:1px solid var(--line);padding:16px 0 0;display:flex;justify-content:space-between;align-items:center;gap:17px}
+.primary{background:var(--ink);color:white;border:0;font-weight:600;white-space:nowrap}
+dialog{background:#12233dfa;border:0;margin:0;max-width:none;max-height:none;width:100%;height:100dvh;color:white;padding:0}
+.stage{height:calc(100% - 62px);display:flex;overflow:auto;align-items:safe center;justify-content:safe center;padding:8px}
+.stage img{display:block;max-width:100%;max-height:100%;border-radius:6px;cursor:zoom-in}
+.stage img.big{max-width:none;max-height:none;cursor:zoom-out}
+.modalnav{height:62px;display:flex;align-items:center;gap:10px;padding:8px 16px}
+.modalnav button{color:var(--ink);white-space:nowrap;font-size:14px}
+.modalnav b{margin-right:auto;font-size:15px}
+iframe{background:white;border:0;border-radius:11px;width:100%;height:100%}
+iframe.phone{width:402px;max-height:798px;max-width:100%;border-radius:18px}
+@media(max-width:970px){
+ .heading{align-items:start;flex-direction:column}.step{width:100%}.step select{flex:1;min-width:0}
+ .sep{display:none}main{padding-top:20px}#compare{grid-template-columns:235px minmax(0,1fr)}
+}
+@media(max-width:720px){
+ header{gap:8px;padding:0 12px}header b{font-size:17px}header button{padding:8px;font-size:13px}
+ #totals{font-size:12px;text-align:right}#compare{display:block}.column{margin-bottom:14px}.column:first-child .shot{max-width:365px;margin:auto}
+ .modalnav{padding:6px;gap:6px}.modalnav button{padding:7px;font-size:13px}.modalnav b{font-size:13px}
+ .bottom{align-items:start;flex-direction:column}.fine{font-size:13px}
+}
+</style></head>
+<body>
+<header><div class="logo">P</div><b>OpenPost</b><span class="sep">Согласование интерфейсов</span><span id="totals"></span><button id="download">Скачать решения</button></header>
+<main>
+<div class="heading">
+<div><h1 id="title"></h1><p id="question"></p></div>
+<div class="step"><button id="prev" aria-label="Предыдущий экран">←</button><select id="screen" aria-label="Экран"></select><button id="next" aria-label="Следующий экран">→</button></div>
+</div>
+<div id="compare"></div>
+<div class="bottom"><div class="fine" id="saved">Нажмите на снимок, чтобы увеличить. Отметки остаются в этом браузере. Чтобы передать их, скачайте решения.</div><button id="advance" class="primary">Следующая пара →</button></div>
+</main>
+<dialog id="viewer"><div class="modalnav"><b id="caption"></b><button id="size">Масштаб 1:1</button><button id="close">Закрыть ×</button></div><div class="stage"></div></dialog>
+<script>
+const screens=[
+['queue','Очередь согласования','Можно ли сразу отличить выбор идей, проверку поста и проблему с аккаунтом?'],
+['plan','Контент-план','Понятно ли, какой состав получит разовый запуск и когда сработает расписание?'],
+['format','Тип поста','Видно ли, что для VK нужны сразу пост и клип?'],
+['audience','Выбор аудитории','Станет ли заметна замена Bluesky на YouTube, если количество каналов останется прежним?'],
+['bindings','Где используется','Достаточно ли сведений, чтобы оценить последствия смены аудитории?'],
+['spanish','Выпуск без Telegram','Понятно ли, что испанский черновик не получит отдельной публикации?'],
+['ideas','Выбор идей','Различимы ли своя идея и пожелание к уже выбранным сюжетам?'],
+['base','Выбор основы','Ясно ли, что выбор подачи разрешает адаптацию, а публикацию надо согласовать отдельно?'],
+['progress','План поста','Можно ли найти недостающий клип и заказать только его?'],
+['edit','Редактор поста','Достаточно ли места для текста и понятно ли, как перейти к видео?'],
+['video','Сборка видео','Видна ли разница между заменой поста и добавлением клипа?'],
+['chunks','Чанки','Понятно ли, как выбрать материалы и почему подпись DEV не подходит для клипа?'],
+['assembly','Отмена сборки','Легко ли найти отмену и понять, сколько времени осталось?'],
+['review','Согласование поста','Хватает ли информации о канале, языке, материале и времени выхода?'],
+['revise','На доработку','Понятно ли, как вернуть агенту замечание по конкретному варианту?'],
+['confirm','Проверка перед выходом','Можно ли заметить ошибку в адресате или времени до подтверждения?'],
+['blocked','Отключённый аккаунт','Понятно ли, почему выход приостановлен и что делать дальше?'],
+['exclude','Исключение клипа','Ясно ли, что изменится только этот пост, а остальные выпуски останутся прежними?']
+]
+const device={iphone:'iPhone',web:'Веб'}
+const files={/* shots */}
+function src(kind,code){return files[kind+'/'+code]||kind+'/'+code+'.png'}
+const $=sel=>document.querySelector(sel)
+const opt=['Без решения','Согласовано','Нужны правки']
+const key='openpost-ui-review-20261230-v1'
+let answers={}
+try{answers=JSON.parse(localStorage.getItem(key)||'{}')}catch(e){}
+function save(){
+ const count=Object.values(answers).filter(a=>a.status>0).length
+ $('#totals').textContent=count+' из '+(screens.length*2)+' оценено'
+ try{localStorage.setItem(key,JSON.stringify(answers))}catch(e){$('#saved').textContent='Отметки доступны до закрытия страницы. Скачайте решения, чтобы сохранить их.'}
+}
+let index=Math.max(0,screens.findIndex(row=>row[0]===location.hash.slice(1)))
+const switcher=$('#screen')
+switcher.innerHTML=screens.map(([code,t],j)=>'<option value="'+j+'">'+String(j+1).padStart(2,'0')+' · '+t+'</option>').join('')
+function show(at){
+ index=Math.min(screens.length-1,Math.max(at,0))
+ const [code,title,q]=screens[index]
+ $('#title').textContent=title
+ $('#question').textContent=q
+ switcher.value=index;$('#prev').disabled=!index;$('#next').disabled=index===screens.length-1
+ $('#advance').textContent=index===screens.length-1?'К первой паре ↑':'Следующая пара →'
+ $('#compare').replaceChildren()
+ for(const kind of ['iphone','web']){
+ const id=kind+'/'+code
+ const el=document.createElement('section');el.className='column'
+ el.innerHTML=`<div class="tools"><h2>${device[kind]}</h2><button>Открыть прототип ↗</button></div><button class="shot"><img alt="${device[kind]} · ${title}"></button>
+ <div class="note"><select aria-label="Решение · ${device[kind]}">${opt.map((label,n)=>'<option value="'+n+'">'+label+'</option>').join('')}</select><textarea aria-label="Заметки · ${device[kind]}" placeholder="Замечания к экрану"></textarea></div>`
+ el.querySelector('img').src=src(kind,code)
+ const choice=el.querySelector('select'),input=el.querySelector('textarea')
+ const a=answers[id]||{status:0,text:''}
+ choice.value=a.status;input.value=a.text
+ function update(){a.status=Number(choice.value);a.text=input.value;answers[id]=a;choice.className=['','accept','change'][a.status];save()}
+ choice.onchange=input.oninput=update;update()
+ el.querySelector('.shot').onclick=()=>zoom(kind,false)
+ el.querySelector('.tools button').onclick=()=>zoom(kind,true)
+ $('#compare').append(el)
+ }
+ window.scrollTo(0,0)
+}
+const modal=$('#viewer'),area=$('.stage')
+function zoom(kind,live){
+ const [code,t]=screens[index]
+ $('#caption').textContent=device[kind]+' · '+t
+ $('#size').hidden=live
+ area.replaceChildren()
+ if(live){
+ const frame=document.createElement('iframe')
+ frame.className=kind==='iphone'?'phone':''
+ frame.title='Прототип '+device[kind]
+ frame.setAttribute('sandbox','allow-scripts')
+ frame.src=(files[kind]?URL.createObjectURL(new Blob([Uint8Array.from(atob(files[kind]),c=>c.charCodeAt(0))],{type:'text/html;charset=utf-8'})):kind==='iphone'?'iphone.html':'index.html')+'#'+code
+ area.append(frame)
+ }else{
+ const image=new Image()
+ image.src=src(kind,code);image.alt=t
+ function size(){$('#size').textContent=image.classList.toggle('big')?'Вписать':'Масштаб 1:1'}
+ image.onclick=$('#size').onclick=size
+ $('#size').textContent='Масштаб 1:1'
+ area.append(image)
+ }
+ modal.showModal()
+}
+$('#close').onclick=()=>modal.close()
+modal.onclose=()=>{const f=area.querySelector('iframe');if(f?.src.startsWith('blob:'))URL.revokeObjectURL(f.src.split('#')[0]);area.replaceChildren()}
+switcher.onchange=()=>show(Number(switcher.value))
+$('#prev').onclick=()=>show(index-1)
+$('#next').onclick=()=>show(index+1)
+$('#advance').onclick=()=>show((index+1)%screens.length)
+document.onkeydown=e=>{if(modal.open||['SELECT','TEXTAREA','INPUT'].includes(e.target.tagName))return;if(e.key==='ArrowLeft')show(index-1);if(e.key==='ArrowRight')show(index+1)}
+$('#download').onclick=()=>{
+ let out=['# OpenPost · Решения по экранам','']
+ for(const [k,t] of screens){
+ out.push('## '+t)
+ for(const [p,label] of Object.entries(device)){const r=answers[p+'/'+k]||{};out.push('- '+label+' — '+opt[r.status||0]+(r.text?' · '+r.text:''))}
+ out.push('')
+ }
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out.join('\n')],{type:'text/markdown;charset=utf-8'}));a.download='OpenPost-review.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+show(index)
+</script></body></html>
