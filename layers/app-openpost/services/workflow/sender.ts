@@ -9,7 +9,9 @@ import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { VariantRevisionModel } from "../../models/VariantRevision.js";
-import type { Actor, PlatformPostResult } from "./contracts.js";
+import { WorkflowError, type Actor, type PlatformPostResult } from "./contracts.js";
+import { checkReviewTarget } from "./destinations.js";
+import { variantReadiness } from "../readiness.js";
 import { jsonArray, jsonObject, idOf, idOrNull } from "./dto.js";
 import { journal, move, runTx, sendMarkerOf, setSendMarker } from "./WorkflowServiceImpl.js";
 
@@ -83,7 +85,7 @@ export async function claimForSend(variantId: string, now: Date, leaseMs = SEND_
     const variant = await PostVariantModel.findByPk(variantId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!variant || (variant.status !== "scheduled" && variant.status !== "publishing")) return null;
     if (!variant.platformScheduledAt || new Date(variant.platformScheduledAt).getTime() > now.getTime()) return null;
-    const account = variant.accountId == null ? null : await AccountModel.findByPk(variant.accountId, { transaction: t });
+    const account = variant.accountId == null ? null : await AccountModel.findByPk(variant.accountId, { transaction: t, lock: t.LOCK.SHARE });
     if (!account || account.publishMode !== "openpost") return null;
     if (variant.status === "publishing") {
       const agentTask = await AgentTaskModel.count({
@@ -113,6 +115,17 @@ export async function claimForSend(variantId: string, now: Date, leaseMs = SEND_
       return null;
     }
     const publication = await PublicationModel.findByPk(variant.publicationId, { transaction: t });
+    if (!publication) {
+      await failLocked(t, variant, "Публикация не найдена.");
+      return null;
+    }
+    try {
+      await checkReviewTarget(t, publication.projectId, variant);
+    } catch (e) {
+      if (!(e instanceof WorkflowError)) throw e;
+      await failLocked(t, variant, e.message);
+      return null;
+    }
     const mediaIds = jsonArray(revision.mediaIds);
     const files = mediaIds.length
       ? await MediaFileModel.findAll({
@@ -124,6 +137,12 @@ export async function claimForSend(variantId: string, now: Date, leaseMs = SEND_
     const missing = mediaIds.filter((id) => !byId.get(id)?.storagePath);
     if (missing.length) {
       await failLocked(t, variant, `Медиафайлы не найдены: ${missing.join(", ")}`, { mediaIds: missing });
+      return null;
+    }
+
+    const ready = await variantReadiness(variantId, { transaction: t, live: false });
+    if (!ready.ok) {
+      await failLocked(t, variant, ready.checks.filter(c => !c.ok && c.level === "error").map(c => c.text).join(" "));
       return null;
     }
 

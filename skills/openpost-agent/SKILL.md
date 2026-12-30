@@ -19,6 +19,11 @@ Vocabulary: `openpost.workers.catalog` (harness `claude | codex | agy`, effort `
 
 ## The loop
 
+Match each result to the claimed account ID and assigned format. A format change creates a revision. Read the current variant
+again before submitting. Stop on a changed destination, lost lease or changed task format. Never reuse the previous audience's
+text or chunks for a different destination. For `unschedule`, check the original platform queue and feed. Complete the task with
+`result: { removed: true }` only after verifying removal. Report an already published or unverifiable post through `tasks.fail`.
+
 1. `openpost.tasks.claim` → `null`? Wait 1–5 minutes and claim again.
 2. Read the context: `task`, `project.agentPrompt`, `topic`, `postType`, `accounts[]` (audience — who reads it, write
    for them; language — the audience's; timezone, postTime, publishMode), `variant` / `currentRevision` / `lastFeedback` / `videoNotes`,

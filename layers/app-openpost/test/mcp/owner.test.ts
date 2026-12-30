@@ -146,6 +146,16 @@ describe("an agent that acts for its owner", () => {
     expect((await PostVariantModel.findByPk(second.variantId))!.status).toBe("rejected");
   });
 
+  it("rejects a stale approval and a clip without video even when acting for the owner", async () => {
+    const { caller } = await agent(true);
+    const { variantId, revisionId } = await pending();
+    const clip = await workflow.setVariantFormat(owner, variantId, "short");
+    const approve = (id: string) => callError(server, caller, "openpost.review.approve", { variantId, revisionId: id });
+    expect((await approve(revisionId)).message).toMatch(/^CONFLICT:/);
+    expect((await approve(clip.currentRevisionId!)).message).toMatch(/^VALIDATION:/);
+    expect(await PostVariantModel.findByPk(variantId)).toMatchObject({ status: "pending_review", approvedRevisionId: null });
+  });
+
   it("approves only the version that was shown", async () => {
     const { caller } = await agent(true);
     const { variantId } = await pending();

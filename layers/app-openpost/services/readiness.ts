@@ -1,7 +1,9 @@
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
+import { AgentTaskModel } from "../models/AgentTask.js";
 import { AccountModel } from "../models/Account.js";
 import { normalizePublishMode, type AccountPublishMode, type VariantFormat } from "../models/enums.js";
 import { MediaFileModel } from "../models/MediaFile.js";
+import { PublicationModel } from "../models/Publication.js";
 import { PostVariantModel } from "../models/PostVariant.js";
 import { VariantRevisionModel } from "../models/VariantRevision.js";
 import { contentChecks, formatLabel, formatsOf, normalizeFormat, type ReadinessCheck } from "./formats.js";
@@ -23,6 +25,8 @@ export const TELEGRAM_BOT_UPLOAD_LIMIT = 50 * 1024 * 1024;
 export interface ReadinessItem extends ReadinessCheck {
   /** content = the post itself; delivery = who/what sends it. */
   group: "content" | "delivery";
+  /** Internal workflow state, not a malformed revision. */
+  conflict?: boolean;
 }
 
 export interface ReadinessDTO {
@@ -48,23 +52,46 @@ function credentialsOf(raw: unknown): Record<string, unknown> {
   return jsonObject(raw);
 }
 
-export async function variantReadiness(variantId: string, opts: { senders?: PlatformSender[]; live?: boolean } = {}): Promise<ReadinessDTO> {
-  const variant = await PostVariantModel.findByPk(variantId);
+export async function variantReadiness(variantId: string, opts: { senders?: PlatformSender[]; live?: boolean; transaction?: Transaction } = {}): Promise<ReadinessDTO> {
+  const { transaction } = opts;
+  const variant = await PostVariantModel.findByPk(variantId, { transaction });
   if (!variant) throw new Error("Variant not found");
-  const account = variant.accountId == null ? null : await AccountModel.findByPk(variant.accountId);
+  const account = variant.accountId == null ? null : await AccountModel.findByPk(variant.accountId, { transaction });
+  const publication = await PublicationModel.findByPk(variant.publicationId, { attributes: ["projectId"], transaction });
   const network = account?.socialNetwork ?? "other";
   const format = normalizeFormat(variant.format);
   const publishMode = normalizePublishMode(account?.publishMode);
   const label = formatLabel(network, format);
   const checks: ReadinessItem[] = [];
 
+  const connected = account?.isActive && account.projectId === publication?.projectId;
+  if (!connected) {
+    checks.push({ group: "delivery", ok: false, level: "error", text: "Площадка отключена, удалена или не принадлежит проекту." });
+  }
+  const activeWork = await AgentTaskModel.findAll({
+    where: { variantId, type: { [Op.in]: ["generate", "revise", "unschedule"] }, status: { [Op.in]: ["pending", "claimed"] } },
+    attributes: ["type"], transaction,
+  });
+  if (jsonObject(variant.automationFlags).pendingRemovalTaskId || activeWork.some(task => task.type === "unschedule")) {
+    checks.push({ group: "delivery", ok: false, conflict: true, level: "error", text: "Сначала подтвердите снятие предыдущего поста из очереди площадки." });
+  }
+  if (activeWork.some(task => task.type !== "unschedule")) {
+    checks.push({ group: "content", ok: false, conflict: true, level: "error", text: "Замена материала ещё не завершена. Дождитесь результата или отмените задание." });
+  }
   if (!formatsOf(network).includes(format)) {
     checks.push({ group: "content", ok: false, level: "error", text: `У площадки нет формата «${label}»` });
   }
 
-  const revision = variant.currentRevisionId == null ? null : await VariantRevisionModel.findByPk(variant.currentRevisionId);
+  const revision = variant.currentRevisionId == null ? null : await VariantRevisionModel.findOne({ where: { id: variant.currentRevisionId, variantId }, transaction });
+  if (!revision) checks.push({ group: "content", ok: false, level: "error", text: "Нет текущей версии материала." });
   const mediaIds = jsonArray(revision?.mediaIds ?? variant.mediaIds).map(String);
-  const files = mediaIds.length ? await MediaFileModel.findAll({ where: { id: { [Op.in]: mediaIds } } }) : [];
+  const files = mediaIds.length && publication ? await MediaFileModel.findAll({
+    where: { id: { [Op.in]: mediaIds }, projectId: publication.projectId, status: "ready" },
+    transaction, lock: transaction?.LOCK.SHARE,
+  }) : [];
+  if (files.length !== new Set(mediaIds).size || files.some(f => !f.storagePath)) {
+    checks.push({ group: "content", ok: false, level: "error", text: "Файлы не найдены или ещё не загружены." });
+  }
   const byId = new Map(files.map((f) => [idOf(f.id), f]));
   const media = mediaIds
     .map((id) => byId.get(id))
@@ -111,8 +138,6 @@ export async function variantReadiness(variantId: string, opts: { senders?: Plat
       checks.push({ group: "delivery", ok: false, level: "error", text: `OpenPost не умеет публиковать в ${network} сам: переключите на агента` });
     } else if (!(s.formats ?? ["post"]).includes(format)) {
       checks.push({ group: "delivery", ok: false, level: "error", text: `Бот OpenPost не умеет публиковать «${label}»: переключите площадку на агента` });
-    } else if (!s.readiness || opts.live === false) {
-      checks.push({ group: "delivery", ok: true, level: "info", text: "Отправит OpenPost" });
     } else {
       // Bot API uploads are capped at 50 MB; stories and video notes are re-encoded (small) before sending.
       if (network === "telegram" && format !== "story" && format !== "video_note") {
@@ -125,9 +150,13 @@ export async function variantReadiness(variantId: string, opts: { senders?: Plat
           });
         }
       }
-      const r = await s.readiness(credentialsOf(account?.credentials), format);
-      sender = r.label;
-      for (const c of r.checks) checks.push({ group: "delivery", ...c });
+      if (connected && s.readiness && opts.live !== false && !transaction) {
+        const r = await s.readiness(credentialsOf(account?.credentials), format);
+        sender = r.label;
+        for (const c of r.checks) checks.push({ group: "delivery", ...c });
+      } else {
+        checks.push({ group: "delivery", ok: true, level: "info", text: "Отправит OpenPost" });
+      }
     }
   }
 

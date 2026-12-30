@@ -79,7 +79,7 @@ export const tasksTools: IMcpTool[] = [
       "- verify: a post you queued on the platform should be out by now (task.payload.scheduledFor/externalUrl): check " +
       "it, then `openpost.publish.done` (link) or `openpost.publish.failed`. The variant stays `scheduled` while you check.\n" +
       "- unschedule: the human revoked/cancelled a post you queued on the platform: remove it from the platform's delayed " +
-      "posts (task.payload.platformScheduledAt/externalUrl), then `openpost.tasks.complete`.\n" +
+      "posts (task.payload.platformScheduledAt/externalUrl). Verify removal, then `openpost.tasks.complete` with result.removed=true.\n" +
       "- update_listing: update the business listing card as instructed, then submit for review like a revise task.\n" +
       "- check_feedback: read the account's new comments/reviews/messages since task.payload.since (do NOT reply), then " +
       "`openpost.tasks.complete` with result { summary, newCount, needsReplyCount, items: [{ kind, url, author, text, rating, " +
@@ -480,7 +480,7 @@ export const tasksTools: IMcpTool[] = [
     description:
       "Mark a task you hold as done, with an optional result object. Call it after a generate task once " +
       "`openpost.content.publications.create` (or variants.add/upsert) has succeeded, and after an `unschedule` task " +
-      "(the post is removed from the platform's queue). Revise tasks are closed automatically by submitting with their " +
+      "(confirm removal from the original platform queue with result.removed=true, otherwise call tasks.fail). Revise tasks are closed automatically by submitting with their " +
       "taskId, and publish tasks by `openpost.publish.done`/`scheduled`/`failed`. A `verify` task is best finished with " +
       "`openpost.publish.done`/`failed`; completing it with `result.externalUrl` marks the post published too. " +
       "Calling complete on an already closed task returns INVALID_TRANSITION.",

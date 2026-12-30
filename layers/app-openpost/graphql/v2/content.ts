@@ -504,7 +504,11 @@ export const contentMutations: Record<string, Resolver> = {
 
   saveVariantRevision: authed(async (actor, args) => {
     const variantId = id(args.variantId, "variantId");
-    const revision = await wf().addRevision(actor, variantId, revisionInput(args));
+    const expectedRevisionId = optId(args.expectedRevisionId, "expectedRevisionId") ?? undefined;
+    if (args.approve === true && !expectedRevisionId) {
+      throw invalid("Для сохранения с утверждением нужна проверенная версия. Обновите редактор или сохраните и утвердите отдельно.", { field: "expectedRevisionId" });
+    }
+    const revision = await wf().addRevision(actor, variantId, revisionInput(args), { expectedRevisionId, approve: args.approve === true });
     let variant: VariantDTO;
     if (args.approve === true) {
       // «Сохранить и утвердить»: a draft / changes_requested variant goes through pending_review first.

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb } from "../../test/db.js";
+import { updateAccountSettings } from "./accountChanges.js";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
@@ -164,6 +165,20 @@ describe("markScheduled → verify", () => {
     expect(published).toMatchObject({ fromStatus: "scheduled", actorType: "agent" });
   });
 
+  it("a disconnected account keeps verification and a human can still request removal", async () => {
+    const { svc } = makeService();
+    const w = await world();
+    const { vk, publishTaskId } = await vkPublishing(svc, w);
+    await svc.markScheduled(w.agent, vk.id, { scheduledFor: new Date(T0) }, { taskId: publishTaskId });
+    await updateAccountSettings((await AccountModel.findByPk(w.vkId))!, { isActive: false });
+    expect(await variantRow(vk.id)).toMatchObject({ status: "scheduled", needsHuman: true });
+    const check = await svc.claimTask(w.agent, { types: ["verify"] });
+    expect(check?.task.variantId).toBe(vk.id);
+    await svc.releaseTask(w.agent, check!.task.id);
+    await svc.revokeApproval(w.user, vk.id);
+    expect((await svc.claimTask(w.agent, { types: ["unschedule"] }))?.task.variantId).toBe(vk.id);
+  });
+
   it("scheduledFor in the past → verify is due now; markFailed via verify → failed + needsHuman", async () => {
     const { svc } = makeService();
     const w = await world();
@@ -258,15 +273,30 @@ describe("taking a scheduled post back", () => {
     const ev = await ReviewEventModel.findOne({ where: { variantId: vk.id, action: "unschedule_requested" } });
     expect(ev?.taskId).toBe(String(unschedule.id));
 
-    // Re-approval does not drop the unschedule task; the agent completes it.
-    const again = await svc.approve(w.user, vk.id, dto.currentRevisionId!);
-    expect(again.status).toBe("approved");
-    expect((await AgentTaskModel.findByPk(unschedule.id))!.status).toBe("pending");
+    // Revocation in OpenPost alone cannot guarantee disappearance from the platform queue.
+    await expectCode(svc.approve(w.user, vk.id, dto.currentRevisionId!), "CONFLICT");
     const ctx = await svc.claimTask(w.agent, { types: ["unschedule"] });
     expect(ctx?.task.id).toBe(String(unschedule.id));
-    expect((await variantRow(vk.id)).status).toBe("approved");
+    await expectCode(svc.completeTask(w.agent, ctx!.task.id, { removed: false }), "VALIDATION");
+    expect((await variantRow(vk.id)).status).toBe("pending_review");
     const completed = await svc.completeTask(w.agent, ctx!.task.id, { removed: true });
     expect(completed.status).toBe("done");
+    expect((await svc.approve(w.user, vk.id, dto.currentRevisionId!)).status).toBe("approved");
+  });
+
+  it("a failed removal needs explicit human confirmation before another approval", async () => {
+    const { svc } = makeService();
+    const w = await world();
+    const { vk } = await scheduledVk(svc, w);
+    const dto = await svc.revokeApproval(w.user, vk.id);
+    const ctx = await svc.claimTask(w.agent, { types: ["unschedule"] });
+    const id = ctx!.task.id;
+    await svc.failTask(w.agent, id, "check manually");
+    await expectCode(svc.approve(w.user, vk.id, dto.currentRevisionId!), "CONFLICT");
+    await expectCode(svc.completeTask(w.agent, id, { removed: true }), "INVALID_TRANSITION");
+    await expectCode(svc.completeTask(w.user, id), "VALIDATION");
+    await svc.completeTask(w.user, id, { removed: true });
+    expect((await svc.approve(w.user, vk.id, dto.currentRevisionId!)).status).toBe("approved");
   });
 
   it("cancelVariant: → cancelled + unschedule task", async () => {
@@ -321,7 +351,19 @@ describe("publishMode = openpost", () => {
     expect(tg2.platformScheduledAt).toBe(new Date(T0).toISOString());
   });
 
-  it("agents never get its publish work: a stale publish task is cancelled on claim and the variant queued for the sender", async () => {
+  it("uses the scheduling journal to stop legacy OpenPost jobs without a destination snapshot", async () => {
+    const { svc } = makeService();
+    const w = await world();
+    const { tg } = await approvedPair(svc, w);
+    await PostVariantModel.update({ automationFlags: {} }, { where: { id: tg.id } });
+    const account = (await AccountModel.findByPk(w.tgId))!;
+    await updateAccountSettings(account, { isActive: false });
+    await updateAccountSettings(account, { isActive: true });
+    expect(await variantRow(tg.id)).toMatchObject({ status: "pending_review", platformScheduledAt: null, approvedRevisionId: null });
+    expect(await openTasks(tg.id)).toHaveLength(0);
+  });
+
+  it("a change of sender cancels the stale publish task and requires a new approval", async () => {
     const { svc } = makeService();
     const w = await world();
     // Account switched to openpost after approval: a pending agent publish task remains.
@@ -341,7 +383,7 @@ describe("publishMode = openpost", () => {
     }
     expect(got).not.toContain(tg.id);
     expect((await AgentTaskModel.findByPk(stale.id))!.status).toBe("cancelled");
-    expect(await variantRow(tg.id)).toMatchObject({ status: "scheduled" });
+    expect(await variantRow(tg.id)).toMatchObject({ status: "pending_review", approvedRevisionId: null, needsHuman: true, platformScheduledAt: null });
   });
 
   it("revoke / cancel just leave the sender's queue (no unschedule); blocked while sending", async () => {

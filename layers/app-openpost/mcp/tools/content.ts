@@ -292,7 +292,7 @@ export const contentTools: IMcpTool[] = [
     group: GROUP,
     description:
       "Change what a variant is on its platform (post / short / video / story / video_note), e.g. when the task " +
-      "asks for a Shorts. Only before approval (draft, generating, pending_review, changes_requested); else CONFLICT. " +
+      "asks for a Short. A change creates a new revision. Re-read it before submitting and respect the assigned format. Only before approval (draft, generating, pending_review, changes_requested); else CONFLICT. " +
       FORMAT_GUIDE,
     inputSchema: {
       type: "object",

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb } from "../test/db.js";
 import { AccountModel } from "../models/Account.js";
+import { MediaFileModel } from "../models/MediaFile.js";
 import { AgentTaskModel } from "../models/AgentTask.js";
 import { AgentWorkerModel } from "../models/AgentWorker.js";
 import type { AgentActor, UserActor } from "./workflow/contracts.js";
@@ -75,7 +76,8 @@ describe("prototype", () => {
     expect((await generated(projectId)).map((r) => r.status)).toEqual(["done", "cancelled"]);
     await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).rejects.toThrow(/approved/);
     await svc.approve(user, proto.id, proto.currentRevisionId!);
-    await svc.continuePrototype(user, pub.id, [tg]);
+    const retry = await svc.continuePrototype(user, pub.id, [tg]);
+    expect((await svc.claimTask(agent, { projectId, types: ["generate"] }))?.task.id).toBe(retry.id);
     await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).resolves.toMatchObject({ accountId: tg });
   });
 
@@ -89,18 +91,25 @@ describe("prototype", () => {
   });
 
   it("keeps the human's format per platform", async () => {
-    const { svc, projectId, vk, tg, user, agent } = await world();
+    const { svc, projectId, vk, tg, user, agent, task: initial } = await world();
+    await svc.cancelTask(user, initial.id);
     const create = (variantFormats: unknown) =>
       svc.createTask(user, { projectId, type: "generate", title: "t", accountIds: [vk, tg], variantFormats });
     await expect(create({ [vk]: "video_note" })).rejects.toThrow(/no video_note/);
     const task = await create({ [vk]: "story", [tg]: "short" });
+    expect((await svc.claimTask(agent, { projectId }))?.task.id).toBe(task.id);
+    const image = await MediaFileModel.create({
+      projectId, kind: "image", name: "story.png", mimeType: "image/png", fileUrl: "/story.png", storagePath: "story.png",
+    });
     const publish = (format?: "post") =>
-      svc.createPublication(agent, { projectId, name: "p", taskId: task.id, variants: [{ accountId: vk, revision: { content: "x" }, format }] });
+      svc.createPublication(agent, { projectId, name: "p", taskId: task.id, variants: [{ accountId: vk, revision: { content: "x", mediaIds: [image.id] }, format }] });
     await expect(publish("post")).rejects.toThrow(/chose the story/);
     const pub = await publish();
     expect(pub.variants[0].format).toBe("story");
     await svc.approve(user, pub.variants[0].id, pub.variants[0].currentRevisionId!);
-    await svc.continuePrototype(user, pub.id, [tg]);
+    await svc.completeTask(agent, task.id);
+    const next = await svc.continuePrototype(user, pub.id, [tg]);
+    expect((await svc.claimTask(agent, { projectId, types: ["generate"] }))?.task.id).toBe(next.id);
     await expect(svc.addVariant(agent, pub.id, tg, { content: "y" })).resolves.toMatchObject({ format: "short" });
   });
 });

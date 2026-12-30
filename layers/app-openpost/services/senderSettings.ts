@@ -3,6 +3,7 @@ import type { AccountModel } from "../models/Account.js";
 import { PostVariantModel } from "../models/PostVariant.js";
 import { hasSender, senderFor, telegramSender } from "./publisher/Publisher.js";
 import { telegramCredentialsOf } from "./publisher/telegram.js";
+import { updateAccountSettings } from "./workflow/accountChanges.js";
 import { WorkflowError } from "./workflow/contracts.js";
 
 /**
@@ -69,13 +70,14 @@ export async function checkAccountSender(row: AccountModel): Promise<SenderCheck
 /** Saved only when the bot check passes. */
 export async function setTelegramBot(row: AccountModel, botToken: string, chatId: string): Promise<SenderCheckResult> {
   if (row.socialNetwork !== "telegram") throw invalid("A Telegram bot can only be set on a Telegram account", "accountId");
+  await assertNothingInFlight(row.id, "changing the bot or channel", "chatId");
   if (!botToken) throw invalid("botToken is required", "botToken");
   if (!/^(-?\d{1,20}|@[A-Za-z0-9_]{4,64})$/.test(chatId)) {
     throw invalid("chatId: numeric id (-100…) or @channelusername", "chatId");
   }
   const result = await senderFor("telegram")!.check({ botToken, chatId });
   if (!result.ok) return { ok: false, label: null, error: result.error };
-  await row.update({ credentials: { ...credentialsOf(row), botToken, chatId } });
+  await updateAccountSettings(row, { credentials: { ...credentialsOf(row), botToken, chatId } });
   return { ok: true, label: result.label, error: null };
 }
 
@@ -85,10 +87,11 @@ export async function setTelegramStoriesConnection(
   opts: { businessConnectionId?: string | null; clear?: boolean },
 ): Promise<SenderCheckResult> {
   if (row.socialNetwork !== "telegram") throw invalid("Stories via a bot are only for Telegram accounts", "accountId");
+  await assertNothingInFlight(row.id, "changing the stories connection", "businessConnectionId");
   const credentials = credentialsOf(row);
   if (opts.clear) {
     delete credentials.businessConnectionId;
-    await row.update({ credentials });
+    await updateAccountSettings(row, { credentials });
     return { ok: true, label: null, error: null };
   }
   const c = telegramCredentialsOf(credentials);
@@ -102,12 +105,13 @@ export async function setTelegramStoriesConnection(
   }
   const result = await tg.readiness!({ ...credentials, businessConnectionId: connectionId }, "story");
   if (!result.ok) return { ok: false, label: null, error: result.checks.find((x) => !x.ok)?.text ?? "Подключение не подходит" };
-  await row.update({ credentials: { ...credentials, businessConnectionId: connectionId } });
+  await updateAccountSettings(row, { credentials: { ...credentials, businessConnectionId: connectionId } });
   return { ok: true, label: result.label, error: null };
 }
 
 export async function clearAccountSender(row: AccountModel): Promise<void> {
+  await assertNothingInFlight(row.id, "disconnecting the bot", "id");
   const credentials = credentialsOf(row);
   for (const key of SENDER_KEYS) delete credentials[key];
-  await row.update({ credentials });
+  await updateAccountSettings(row, { credentials });
 }

@@ -40,6 +40,7 @@ import {
   updateAudience,
   type AudienceDTO,
 } from "../../services/audiences.js";
+import { updateAccountSettings } from "../../services/workflow/accountChanges.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { MEDIA_MIME_TYPES, maxBytesFor } from "../../services/media/MediaServiceImpl.js";
 import { formatsOf, safeFieldsOf } from "../../services/formats.js";
@@ -487,7 +488,7 @@ export const configMutations: Record<string, Resolver> = {
       await assertNothingInFlight(String(row.id), "switching who publishes", "publishMode");
     }
     const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
-    await row.update(fields);
+    await updateAccountSettings(row, fields);
     if (feedbackChanged) {
       await services().scheduler.rescheduleFeedback(String(row.id));
       await row.reload();

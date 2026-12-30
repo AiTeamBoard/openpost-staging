@@ -132,7 +132,7 @@ export const VARIANT_TRANSITIONS: Record<VariantStatus, Partial<Record<VariantSt
   approved: {
     publishing: ["system", "agent"],
     scheduled: ["system"], // OpenPost's own sender queued it (publishMode=openpost)
-    pending_review: ["user", "agent"], // approval revoked / new revision
+    pending_review: ["user", "agent", "system"], // approval revoked, stale destination or new revision
     published: ["user", "agent", "system"], // marked published manually
     cancelled: ["user", "agent"],
   },
@@ -151,7 +151,7 @@ export const VARIANT_TRANSITIONS: Record<VariantStatus, Partial<Record<VariantSt
   scheduled: {
     published: ["agent", "user", "system"],
     failed: ["agent", "system"],
-    pending_review: ["user"], // approval revoked → unschedule
+    pending_review: ["user", "system"], // human revoke → unschedule, or local queue stopped after an account change
     cancelled: ["user", "agent"], // → unschedule
   },
   published: {},
@@ -608,7 +608,7 @@ export interface WorkflowService {
     opts?: { submit?: boolean; format?: VariantFormat | null },
   ): Promise<VariantDTO>;
   /** New immutable revision. Resets approval. Agent: variant must be generating/changes_requested/pending_review/draft. */
-  addRevision(actor: Actor, variantId: string, input: RevisionInput, opts?: { taskId?: string }): Promise<RevisionDTO>;
+  addRevision(actor: Actor, variantId: string, input: RevisionInput, opts?: { taskId?: string; expectedRevisionId?: string; approve?: boolean }): Promise<RevisionDTO>;
   listRevisions(actor: Actor, variantId: string): Promise<RevisionDTO[]>;
   listEvents(actor: Actor, variantId: string): Promise<ReviewEventDTO[]>;
   listVariants(actor: Actor, filter: VariantFilter): Promise<{ items: VariantDTO[]; total: number }>;

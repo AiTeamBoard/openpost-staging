@@ -1377,7 +1377,7 @@ extend type Mutation {
   "«Отправить на согласование» (draft/changes_requested → pending_review)."
   submitVariant(variantId: ID!, comment: String): Variant!
   "«Сохранить» (approve=false) / «Сохранить и утвердить» (approve=true): a new revision by the user, then approval of exactly that revision."
-  saveVariantRevision(variantId: ID!, content: String!, title: String, mediaIds: [ID!], note: String, approve: Boolean): SaveRevisionResult!
+  saveVariantRevision(variantId: ID!, expectedRevisionId: ID, content: String!, title: String, mediaIds: [ID!], note: String, approve: Boolean): SaveRevisionResult!
   addVariantComment(variantId: ID!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
   fillPublicationFormats(publicationId: ID!): Int!

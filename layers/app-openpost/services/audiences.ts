@@ -2,6 +2,8 @@ import { parseId } from "../models/ids.js";
 import { AccountModel } from "../models/Account.js";
 import { AudienceModel } from "../models/Audience.js";
 import { languageInput } from "./accountSettings.js";
+import { runTx } from "./workflow/WorkflowServiceImpl.js";
+import { updateAudienceAccounts } from "./workflow/accountChanges.js";
 import { WorkflowError, notFound } from "./workflow/contracts.js";
 
 /**
@@ -46,17 +48,22 @@ export async function createAudience(projectId: string, input: Record<string, un
 /** A language change reaches every account of the audience. */
 export async function updateAudience(row: AudienceModel, input: Record<string, unknown>): Promise<AudienceModel> {
   const fields = audienceFields(input);
-  await row.update(fields);
-  if (fields.language !== undefined) {
-    await AccountModel.update({ language: row.language ?? null }, { where: { audienceId: row.id } });
-  }
-  return row;
+  await runTx(async t => {
+    const current = await AudienceModel.findByPk(row.id, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!current) throw notFound("Audience");
+    await current.update(fields, { transaction: t });
+    if (fields.language !== undefined) await updateAudienceAccounts(t, current.id, { language: current.language ?? null });
+  });
+  return row.reload();
 }
 
 /** Its accounts are left without an audience (and without a language). */
 export async function deleteAudience(row: AudienceModel): Promise<void> {
-  await AccountModel.update({ audienceId: null, language: null }, { where: { audienceId: row.id } });
-  await row.destroy();
+  await runTx(async t => {
+    await AudienceModel.findByPk(row.id, { transaction: t, lock: t.LOCK.UPDATE });
+    await updateAudienceAccounts(t, row.id, { audienceId: null, language: null });
+    await row.destroy({ transaction: t });
+  });
 }
 
 /**

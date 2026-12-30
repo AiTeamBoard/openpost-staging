@@ -581,8 +581,8 @@ describe("review", () => {
     const v = pub.variants[0];
     const saved = await ok(
       w.userId,
-      `mutation($v: ID!) { saveVariantRevision(variantId: $v, content: "Правка человека", approve: true) { revision { id number authorType authorUserId } variant { status approvedRevisionId currentRevisionId } } }`,
-      { v: v.id },
+      `mutation($v: ID!, $r: ID!) { saveVariantRevision(variantId: $v, expectedRevisionId: $r, content: "Правка человека", approve: true) { revision { id number authorType authorUserId } variant { status approvedRevisionId currentRevisionId } } }`,
+      { v: v.id, r: v.currentRevisionId },
     );
     const { revision, variant } = saved.saveVariantRevision;
     expect(revision).toMatchObject({ number: 2, authorType: "user", authorUserId: w.userId });
@@ -600,13 +600,13 @@ describe("review", () => {
     const w = await world();
     const created = await ok(
       w.userId,
-      `mutation($p: ID!, $a: ID!) { createPublication(input: { projectId: $p, name: "Ручной", variants: [{ accountId: $a, content: "Текст", scheduledAt: "2031-05-01T09:00:00Z" }] }) { id rollup variants { id status } } }`,
+      `mutation($p: ID!, $a: ID!) { createPublication(input: { projectId: $p, name: "Ручной", variants: [{ accountId: $a, content: "Текст", scheduledAt: "2031-05-01T09:00:00Z" }] }) { id rollup variants { id status currentRevisionId } } }`,
       { p: w.projectId, a: w.vkId },
     );
     expect(created.createPublication.rollup).toBe("draft");
     const vId = created.createPublication.variants[0].id;
-    const saved = await ok(w.userId, `mutation($v: ID!) { saveVariantRevision(variantId: $v, content: "Текст 2", approve: true) { variant { status } } }`, {
-      v: vId,
+    const saved = await ok(w.userId, `mutation($v: ID!, $r: ID!) { saveVariantRevision(variantId: $v, expectedRevisionId: $r, content: "Текст 2", approve: true) { variant { status } } }`, {
+      v: vId, r: created.createPublication.variants[0].currentRevisionId,
     });
     expect(saved.saveVariantRevision.variant.status).toBe("approved");
 
@@ -890,6 +890,30 @@ describe("v3: publish modes, OpenPost's Telegram sender, scheduled variants", ()
     expect(after.checkSender.ok).toBe(false);
   });
 
+  it("disabling an account stops just that queue, even when enabled again before a poll", async () => {
+    const w = await world();
+    await AccountModel.update({ publishMode: "openpost" }, { where: { id: w.tgId } });
+    const pub = await agentPublication(w);
+    const approve = (v: typeof pub.variants[number]) => ok(w.userId,
+      'mutation($v: ID!, $r: ID!) { approveVariant(variantId: $v, expectedRevisionId: $r) { status openTaskId } }',
+      { v: v.id, r: v.currentRevisionId });
+    const vk = pub.variants.find(v => v.accountId === w.vkId)!;
+    const tg = pub.variants.find(v => v.accountId === w.tgId)!;
+    const task = (await approve(vk)).approveVariant.openTaskId;
+    await approve(tg);
+    const toggle = (id: string, active: boolean) => ok(w.userId,
+      'mutation($id: ID!, $active: Boolean!) { updateAccount(id: $id, input: { isActive: $active }) { id } }', { id, active });
+    const state = async (id: string) => (await ok(w.userId,
+      'query($id: ID!) { variant(id: $id) { status approvedRevisionId platformScheduledAt needsHuman errorReason } }', { id })).variant;
+    await toggle(w.vkId, false);
+    await toggle(w.vkId, true);
+    expect(await state(vk.id)).toMatchObject({ status: "pending_review", approvedRevisionId: null, needsHuman: true });
+    expect(await AgentTaskModel.findByPk(task)).toMatchObject({ status: "cancelled" });
+    expect((await state(tg.id)).status).toBe("scheduled");
+    await toggle(w.tgId, false);
+    expect(await state(tg.id)).toMatchObject({ status: "pending_review", approvedRevisionId: null, platformScheduledAt: null, needsHuman: true });
+  });
+
   it("approving an openpost variant → scheduled; in the calendar by platformScheduledAt; mode switch blocked while in flight", async () => {
     const w = await world();
     await AccountModel.update({ publishMode: "openpost" }, { where: { id: w.tgId } });
@@ -908,6 +932,7 @@ describe("v3: publish modes, OpenPost's Telegram sender, scheduled variants", ()
       t: new Date(at + 60_000).toISOString(),
     });
     expect(cal.calendar.map((v: { id: string }) => v.id)).toContain(tg.id);
+    expect(await errCode(w.userId, 'mutation($id: ID!) { clearSender(accountId: $id) { id } }', { id: w.tgId })).toBe("CONFLICT");
     expect(await errCode(w.userId, `mutation($id: ID!) { updateAccount(id: $id, input: { publishMode: "agent" }) { id } }`, { id: w.tgId })).toBe("CONFLICT");
   });
 });
@@ -931,7 +956,7 @@ describe("variant formats (post / short / story…) and readiness", () => {
     const created = await ok(
       w.userId,
       `mutation($p: ID!, $tg: ID!, $yt: ID!) { createPublication(input: { projectId: $p, name: "Ролик", submit: true, variants: [
-        { accountId: $tg, content: "TG", format: "story" }, { accountId: $yt, content: "YT" } ] }) { variants { id format account { name } } } }`,
+        { accountId: $tg, content: "TG", format: "story" }, { accountId: $yt, content: "YT" } ] }) { variants { id format currentRevisionId account { name } } } }`,
       { p: w.projectId, tg: w.tgId, yt },
     );
     const [tgV, ytV] = created.createPublication.variants;
@@ -939,14 +964,20 @@ describe("variant formats (post / short / story…) and readiness", () => {
     expect(ytV.format).toBe("short");
 
     expect(await errCode(w.userId, `mutation($v: ID!) { setVariantFormat(variantId: $v, format: "story") { id } }`, { v: ytV.id })).toBe("VALIDATION");
-    const changed = await ok(w.userId, `mutation($v: ID!) { setVariantFormat(variantId: $v, format: "post") { format } }`, { v: tgV.id });
+    const changed = await ok(w.userId, `mutation($v: ID!) { setVariantFormat(variantId: $v, format: "post") { format currentRevisionId } }`, { v: tgV.id });
     expect(changed.setVariantFormat.format).toBe("post");
 
     const ready = await ok(w.userId, `query($v: ID!) { publishReadiness(variantId: $v) { ok format formatLabel sender checks { group ok level text } } }`, { v: ytV.id });
     expect(ready.publishReadiness).toMatchObject({ ok: false, format: "short", formatLabel: "Shorts", sender: "Агент" });
     expect(ready.publishReadiness.checks.find((c: { group: string; ok: boolean }) => c.group === "content" && !c.ok).text).toContain("нужно видео");
 
-    const approved = await ok(w.userId, `mutation($v: ID!) { saveVariantRevision(variantId: $v, content: "TG 2", approve: true) { variant { status } } }`, { v: tgV.id });
+    const save = `mutation($v: ID!, $r: ID) { saveVariantRevision(variantId: $v, expectedRevisionId: $r, content: "TG 2", approve: true) { variant { status } } }`;
+    expect(await errCode(w.userId, save, { v: ytV.id, r: ytV.currentRevisionId })).toBe("VALIDATION");
+    const unchanged = await ok(w.userId, 'query($v: ID!) { variant(id: $v) { currentRevisionId } }', { v: ytV.id });
+    expect(unchanged.variant.currentRevisionId).toBe(ytV.currentRevisionId);
+    expect(await errCode(w.userId, save, { v: tgV.id, r: tgV.currentRevisionId })).toBe("CONFLICT");
+    expect(await errCode(w.userId, save, { v: tgV.id })).toBe("VALIDATION");
+    const approved = await ok(w.userId, save, { v: tgV.id, r: changed.setVariantFormat.currentRevisionId });
     expect(approved.saveVariantRevision.variant.status).toBe("approved");
     expect(await errCode(w.userId, `mutation($v: ID!) { setVariantFormat(variantId: $v, format: "short") { id } }`, { v: tgV.id })).toBe("CONFLICT");
   });
@@ -1003,6 +1034,8 @@ describe("formats of a post type", () => {
     }`, { p: w.projectId, type: type.id, prototype: w.vkId, first: { [w.vkId]: "post" } });
     const { runPlanNow: run } = await ok(w.userId, `mutation($id: ID!) { runPlanNow(id: $id) { taskId } }`, { id: plan.id });
     const svc = createWorkflowService();
+    const generated = await svc.claimTask(w.agent, { types: ["generate"], projectId: w.projectId });
+    expect(generated?.task.id).toBe(run.taskId);
     const publication = await svc.createPublication(w.agent, {
       projectId: w.projectId,
       taskId: run.taskId,

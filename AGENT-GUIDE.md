@@ -145,9 +145,14 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 | `revise` | Прочитать `lastFeedback`, написать новую ревизию: `openpost.content.variants.upsert` с `taskId` и `submit: true` | закрывается этой же отправкой |
 | `publish` | Опубликовать `currentRevision` на платформе (`accounts[].url`), сделать скриншот | `openpost.publish.done` / `scheduled` / `failed` |
 | `verify` | Проверить, что пост, поставленный в отложку платформы, вышел | `openpost.publish.done` / `failed` |
-| `unschedule` | Человек отменил пост: убрать его из отложки платформы | `openpost.tasks.complete` |
+| `unschedule` | Снять пост и проверить очередь исходной площадки | `openpost.tasks.complete` с `result.removed=true` |
 | `update_listing` | Обновить карточку организации, затем как в `revise` | отправка на проверку |
 | `check_feedback` | Прочитать новые комментарии и отзывы с `payload.since`. **Не отвечать** | `openpost.tasks.complete` с отчётом |
+
+Берите задание через `openpost.tasks.claim`. Для каждого результата сверяйте ID аккаунта и назначенный формат из `accounts[]`.
+Даже при совпадении сети и языка другой аккаунт требует отдельного задания. Смена формата через `setFormat` создаёт новую
+ревизию. Перед продолжением перечитайте вариант. Если адресат или формат задания изменился, прекратите работу и сообщите
+об этом. Не переносите старые текст и чанки на новую аудиторию.
 
 Задания `manual` предназначены человеку и агенту не выдаются. Аккаунты с `publishMode`:
 - `agent`: агент пишет и публикует;
@@ -407,8 +412,10 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 #   → openpost.publish.manual (закрывает/отменяет открытые задания publish/verify; отмену не откатывает)
 ```
 
-Пост в статусе `scheduled` заморожен: новая ревизия вернёт `CONFLICT`. Если человек отменит такой
-пост, придёт задание `unschedule`.
+Проверяйте результат на исходной площадке из задания `verify` или `unschedule`, даже если её отключили в проекте.
+После снятия убедитесь, что пост исчез из очереди и не вышел. Затем передайте `openpost.tasks.complete` с
+`{ taskId, result: { removed: true } }`. Если пост уже вышел или проверить снятие нельзя, вызовите `openpost.tasks.fail`
+с причиной. Пока снятие не подтверждено, повторное согласование заблокировано.
 
 ### 5.7. Если задание выполнить нельзя
 

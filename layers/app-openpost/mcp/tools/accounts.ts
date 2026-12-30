@@ -3,6 +3,7 @@ import { AccountModel } from "../../models/Account.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { ProjectModel } from "../../models/Project.js";
 import { ACCOUNT_CATEGORIES, ACCOUNT_PUBLISH_MODES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, normalizePublishMode } from "../../models/enums.js";
+import { updateAccountSettings } from "../../services/workflow/accountChanges.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { accountAudienceInput, rejectAccountLanguage } from "../../services/audiences.js";
 import {
@@ -220,7 +221,7 @@ export const accountsTools: IMcpTool[] = [
         await assertNothingInFlight(String(row.id), "switching who publishes", "publishMode");
       }
       const feedbackChanged = FEEDBACK_SCHEDULE_FIELDS.some((key) => key in fields && (fields as Record<string, unknown>)[key] !== row[key]);
-      await row.update(fields);
+      await updateAccountSettings(row, fields);
       if (feedbackChanged) {
         await service("scheduler").rescheduleFeedback(String(row.id));
         await row.reload({ attributes: SAFE_ATTRIBUTES });
@@ -288,7 +289,6 @@ export const accountsTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const row = await loadSenderAccount(actor, uuid(p, "id", { required: true }));
-      await assertNothingInFlight(String(row.id), "changing the bot or channel", "chatId");
       const result = await setTelegramBot(row, str(p, "botToken", { required: true, max: 255 }), str(p, "chatId", { required: true, max: 128 }));
       return { ...senderState(row), ...result };
     },
@@ -312,7 +312,6 @@ export const accountsTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       const row = await loadSenderAccount(actor, uuid(p, "id", { required: true }));
-      await assertNothingInFlight(String(row.id), "changing the stories connection", "businessConnectionId");
       const result = await setTelegramStoriesConnection(row, {
         businessConnectionId: str(p, "businessConnectionId", { nullable: true, max: 128 }),
         clear: bool(p, "clear") === true,
@@ -330,7 +329,6 @@ export const accountsTools: IMcpTool[] = [
     inputSchema: accountOnlySchema,
     async handler(p, actor) {
       const row = await loadSenderAccount(actor, uuid(p, "id", { required: true }));
-      await assertNothingInFlight(String(row.id), "disconnecting the bot", "id");
       await clearAccountSender(row);
       return senderState(row);
     },

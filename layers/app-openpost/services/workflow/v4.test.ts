@@ -68,7 +68,7 @@ describe("v4: publishMode=human", () => {
       projectId: w.projectId,
       name: "Show HN",
       submit: true,
-      variants: [{ accountId: w.hnId, revision: { content: "Show HN: RestoApp" } }],
+      variants: [{ accountId: w.hnId, format: "post", revision: { content: "Show HN: RestoApp" } }],
     });
     const v = pub.variants[0];
     expect(v.publishMode).toBe("human");
@@ -80,21 +80,21 @@ describe("v4: publishMode=human", () => {
     expect(done.status).toBe("published");
   });
 
-  it("a publish task left from before the switch to human is cancelled on claim; the variant returns to approved", async () => {
+  it("a switch to manual publication after approval requires review and cancels agent delivery", async () => {
     const w = await world();
+    await AccountModel.update({ publishMode: "agent" }, { where: { id: w.hnId } });
     const pub = await w.svc.createPublication(w.user, {
       projectId: w.projectId,
       name: "HN",
-      variants: [{ accountId: w.hnId, revision: { content: "text" } }],
+      variants: [{ accountId: w.hnId, format: "post", revision: { content: "text" } }],
     });
     const v = pub.variants[0];
-    await AccountModel.update({ publishMode: "agent" }, { where: { id: w.hnId } });
     await w.svc.approve(w.user, v.id, v.currentRevisionId!);
     await AccountModel.update({ publishMode: "human" }, { where: { id: w.hnId } });
     expect(await w.svc.claimTask(w.agent, { types: ["publish"], projectId: w.projectId })).toBeNull();
     const task = await AgentTaskModel.findOne({ where: { variantId: v.id, type: "publish" } });
     expect(task!.status).toBe("cancelled");
-    expect((await w.svc.getPublication(w.user, pub.id)).variants[0].status).toBe("approved");
+    expect((await w.svc.getPublication(w.user, pub.id)).variants[0]).toMatchObject({ status: "pending_review", approvedRevisionId: null, needsHuman: true });
   });
 });
 
