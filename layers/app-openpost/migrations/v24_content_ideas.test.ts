@@ -28,17 +28,31 @@ describe.each(["sqlite", "postgres"] as const)("migration v24_content_ideas (%s)
     close = null;
   }, 60_000);
 
+  async function emptyDatabase() {
+    const sequelize = connect(dialect);
+    close = () => sequelize.close();
+    if (dialect === "postgres") await sequelize.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+    const qi = sequelize.getQueryInterface();
+    await qi.createTable("userap", { id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true }, login: { type: DataTypes.STRING, allowNull: true } });
+    return { sequelize, qi };
+  }
+
+  run("installs ideas, delegation and post formats together on an empty database", async () => {
+    const { qi } = await emptyDatabase();
+    for (const migration of migrations) await migration.up({ context: qi });
+    expect((await qi.describeTable("content_plans")).ask_ideas.allowNull).toBe(false);
+    expect((await qi.describeTable("agent_workers")).acts_for_owner.allowNull).toBe(false);
+    expect((await qi.describeTable("post_types")).variant_formats.allowNull).toBe(false);
+    expect((await qi.describeTable("publications")).format_plan.allowNull).toBe(true);
+  });
+
   run.each(["v23", "v23 + post_type_formats"])("upgrades %s without losing formats or run history", async (baseline) => {
     const formats = migrations.find((m) => m.name === "post_type_formats")!;
     const permissions = migrations.find((m) => m.name === "v25_acts_for_owner")!;
     const tail = migrations.filter((m) => m.timestamp >= v24.timestamp && m.timestamp <= formats.timestamp);
     expect(tail.map((m) => m.name)).toEqual([v24.name, permissions.name, formats.name]);
     const local = baseline !== "v23";
-    const sequelize = connect(dialect);
-    close = () => sequelize.close();
-    if (dialect === "postgres") await sequelize.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
-    const qi = sequelize.getQueryInterface();
-    await qi.createTable("userap", { id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true }, login: { type: DataTypes.STRING, allowNull: true } });
+    const { sequelize, qi } = await emptyDatabase();
     for (const m of migrations.filter((m) => m.timestamp < v24.timestamp)) await m.up({ context: qi });
     await sequelize.query("INSERT INTO userap (id, login) VALUES (1, 'admin')");
 
