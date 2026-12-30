@@ -16,17 +16,19 @@ const FORMAT_EDITABLE = new Set(["draft", "generating", "pending_review", "chang
 export function FormatPicker({
   variant,
   occupiedFormats,
+  dirty,
   act,
 }: {
   variant: GVariantFull;
   occupiedFormats: VariantFormat[];
+  dirty: boolean;
   act: (fn: () => Promise<unknown>, opts?: { success?: string }) => Promise<void>;
 }) {
   const network = networkOf(variant);
   const formats = formatsOfNetwork(network, variant.account?.formats);
   const [busy, setBusy] = React.useState<VariantFormat | null>(null);
-  const editable = FORMAT_EDITABLE.has(variant.status);
-  const lockedHint = editable ? undefined : "Формат меняется до утверждения. Отзовите утверждение, чтобы сменить.";
+  const editable = !dirty && FORMAT_EDITABLE.has(variant.status);
+  const lockedHint = dirty ? "Сохраните правки перед сменой формата." : editable ? undefined : "Формат меняется до утверждения. Отзовите утверждение, чтобы сменить.";
 
   const pick = async (f: VariantFormat) => {
     if (f === variant.format || occupiedFormats.includes(f) || !editable || busy) return;

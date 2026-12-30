@@ -611,6 +611,7 @@ function VariantWorkspace({
       () =>
         mutations.saveRevision({
           variantId: variant.id,
+          expectedRevisionId: draft?.baseRevisionId ?? variant.currentRevisionId,
           content: value.content,
           title: value.title.trim() ? value.title : null,
           mediaIds: value.mediaIds,
@@ -624,6 +625,7 @@ function VariantWorkspace({
       () =>
         mutations.saveRevision({
           variantId: variant.id,
+          expectedRevisionId: variant.currentRevisionId,
           content: r.content,
           title: r.title,
           mediaIds: r.mediaIds,
@@ -770,6 +772,7 @@ function VariantWorkspace({
           </div>
 
           <FormatPicker
+            dirty={dirty}
             variant={variant}
             occupiedFormats={otherVariants.filter((v) => v.accountId === variant.accountId && v.status !== "cancelled").map((v) => v.format)}
             act={act}
@@ -923,7 +926,7 @@ function VariantWorkspace({
         }}
         networkLabel={name}
         dirty={dirty && editable}
-        now={now}
+        disabled={stale}
         hotkeys={fromReview}
         openNotes={openNotes}
         peerPlatforms={new Set([...(variant.videoPeers ?? []), ...(variant.imagePeers ?? [])].map((p) => p.variantId)).size}

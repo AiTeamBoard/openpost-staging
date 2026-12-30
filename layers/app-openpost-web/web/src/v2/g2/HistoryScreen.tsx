@@ -78,6 +78,7 @@ function HistoryScreen({ server, projectId, publicationId }: { server: V2ServerP
     try {
       await mutations.saveRevision({
         variantId: variant.id,
+        expectedRevisionId: variant.currentRevisionId,
         content: r.content,
         title: r.title,
         mediaIds: r.mediaIds,

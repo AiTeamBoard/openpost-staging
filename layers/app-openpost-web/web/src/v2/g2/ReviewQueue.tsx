@@ -552,6 +552,7 @@ function QuickReview({
           currentRevisionId: v.currentRevisionId,
           currentRevisionNumber: v.currentRevisionNumber,
           scheduledAt: v.effectiveScheduledAt,
+          publishMode: v.publishMode,
         }}
         networkLabel={name}
         hotkeys

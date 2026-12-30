@@ -385,10 +385,10 @@ export const mutations = {
       variantId,
       comment: comment ?? null,
     }),
-  saveRevision: (input: { variantId: string; content: string; title: string | null; mediaIds: string[]; note?: string | null; approve: boolean }) =>
+  saveRevision: (input: { variantId: string; expectedRevisionId: string | null; content: string; title: string | null; mediaIds: string[]; note?: string | null; approve: boolean }) =>
     graphqlRequest<{ saveVariantRevision: { revision: { id: string; number: number }; variant: { id: string; status: string } } }>(
-      `mutation G2Save($variantId: ID!, $content: String!, $title: String, $mediaIds: [ID!], $note: String, $approve: Boolean) {
-        saveVariantRevision(variantId: $variantId, content: $content, title: $title, mediaIds: $mediaIds, note: $note, approve: $approve) {
+      `mutation G2Save($variantId: ID!, $expectedRevisionId: ID, $content: String!, $title: String, $mediaIds: [ID!], $note: String, $approve: Boolean) {
+        saveVariantRevision(variantId: $variantId, expectedRevisionId: $expectedRevisionId, content: $content, title: $title, mediaIds: $mediaIds, note: $note, approve: $approve) {
           revision { id number } ${V}
         }
       }`,

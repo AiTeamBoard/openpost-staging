@@ -71,7 +71,7 @@ export interface ApprovalBarProps {
 }
 
 type Action = "approve" | "changes" | "reject" | "revoke" | "save" | "saveApprove" | "submit";
-type DialogKind = "changes" | "reject" | "revoke" | "confirmApprove" | "confirmSaveApprove" | "confirmNotes" | null;
+type DialogKind = "changes" | "reject" | "revoke" | "confirmApprove" | "confirmSaveApprove" | "confirmNotes" | "confirmSaveNotes" | null;
 
 /** Statuses where a human edit can be saved (and approved). */
 const EDITABLE: VariantStatus[] = ["draft", "generating", "pending_review", "changes_requested", "approved"];
@@ -168,22 +168,20 @@ export function ApprovalBar({
     void run("saveApprove", () => onSaveAndApprove({ variantId: variant.id }));
   };
 
-  // Past schedule → confirm in a modal (UI-v2 «Время публикации»), otherwise act right away.
-  const approveAfterNotes = () => {
-    if (variant.scheduledAt && isPast(variant.scheduledAt, now ?? new Date())) openDialog("confirmApprove");
+  // Saving and approving, the approval button and the keyboard take the same warning path.
+  const approveAfterNotes = (save: boolean) => {
+    if (variant.scheduledAt && isPast(variant.scheduledAt, now ?? new Date())) {
+      openDialog(save ? "confirmSaveApprove" : "confirmApprove");
+    } else if (save) doSaveApprove();
     else doApprove();
   };
-  // Open video notes → «утвердить без них?» first.
-  const startApprove = () => {
-    if (!canApprove || busy) return;
-    if (openNotes > 0) openDialog("confirmNotes");
-    else approveAfterNotes();
+  const startDecision = (save: boolean) => {
+    if (busy || (save ? !dirty || !canEdit : !canApprove)) return;
+    if (openNotes > 0) openDialog(save ? "confirmSaveNotes" : "confirmNotes");
+    else approveAfterNotes(save);
   };
-  const startSaveApprove = () => {
-    if (busy) return;
-    if (variant.scheduledAt && isPast(variant.scheduledAt, now ?? new Date())) openDialog("confirmSaveApprove");
-    else doSaveApprove();
-  };
+  const startApprove = () => startDecision(false);
+  const startSaveApprove = () => startDecision(true);
 
   // Hotkeys: A / R (UI-v2 §7).
   const startApproveRef = React.useRef(startApprove);
@@ -213,6 +211,8 @@ export function ApprovalBar({
   const commentMissing = comment.trim().length === 0 && openNotes === 0 && chunks.length === 0;
   const notesWord = plural(openNotes, "правка", "правки", "правок");
   const scheduleText = formatLongDateTime(variant.scheduledAt);
+  const sender = variant.publishMode === "human" ? "Вручную" : variant.publishMode === "openpost" ? "Отправит OpenPost" : "Отправит агент";
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   return (
     <section
@@ -222,6 +222,11 @@ export function ApprovalBar({
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-semibold">Согласование{networkLabel ? ` ${networkLabel}` : ""}:</span>
         <VariantStatusBadge status={status} size="sm" />
+        {variant.publishMode && (
+          <span className="text-xs text-muted-foreground">
+            {sender}{variant.scheduledAt ? ` · ${scheduleText} (${zone})` : variant.publishMode === "human" ? "" : " · после утверждения"}
+          </span>
+        )}
         {variant.currentRevisionNumber ? (
           <span className="text-xs text-muted-foreground">ревизия {variant.currentRevisionNumber}</span>
         ) : null}
@@ -267,7 +272,7 @@ export function ApprovalBar({
               size="sm"
               className="text-amber-800 dark:text-amber-200"
               disabled={busy}
-              onClick={() => openDialog("confirmNotes")}
+              onClick={startApprove}
               data-testid="approve-anyway"
             >
               <AlertTriangle aria-hidden />
@@ -317,7 +322,7 @@ export function ApprovalBar({
           {schedulePassed && (canApprove || (dirty && canEdit)) && (
             <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-200">
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
-              Время публикации ({scheduleText}) уже прошло: после утверждения опубликуем сразу.
+              Время публикации ({scheduleText}, {zone}) уже прошло.
             </span>
           )}
           {error && !dialog && (
@@ -489,15 +494,15 @@ export function ApprovalBar({
       </Dialog>
 
       {/* Утвердить, когда на видео остались открытые правки */}
-      <Dialog open={dialog === "confirmNotes"} onOpenChange={(o) => !o && !pending && setDialog(null)}>
+      <Dialog open={dialog === "confirmNotes" || dialog === "confirmSaveNotes"} onOpenChange={(o) => !o && !pending && setDialog(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" aria-hidden />
-              На видео {openNotes} {plural(openNotes, "открытая правка", "открытые правки", "открытых правок")}
+              У варианта {openNotes} {plural(openNotes, "открытая правка", "открытые правки", "открытых правок")}
             </DialogTitle>
             <DialogDescription>
-              Агент их ещё не получил или не ответил. Утвердить видео как есть? Правки останутся в истории.
+              Агент их ещё не получил или не ответил. Утвердить вариант с открытыми правками? Правки останутся в истории.
             </DialogDescription>
           </DialogHeader>
           {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
@@ -505,9 +510,9 @@ export function ApprovalBar({
             <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={!!pending}>
               Отмена
             </Button>
-            <Button type="button" className="bg-emerald-700 text-white hover:bg-emerald-800" disabled={!!pending} onClick={approveAfterNotes}>
-              {spinner("approve")}
-              Утвердить без них
+            <Button type="button" className="bg-emerald-700 text-white hover:bg-emerald-800" disabled={!!pending} onClick={() => approveAfterNotes(dialog === "confirmSaveNotes")}>
+              {spinner(dialog === "confirmSaveNotes" ? "saveApprove" : "approve")}
+              {dialog === "confirmSaveNotes" ? "Сохранить и утвердить без них" : "Утвердить без них"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -525,7 +530,7 @@ export function ApprovalBar({
               Время публикации уже прошло
             </DialogTitle>
             <DialogDescription>
-              Вариант был запланирован на {scheduleText}. После утверждения он будет опубликован сразу.
+              Вариант был запланирован на {scheduleText} ({zone}). {variant.publishMode === "human" ? "После утверждения его нужно опубликовать вручную." : "После утверждения отправка начнётся сразу."}
             </DialogDescription>
           </DialogHeader>
           {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
@@ -540,7 +545,7 @@ export function ApprovalBar({
               onClick={() => (dialog === "confirmSaveApprove" ? doSaveApprove() : doApprove())}
             >
               {spinner(dialog === "confirmSaveApprove" ? "saveApprove" : "approve")}
-              {dialog === "confirmSaveApprove" ? "Сохранить, утвердить и опубликовать сейчас" : "Утвердить и опубликовать сейчас"}
+              {dialog === "confirmSaveApprove" ? "Сохранить и утвердить" : "Утвердить"}{variant.publishMode !== "human" && " для отправки сейчас"}
             </Button>
           </DialogFooter>
         </DialogContent>

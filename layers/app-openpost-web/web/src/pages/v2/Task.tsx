@@ -529,6 +529,7 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
   const [completeOpen, setCompleteOpen] = React.useState(false);
   const open = task.status === "pending" || task.status === "claimed";
   const humanTask = HUMAN_TASK_TYPES.has(task.type);
+  const removal = task.type === "unschedule" && task.payload?.confirmRemoval === true;
   const finished = task.status === "failed" || task.status === "cancelled";
   const usable = workers.filter((w) => w.status === "active" && (!w.allowedProjectIds.length || w.allowedProjectIds.includes(task.projectId)));
 
@@ -575,9 +576,9 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {open && (
+        {(open || (finished && removal)) && (
           <Button size="sm" variant="outline" disabled={!!busy} onClick={() => setCompleteOpen(true)}>
-            <CheckCheck aria-hidden /> {humanTask ? "Сделано" : "Завершить"}
+            <CheckCheck aria-hidden /> {removal ? "Подтвердить снятие" : humanTask ? "Сделано" : "Завершить"}
           </Button>
         )}
         {finished && canRetryTask(task) && (
@@ -596,16 +597,18 @@ function TaskActionsBar({ task, workers, onChanged }: { task: GTask; workers: GW
       <ConfirmDialog
         open={completeOpen}
         onOpenChange={setCompleteOpen}
-        title={humanTask ? "Отметить напоминание выполненным?" : "Отметить задание выполненным?"}
+        title={removal ? "Пост снят с площадки?" : humanTask ? "Отметить напоминание выполненным?" : "Отметить задание выполненным?"}
         description={
-          humanTask
+          removal
+            ? "Проверьте отложенные и вышедшие посты на самой площадке. Подтвердите, только если прежний пост снят и не вышел. После этого вариант можно согласовать заново."
+            : humanTask
             ? "Чтобы пост попал в учёт, он должен быть отмечен «Опубликовал вручную» со ссылкой. Комментарий сохранится в result.note."
             : "Используйте, если работа сделана вручную или агент сделал всё, но не закрыл задание. Комментарий сохранится в result.note."
         }
-        confirmLabel={humanTask ? "Сделано" : "Завершить"}
+        confirmLabel={removal ? "Проверил, пост снят" : humanTask ? "Сделано" : "Завершить"}
         comment="optional"
         onConfirm={async (comment) => {
-          await gql(COMPLETE_TASK, { id: task.id, result: comment ? { note: comment, completedBy: "human" } : { completedBy: "human" } });
+          await gql(COMPLETE_TASK, { id: task.id, result: { completedBy: "human", ...(comment && { note: comment }), ...(removal && { removed: true }) } });
           onChanged();
         }}
       />
