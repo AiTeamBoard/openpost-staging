@@ -17,6 +17,12 @@ header .logo{border-radius:10px;background:var(--ink);color:white;width:34px;hei
 header b{letter-spacing:-.6px;font-size:20px}.sep{border-left:1px solid var(--line);padding-left:15px;color:var(--muted)}
 header button{font-size:14px;font-weight:600}
 #totals{margin-left:auto;color:var(--muted);font-size:14px}
+.review-status{display:flex;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+.review-status button,.review-status span{font-size:14px;font-weight:600;min-height:32px;padding:5px 10px}
+.review-status span{color:#075e4a}
+#changes:enabled{color:#8a420a;border-color:#ffdeaa;background:#fff0dd}
+.review-status button:enabled:hover{border-color:var(--blue)}
+.review-status progress{accent-color:#087658;min-width:60px;flex:1;height:10px}
 main{max-width:1540px;margin:0 auto;padding:clamp(15px,2.3vw,33px)}
 .flex,.tools,.step,.heading{display:flex;align-items:center;gap:12px}.heading{justify-content:space-between;gap:16px;margin-bottom:18px}
 h1{font-size:clamp(21px,2vw,30px);line-height:1.18;letter-spacing:-.7px}
@@ -57,6 +63,8 @@ iframe.phone{width:402px;max-height:798px;max-width:100%;border-radius:18px}
  #totals{font-size:12px;text-align:right}#compare{display:block}.column{margin-bottom:14px}.column:first-child .shot{max-width:365px;margin:auto}
  .modalnav{padding:6px;gap:6px}.modalnav button{padding:7px;font-size:13px}.modalnav b{font-size:13px}
  .bottom{align-items:start;flex-direction:column}.fine{font-size:13px}
+ .review-status{gap:4px}.review-status button,.review-status span{font-size:12px;padding:5px}
+ .review-status progress{flex-basis:100%}
 }
 </style></head>
 <body>
@@ -65,6 +73,12 @@ iframe.phone{width:402px;max-height:798px;max-width:100%;border-radius:18px}
 <div class="heading">
 <div><h1 id="title"></h1><p id="question"></p></div>
 <div class="step"><button id="prev" aria-label="Предыдущий экран">←</button><select id="screen" aria-label="Экран"></select><button id="next" aria-label="Следующий экран">→</button></div>
+</div>
+<div class="review-status">
+<progress id="accepted" aria-label="Количество согласованных экранов"></progress>
+<span id="approved"></span>
+<button id="changes" title="Открыть следующую пару с замечаниями"></button>
+<button id="undecided" title="Открыть следующую пару без решения"></button>
 </div>
 <div id="compare"></div>
 <div class="bottom"><div class="fine" id="saved">Нажмите на снимок, чтобы увеличить. Отметки остаются в этом браузере. Чтобы передать их, скачайте решения.</div><button id="advance" class="primary">Следующая пара →</button></div>
@@ -87,7 +101,7 @@ const screens=[
 ['assembly','Отмена сборки','Легко ли найти отмену и понять, сколько времени осталось?'],
 ['review','Согласование поста','Хватает ли информации о канале, языке, материале и времени выхода?'],
 ['revise','На доработку','Понятно ли, как вернуть агенту замечание по конкретному варианту?'],
-['confirm','Проверка перед выходом','Можно ли заметить ошибку в адресате или времени до подтверждения?'],
+['confirm','Проверка перед выходом','Видно ли, какой текст выйдет, кто его отправит, в какой канал и когда?'],
 ['blocked','Отключённый аккаунт','Понятно ли, почему выход приостановлен и что делать дальше?'],
 ['exclude','Исключение клипа','Ясно ли, что изменится только этот пост, а остальные выпуски останутся прежними?']
 ]
@@ -98,10 +112,30 @@ const $=sel=>document.querySelector(sel)
 const opt=['Без решения','Согласовано','Нужны правки']
 const key='openpost-ui-review-20261230-v1'
 let answers={}
-try{answers=JSON.parse(localStorage.getItem(key)||'{}')}catch(e){}
+try{
+ const data=JSON.parse(localStorage.getItem(key)||'{}')
+ for(const [id,a] of Object.entries(data)){
+  if(Number.isInteger(a?.status)&&opt[a.status]&&typeof a.text==='string')answers[id]=a
+ }
+}catch(e){}
+const platforms=Object.keys(device)
+const status=(p,k)=>answers[p+'/'+k]?.status||0
+const counts=p=>opt.map((_,n)=>screens.filter(([k])=>status(p,k)===n).length)
+function summary(){
+ const [phone,web]=platforms.map(counts)
+ const [left,accepted,changes]=phone.map((n,i)=>n+web[i])
+ const total=screens.length*platforms.length
+ $('#totals').textContent=(total-left)+' из '+total+' оценено'
+ $('#accepted').max=total
+ $('#accepted').value=accepted
+ $('#approved').textContent='Согласовано '+accepted
+ $('#changes').textContent='Нужны правки '+changes
+ $('#changes').disabled=!changes
+ $('#undecided').textContent='Без решения '+left
+ $('#undecided').disabled=!left
+}
 function save(){
- const count=Object.values(answers).filter(a=>a.status>0).length
- $('#totals').textContent=count+' из '+(screens.length*2)+' оценено'
+ summary()
  try{localStorage.setItem(key,JSON.stringify(answers))}catch(e){$('#saved').textContent='Отметки доступны до закрытия страницы. Скачайте решения, чтобы сохранить их.'}
 }
 let index=Math.max(0,screens.findIndex(row=>row[0]===location.hash.slice(1)))
@@ -110,6 +144,9 @@ switcher.innerHTML=screens.map(([code,t],j)=>'<option value="'+j+'">'+String(j+1
 function show(at){
  index=Math.min(screens.length-1,Math.max(at,0))
  const [code,title,q]=screens[index]
+ if(location.hash!=='#'+code){
+  try{history.replaceState(null,'','#'+code)}catch(e){}
+ }
  $('#title').textContent=title
  $('#question').textContent=q
  switcher.value=index;$('#prev').disabled=!index;$('#next').disabled=index===screens.length-1
@@ -125,7 +162,8 @@ function show(at){
  const a=answers[id]||{status:0,text:''}
  choice.value=a.status;input.value=a.text
  function update(){a.status=Number(choice.value);a.text=input.value;answers[id]=a;choice.className=['','accept','change'][a.status];save()}
- choice.onchange=input.oninput=update;update()
+ choice.className=['','accept','change'][a.status]
+ choice.onchange=input.oninput=update
  el.querySelector('.shot').onclick=()=>zoom(kind,false)
  el.querySelector('.tools button').onclick=()=>zoom(kind,true)
  $('#compare').append(el)
@@ -158,18 +196,42 @@ function zoom(kind,live){
 $('#close').onclick=()=>modal.close()
 modal.onclose=()=>{const f=area.querySelector('iframe');if(f?.src.startsWith('blob:'))URL.revokeObjectURL(f.src.split('#')[0]);area.replaceChildren()}
 switcher.onchange=()=>show(Number(switcher.value))
+function jump(wanted){
+ for(let step=1;step<=screens.length;step++){
+  const at=(index+step)%screens.length
+  const which=platforms.findIndex(p=>status(p,screens[at][0])===wanted)
+  if(which<0)continue
+  show(at)
+  const section=document.querySelectorAll('#compare .column')[which]
+  section.querySelector('select').focus({preventScroll:true})
+  section.scrollIntoView({block:'start'})
+  break
+ }
+}
+$('#changes').onclick=()=>jump(2)
+$('#undecided').onclick=()=>jump(0)
+window.addEventListener('hashchange',()=>show(screens.findIndex(([k])=>k===location.hash.slice(1))))
 $('#prev').onclick=()=>show(index-1)
 $('#next').onclick=()=>show(index+1)
 $('#advance').onclick=()=>show((index+1)%screens.length)
 document.onkeydown=e=>{if(modal.open||['SELECT','TEXTAREA','INPUT'].includes(e.target.tagName))return;if(e.key==='ArrowLeft')show(index-1);if(e.key==='ArrowRight')show(index+1)}
 $('#download').onclick=()=>{
- let out=['# OpenPost · Решения по экранам','']
- for(const [k,t] of screens){
- out.push('## '+t)
- for(const [p,label] of Object.entries(device)){const r=answers[p+'/'+k]||{};out.push('- '+label+' — '+opt[r.status||0]+(r.text?' · '+r.text:''))}
+ const out=['# OpenPost · Решения по экранам','','| Версия | Согласовано | Нужны правки | Без решения |','|---|---:|---:|---:|']
+ for(const p of platforms){
+  const [left,accepted,changes]=counts(p)
+  out.push('| '+[device[p],accepted,changes,left].join(' | ')+' |')
+ }
+ out.push('')
+ for(const [j,[k,t]] of screens.entries()){
+ out.push('## '+String(j+1).padStart(2,'0')+' · '+t)
+ for(const [p,label] of Object.entries(device)){
+  const note=answers[p+'/'+k]?.text.trim()
+  out.push('- '+label+' — '+opt[status(p,k)]+(note?' · '+note.replaceAll('\n','\n  '):''))
+ }
  out.push('')
  }
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out.join('\n')],{type:'text/markdown;charset=utf-8'}));a.download='OpenPost-review.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
+summary()
 show(index)
 </script></body></html>

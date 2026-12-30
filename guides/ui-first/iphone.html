@@ -91,7 +91,7 @@ footer{gap:8px}
 .poster .movie svg{height:100%;width:100%;display:block}
 .poster .time{position:absolute;right:12px;bottom:10px;color:white;font-weight:600;font-size:12px;padding:3px 6px;background:#1420379e;border-radius:6px}
 .play{position:absolute;inset:0;margin:auto;display:grid;place-items:center;background:#13203fb0;color:white;width:42px;height:42px;border-radius:50%}
-.post{line-height:1.5;white-space:pre-line;font-size:15px}
+.post{overflow-wrap:anywhere;line-height:1.5;white-space:pre-line;font-size:15px}
 .sheet{gap:11px}.spaced{margin-top:5px}.window{min-width:0}
 .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
 .trio b{font-size:22px;font-weight:690}.trio small{font-size:12px}
@@ -207,18 +207,50 @@ const meter=(value,n=3)=>`<div class="meter"><div style="width:${100*value/n}%;b
 const navItems=[['Home','Главная','home'],['CircleCheck','Согласование','queue'],['CalendarDays','Контент','progress'],['ClipboardList','Задания','tasks'],['Ellipsis','Ещё','all']]
 const names={queue:'Согласование',plan:'Контент-план',audience:'Выбор аудитории',bindings:'Где используется',ideas:'Выбор идей',base:'Выбор основы',progress:'План поста',review:'Согласование поста',video:'Сборка видео',assembly:'Задание на сборку',chunks:'Чанки',blocked:'Выход приостановлен',exclude:'Исключить из поста',spanish:'Выпуск без Telegram',home:'RestoApp',tasks:'Задания',all:'Все экраны',revise:'На доработку',confirm:'Проверка перед выходом',format:'Тип поста',notices:'Уведомления',edit:'Редактор поста',done:'Решение сохранено'}
 const descriptions=['Вопросы и материалы по очереди','Состав и расписание выпуска','Смена канала при прежнем количестве','Последствия смены аудитории','Своя идея и пожелание','Сравнение текста и иллюстрации','Статусы по форматам и дозаполнение','Материал, получатель и время','Кадр, длительность и способ сборки','Окно отмены и ход работы','Выбор материалов для клипа','Отключение канала после согласования','Только один формат одного поста','Испанская редакционная основа']
-let s={enText:'When should the kitchen call the courier?\\n\\nThe kitchen sends an alert five minutes before the pizza is ready. The courier can time the pickup without waiting at the counter.',filter:0,lang:0,selected:[0],wish:'',custom:'',view:1,chosen:false,schedule:0,auto:true,diff:false,format:0,frame:0,duration:0,replace:0,chunks:[0,1],chunkFilter:0,query:'',assembly:0,excluded:false,reason:'Для этого сюжета нет видеоматериала',text:'Как сократить ожидание курьера?\n\nКухня отмечает, когда пицца отправляется в печь. Курьер получает сигнал за пять минут до готовности и приезжает к выдаче.',approved:false,revise:'',reviewEdit:false,skip:false,more:false,order:false,esText:"La cocina avisa al repartidor cinco minutos antes de sacar la pizza del horno. Así el pedido sale caliente y nadie espera en la puerta.",submitted:false,postType:[0,1,2]}
 let path=location.hash.slice(1)
 if(!Object.hasOwn(names,path))path='queue'
-if(path==='audience'||path==='bindings')s.lang=1
-if(path==='spanish')s.lang=2
+const defaultText='Как сократить ожидание курьера?\n\nКухня отмечает, когда пицца отправляется в печь. Курьер получает сигнал за пять минут до готовности и приезжает к выдаче.'
+const initialText=[
+ defaultText,
+ 'When should the kitchen call the courier?\n\nThe kitchen sends an alert five minutes before the pizza is ready. The courier can time the pickup without waiting at the counter.',
+ 'La cocina avisa al repartidor cinco minutos antes de sacar la pizza del horno. Así el pedido sale caliente y nadie espera en la puerta.'
+]
+// These are three independent examples. A video order, exclusion or draft belongs to one release.
+const releases=initialText.map((text,lang)=>({
+ lang,text,filter:0,selected:[0],wish:'',custom:'',view:1,chosen:false,auto:true,
+ format:0,frame:0,duration:0,replace:0,chunks:[0,1],chunkFilter:0,query:'',
+ assembly:0,excluded:false,reason:'Для этого сюжета нет видеоматериала',
+ skip:false,more:false,postType:lang===0?[0,1,2]:lang===1?[0]:[0,1]
+}))
+let s=releases[path==='spanish'?2:['audience','bindings'].includes(path)?1:0]
 if(path==='assembly')s.assembly=Date.now()+15000
+function newVariants(text,artwork=0){
+ const make=(id,name,network,sender)=>({
+  id,name,network,sender,text,artwork,version:3,schedule:0,decision:'pending',revise:''
+ })
+ return {
+  telegram:make('telegram','Про доставку еды','Telegram','OpenPost'),
+  vk:make('vk','RestoApp','ВКонтакте','агент')
+ }
+}
+const ru=releases[0]
+let variants=newVariants(ru.text)
+let current=variants.telegram
+// The standalone progress scene starts later in the day than the queue scene.
+if(['progress','exclude','blocked','assembly','video','chunks'].includes(path))variants.telegram.decision='published'
+let hasVkReview=variants.telegram.decision==='published'
+const pending=()=>Object.values(variants).filter(v=>v.decision==='pending'&&(v.id==='telegram'||hasVkReview))
+const titleOf=v=>esc(v.text.split('\n')[0])
+const when=v=>v.schedule?'Завтра, 12:00':'Сегодня, 18:30'
+const queueCount=()=>pending().length+Number(!ru.skip&&!ru.chosen)+Number(!ru.excluded)
+let editor=null
 let trail=[],timer
 const ideaData=[
  ['Как сократить ожидание курьера','Когда кухне пора позвать курьера и как обойтись без звонков.'],
  ['Почему остывает пицца','Разбираем путь от печи до термосумки и ищем потерянные минуты.'],
  ['Заказы в час пик','Как разделить очередь зала и доставки на одном экране.']
 ]
+const enIdeas=[['When should the kitchen call the courier?','Send an alert five minutes before pickup.'],['Why does pizza go cold?','Track the time between the oven and the delivery bag.'],['Orders at peak times','Show delivery and dine-in orders on one screen.']]
 const esIdeas=[['¿Cuándo avisar al repartidor?','Как синхронизировать кухню и курьера.'],['La pizza llega caliente','Сколько времени занимает упаковка заказа.'],['Pedidos en hora punta','Как не потерять заказ, когда зал полон.']]
 const people=['Русскоязычные рестораторы','Англоговорящие рестораторы','Испаноговорящие рестораторы']
 const abbr=['ru','en','es']
@@ -238,15 +270,18 @@ function navigation(){
 return `<nav class="nav">${navItems.map(([a,b,c])=>tap(`<span>${i(a,21)}</span>${b}`,c,c===section()?'on':'')).join('')}</nav>`
 }
 function queue(){
-const ready=!s.approved&&!s.submitted
-const nums=[Number(!s.skip&&!s.chosen)+Number(ready)+1,Number(ready),Number(!s.skip&&!s.chosen),1]
+const ready=pending()
+const nums=[queueCount(),ready.length,Number(!ru.skip&&!ru.chosen),Number(!ru.excluded)]
 const filters=tabs(['Все','Посты','Идеи','Проблемы'].map((x,j)=>x+'<em>'+nums[j]+'</em>'),'filter',s.filter,true)
 const ideas=tap(logo('Lightbulb','purple')+txt('Какие идеи взять?','Из индустрии · 3 идеи')+pill('Выбрать','purple')+arrow,'ideas','tile')
-const post=sheet(`<div class="flex">${net('telegram')}${txt('Про доставку еды','Telegram · Пост  ·  ru')}${pill('На проверке','amber')}</div>`,
-tap(art(0),'review','coverButton').replace('<button','<button aria-label="Открыть предпросмотр"'),tap('<h2>Как сократить ожидание курьера?</h2>','review',''),
-band(`<span class="muted">${i('CalendarClock',16)}  Сегодня, 18:30</span>`,btn('Проверить','review','sm primary','ArrowRight')))
+const posts=ready.map(v=>{
+ const cmd='review:'+v.id
+ return sheet(`<div class="flex">${net(v.id)}${txt(v.name,v.network+' · Пост  ·  ru')}${pill('На проверке','amber')}</div>`,
+ tap(art(v.artwork),cmd,'coverButton').replace('<button','<button aria-label="Открыть предпросмотр"'),tap('<h2>'+titleOf(v)+'</h2>',cmd,''),
+ band(`<span class="muted">${i('CalendarClock',16)}  ${when(v)}</span>`,btn('Проверить',cmd,'sm primary','ArrowRight')))
+}).join('')
 const warn=tap(logo('CircleAlert','red')+txt('Аккаунт отключён','RestoApp · VK Клип')+pill('Проверить','red'),'blocked','tile')
-let items=[(s.filter===0||s.filter===2)&&!s.skip&&!s.chosen?ideas:'',(s.filter===0||s.filter===1)&&ready?post:'',(!s.filter||s.filter===3)?warn:''].join('')
+const items=[(!s.filter||s.filter===2)&&nums[2]?ideas:'',s.filter<2?posts:'',(!s.filter||s.filter===3)&&nums[3]?warn:''].join('')
 return [pageHead('Согласование','RestoApp · Сегодня, 30 декабря')+filters,items||note('Всё проверено','В этом разделе больше нет открытых вопросов.','green','CircleCheck'),'']
 }
 function plan(){
@@ -270,12 +305,12 @@ stack(label('Будущие выпуски'),card(row('CalendarDays','Из ин�
 btn('Сравнить состав','audience','primary','Users')]
 }
 function format(){
-const list=s.lang===1?['YouTube · Shorts','YouTube · Видео']:['Telegram · Пост','VK · Пост','VK · Клип']
-return [pageHead('Из индустрии','Тип поста · Используется в двух планах')+sheet(heading('Как выбирать площадки'),tabs(['По аудитории','Вручную'],'format',s.format),row('Users',s.format?'Конкретные аккаунты':people[s.lang],s.format?'Фиксированный список':'Категория «Соцсети»','','audience')),stack(label('Обязательные форматы'),card(list.map((v,j)=>pick(v,j===2||s.lang===1&&j===0?'Вертикальное видео · 9:16':s.lang===1?'Горизонтальное · 16:9':'Текст и иллюстрация',s.postType.includes(j),'postType:'+j)).join('')),note('Только будущие выпуски','У начатых постов останется прежний состав.')),btn('Сохранить в макете','keepType','primary')]
+const list=s.lang===1?['YouTube · Shorts','YouTube · Видео']:s.lang===2?['Facebook · Пост','YouTube · Shorts']:['Telegram · Пост','VK · Пост','VK · Клип']
+return [pageHead('Из индустрии','Тип поста · Используется в двух планах')+sheet(heading('Как выбирать площадки'),tabs(['По аудитории','Вручную'],'format',s.format),row('Users',s.format?'Конкретные аккаунты':people[s.lang],s.format?'Фиксированный список':'Категория «Соцсети»','','audience')),stack(label('Обязательные форматы'),card(list.map((v,j)=>pick(v,j===2||s.lang===1&&j===0||s.lang===2&&j===1?'Вертикальное видео · 9:16':s.lang===1?'Горизонтальное · 16:9':'Текст и иллюстрация',s.postType.includes(j),'postType:'+j)).join('')),note('Только будущие выпуски','У начатых постов останется прежний состав.')),btn('Сохранить в макете','keepType','primary')]
 }
 
 function ideas(){
-const list=s.lang===2?esIdeas:ideaData
+const list=s.lang===2?esIdeas:s.lang===1?enIdeas:ideaData
 const total=s.selected.length+Number(!!s.custom.trim())
 return [pageHead('Какие идеи взять?','Из индустрии · '+abbr[s.lang]+' · 3 предложения')+list.map(([a,b],j)=>tap(check(s.selected.includes(j))+txt(a,b+(j===0?'<span class="agent">Рекомендация агента</span>':'')), 'idea:'+j,'tile idea '+(s.selected.includes(j)?'on':''))).join(''),
 stack(tap(i('Plus',16)+' Добавить свою идею','custom'),s.more||s.custom?`<input placeholder="Тема своего поста" aria-label="Своя идея" data-bind="custom" value="${esc(s.custom)}">`:'',
@@ -283,7 +318,7 @@ label('Пожелание к выбранным идеям'),`<input aria-label=
 btn('Подготовить '+total+' '+(total===1?'пост':'поста'),'prepare','primary','Sparkles').replace('<button','<button id="prepare"'+(total?'':' disabled'))]
 }
 function preview(es=false){
-const caption=es?s.esText:s.lang===1?s.enText:s.text
+const caption=s.text
 return sheet(`<div class="flex">${es?logo('FileText','purple'):net('telegram')}${txt(es?'Черновик · es':s.lang===1?'Food delivery':'Про доставку еды',es?'Без привязки к каналу':'Telegram · Пост')}${pill('Версия 3')}</div>`,
 s.view===1?art(s.art||0):s.view===2?movie():'',
 `<p class="post">${esc(caption)}</p>`,band(tap(i('Pencil',16)+' Править','edit'),s.view===1?tap('Заменить картинку','revise'):tap('К сборке видео','video')))
@@ -303,35 +338,51 @@ function progress(){
 const es=s.lang===2,n=(es?2:3)-Number(s.excluded)
 if(s.lang===1){
  const left=4-Number(s.excluded)
- return [heading('When should the kitchen call the courier?','Из индустрии · en')+sheet(band('<b>Готово 3 из '+left+'</b>',pill('В работе','blue')),meter(3,left),'<small>Утверждено 0 · Вышло 0</small>'),
- stack(label('Аккаунты и форматы'),card(accounts[1].map(([n,title,b],j)=>row(n,title,b,j===3?pill(s.excluded?'Исключён':s.order?'В работе':'Нет варианта','amber'):pill('Готов','green'))).join('')),tap(s.excluded?'Вернуть Shorts в план':'Исключить Shorts из поста','exclude')),
- btn(s.excluded?'Вернуть Shorts':s.order?'Открыть задание':'Подготовить недостающее (1)',s.excluded?'exclude':s.order?'assembly':'video','primary')]
+ return [heading(titleOf(s),'Из индустрии · en')+sheet(band('<b>Готово 3 из '+left+'</b>',pill('В работе','blue')),meter(3,left),'<small>Утверждено 0 · Вышло 0</small>'),
+ stack(label('Аккаунты и форматы'),card(accounts[1].map(([n,title,b],j)=>row(n,title,b,j===3?pill(s.excluded?'Исключён':s.assembly?'В работе':'Нет варианта','amber'):pill('Готов','green'))).join('')),s.excluded?note('Shorts исключён',esc(s.reason),'amber'):s.assembly?'':tap('Исключить Shorts из поста','exclude')),
+ btn(s.excluded?'Вернуть Shorts':s.assembly?'Открыть задание':'Подготовить недостающее (1)',s.excluded?'exclude':s.assembly?'assembly':'video','primary')]
  }
- const done=es||s.chosen?0:1
-
- const vkApprove=s.approved&&s.reviewEdit
- const tgApprove=s.approved&&!s.reviewEdit
-const status=s.excluded?pill('Исключён',''):s.order?pill('В работе','blue'):pill('Нет варианта','amber')
+ const done=Number(!es&&variants.telegram.decision==='published')
+ const approved=es?0:Object.values(variants).filter(v=>['approved','published'].includes(v.decision)).length
+ function postRow(v){
+  const state={
+   pending:pill('На проверке','blue'),approved:pill('Утверждён','green'),
+   published:pill('Вышел','green','CheckCheck'),revision:pill('На доработке','amber')
+  }
+  const published=v.decision==='published'
+  return row(v.id,v.name,published?'Пост · 12:00':v.schedule?'Пост · Завтра, 12:00':'Пост · 18:30',state[v.decision],published?'':'review:'+v.id)
+ }
+const status=s.excluded?pill('Исключён',''):s.assembly?pill('В работе','blue'):pill('Нет варианта','amber')
 let rows=es?row('facebook','RestoApp ES','Пост · es',pill('Готов','green'),'base')+row('youtube','Sobre comida a domicilio','Shorts · 9:16',status,'video'):
-row('telegram','Про доставку еды',done?'Пост · 12:00':'Пост · 18:30',done?pill('Вышел','green','CheckCheck'):pill(tgApprove?'Утверждён':'На проверке',tgApprove?'green':'blue'),done?'':'reviewTelegram')+row('vk','RestoApp','Пост · 18:30',pill(vkApprove?'Утверждён':'На проверке',vkApprove?'green':'blue'),'reviewVK')+row('vk','RestoApp','Клип · 9:16',status,s.excluded?'exclude':'video')
-return [heading(es?'¿Cuándo avisar al repartidor?':s.text.split('\n')[0],'Из индустрии · '+(es?'es':'ru'))+tabs(['По типу','Площадки'],'progressTab',0)+sheet(
+postRow(variants.telegram)+postRow(variants.vk)+row('vk','RestoApp','Клип · 9:16',status,s.excluded?'exclude':'video')
+return [heading(es&&s.text===initialText[2]?'¿Cuándo avisar al repartidor?':titleOf(s),'Из индустрии · '+(es?'es':'ru'))+tabs(['По типу','Площадки'],'progressTab',0)+sheet(
 band('<b>План поста</b>',pill(s.excluded?'Исключено 1':'В работе','blue')),
-`<div class="trio">${['Готово','Утверждено','Вышло'].map((t,j)=>{let k=[es?1:2,done+Number(!es&&(vkApprove||(!done&&tgApprove))),done][j];return `<div><b>${k}<span class="muted"> / ${n}</span></b>${meter(k,n)}<small>${t}</small></div>`}).join('')}</div>`),
-stack(label('Аккаунты и форматы'),card(rows),s.excluded?note('Клип исключён',esc(s.reason),'amber'):s.order?note('Сборка в работе','После сборки клип вернётся на согласование.','blue','Film'):note(es?'Не хватает Shorts':'Не хватает клипа','Остальные варианты останутся без изменений.','amber','CircleAlert'),tap(s.excluded?'Вернуть в план поста':'Исключить только из этого поста','exclude')),
-btn(s.excluded?'Вернуть клип':s.order?'Открыть задание':'Подготовить недостающее (1)',s.excluded?'exclude':s.order?'assembly':'video','primary','WandSparkles')]
+`<div class="trio">${['Готово','Утверждено','Вышло'].map((t,j)=>{let k=[es?1:2,approved,done][j];return `<div><b>${k}<span class="muted"> / ${n}</span></b>${meter(k,n)}<small>${t}</small></div>`}).join('')}</div>`),
+stack(label('Аккаунты и форматы'),card(rows),s.excluded?note(es?'Shorts исключён':'Клип исключён',esc(s.reason),'amber'):s.assembly?note('Сборка в работе','После сборки клип вернётся на согласование.','blue','Film'):note(es?'Не хватает Shorts':'Не хватает клипа','Остальные варианты останутся без изменений.','amber','CircleAlert'),s.assembly?'':tap(s.excluded?'Вернуть в план поста':'Исключить только из этого поста','exclude')),
+btn(s.excluded?(es?'Вернуть Shorts':'Вернуть клип'):s.assembly?'Открыть задание':'Подготовить недостающее (1)',s.excluded?'exclude':s.assembly?'assembly':'video','primary','WandSparkles')]
 }
 function review(){
-const network=s.reviewEdit?'vk':'telegram'
-const name=s.reviewEdit?'RestoApp':'Про доставку еды'
-return [sheet(`<div class="flex">${net(network)}${txt(name,(s.reviewEdit?'ВКонтакте':'Telegram')+' · Пост · ru')}${pill('Версия 3')}</div>`,art(0),`<p class="post">${esc(s.text)}</p>`,band(tap(i('Pencil',16)+' Изменить','edit'),tap('По типу '+arrow,'progress'))),
-card(row('Users','Русскоязычные рестораторы','RestoApp · '+(s.reviewEdit?'Отправит агент':'Отправит OpenPost'))+row('CalendarClock',s.schedule?'Завтра, 12:00':'Сегодня, 18:30','Москва · UTC+3',tap('Изменить','schedule')))+
-(s.approved?note('Выход разрешён','Материал в расписании.','green','Check'):s.submitted?note('На доработке',esc(s.revise),'amber'):note('Материал готов к выходу','Открытых правок нет. Аккаунт активен.','green','CheckCircle2')),
-s.approved?btn('Отозвать утверждение','revoke'):s.submitted?btn('К очереди','queue','primary'):btn('На доработку','revise')+btn('Утвердить','confirm','primary','Check')]
+ const v=current
+ const status={
+  approved:note('Выход разрешён','Материал в расписании.','green','Check'),
+  revision:note('На доработке',esc(v.revise),'amber'),
+  pending:note('Материал готов к выходу','Открытых правок нет. Аккаунт активен.','green','CheckCircle2'),
+  published:note('Вышел','Материал уже опубликован.','green','CheckCheck')
+ }
+ const actions={
+  approved:btn('Отозвать утверждение','revoke'),
+  pending:btn('На доработку','revise')+btn('Утвердить','confirm','primary','Check')
+ }
+ const published=v.decision==='published'
+ return [sheet(`<div class="flex">${net(v.id)}${txt(v.name,v.network+' · Пост · ru')}${pill('Версия '+v.version)}</div>`,art(v.artwork),`<p class="post">${esc(v.text)}</p>`,band(published?'':tap(i('Pencil',16)+' Изменить','edit'),tap('По типу '+arrow,'progress'))),
+ card(row('Users',people[0],'RestoApp · Отправит '+v.sender)+row('CalendarClock',published?'Сегодня, 12:00':when(v),'Москва · UTC+3',published?'':tap('Изменить','schedule')))+status[v.decision],
+ actions[v.decision]||btn('К очереди','queue','primary')]
 }
 function confirm(){
-return [pageHead('Разрешить выход?','Вы подтверждаете только этот вариант.')+card(row(s.reviewEdit?'vk':'telegram',s.reviewEdit?'RestoApp':'Про доставку еды',(s.reviewEdit?'ВКонтакте':'Telegram')+' · Пост · Версия 3')+row('Users',people[0],'Язык · ru')+row('Clock',s.schedule?'Завтра в 12:00':'Сегодня в 18:30','Москва · UTC+3')),
-sheet(art(0),heading('Как сократить ожидание курьера?'))+note('Демонстрация','Действие изменит только этот макет.','blue','ShieldCheck'),
-btn('Назад','back')+btn('Подтвердить','approve','primary','Check')]
+ const v=current
+ return [pageHead('Разрешить выход?','Только этот вариант. Демонстрация без отправки.')+card(row(v.id,v.name,v.network+' · Пост · Версия '+v.version)+row('Users',people[0],'Язык · ru · Отправит '+v.sender)+row('Clock',v.schedule?'Завтра в 12:00':'Сегодня в 18:30','Москва · UTC+3')),
+ sheet(art(v.artwork),`<p class="post">${esc(v.text)}</p>`),
+ btn('Назад','back')+btn('Подтвердить','approve','primary','Check')]
 }
 function movie(){
 return `<div class="poster">${art(1,'movie '+['','square','land'][s.frame])}<span class="play">${i('Film',23)}</span><div class="time">00:${[15,30,45][s.duration]}</div></div>`
@@ -348,7 +399,7 @@ btn('Сохранить и отправить на сборку','build','primar
 }
 function assembly(){
 const left=Math.max(0,Math.ceil((s.assembly-Date.now())/1000))
-return [pageHead(left?'Сборка через '+left+' с':'В очереди', (s.lang!==0?'YouTube · Shorts':'VK · Клип')+' · 9:16 · '+[15,30,45][s.duration]+' с')+
+return [pageHead('<span id="countdown">'+(left?'Сборка через '+left+' с':'В очереди')+'</span>', (s.lang!==0?'YouTube · Shorts':'VK · Клип')+' · 9:16 · '+[15,30,45][s.duration]+' с')+
 movie()+meter(15-left,15),sheet(row('Check','Параметры сохранены','Версия 3 · '+'чанков '+s.chunks.length,pill('Готово','green'))+row('Timer',left?'Можно отменить':'Ожидание агента',left?'Исходный пост останется на месте':'Задание доступно для сборки',pill(left?left+' с':'В очереди','blue').replace('class=', 'id="clock" class='))+row('Circle','Проверка результата','Понадобится новое утверждение')),
 btn('Отменить сборку','undo')+btn('К посту','progress','primary')]
 }
@@ -362,18 +413,21 @@ return [note('Аккаунт отключён','Разрешение на вых
 card(row('Clock','Сегодня, 18:30','Плановое время · Москва')+row('History','Изменение в 16:05','Аккаунт отключён после согласования')+row('Waypoints','Проверить привязки','Какие планы затронуты','','bindings'))+`<small>После подключения потребуется повторное согласование. Остальные площадки продолжат работу.</small>`,btn('Исключить из этого поста','exclude')+btn('К плану','progress','primary')]
 }
 function exclude(){
-return [pageHead(s.excluded?'Вернуть формат?':'Исключить клип?', 'Только для поста «Как сократить ожидание курьера?»')+card(row(s.lang!==0?'youtube':'vk',s.lang!==0?'YouTube · Shorts':'RestoApp · VK Клип','Вертикальное видео · 9:16')+row('ListChecks','Обязательные выходы','В других постах состав не изменится',pill(s.lang===1?(s.excluded?'3 → 4':'4 → 3'):s.lang===2?(s.excluded?'1 → 2':'2 → 1'):(s.excluded?'2 → 3':'3 → 2'),'blue'))),
-stack(label('Причина исключения'),`<textarea rows="3" data-bind="reason" aria-label="Причина" ${s.excluded?'readonly':''}>${esc(s.reason)}</textarea>`,note(s.excluded?'Нужно новое согласование':'Тип и расписание сохранятся',s.excluded?'Возврат не запускает отправку или сборку.':'Клип можно вернуть в план этого поста. Черновик и правки сохранятся.','amber','Info')),btn('Назад','back')+btn(s.excluded?'Вернуть в план':'Исключить клип','excludeNow',s.excluded?'primary':'danger')]
+return [pageHead(s.excluded?'Вернуть формат?':s.lang?'Исключить Shorts?':'Исключить клип?', 'Только для поста «'+(s.lang===2&&s.text===initialText[2]?'¿Cuándo avisar al repartidor?':titleOf(s))+'»')+card(row(s.lang!==0?'youtube':'vk',s.lang!==0?'YouTube · Shorts':'RestoApp · VK Клип','Вертикальное видео · 9:16')+row('ListChecks','Обязательные выходы','В других постах состав не изменится',pill(s.lang===1?(s.excluded?'3 → 4':'4 → 3'):s.lang===2?(s.excluded?'1 → 2':'2 → 1'):(s.excluded?'2 → 3':'3 → 2'),'blue'))),
+stack(label('Причина исключения'),`<textarea rows="3" data-bind="reason" aria-label="Причина" ${s.excluded?'readonly':''}>${esc(s.reason)}</textarea>`,note(s.excluded?'Нужно новое согласование':'Тип и расписание сохранятся',s.excluded?'Возврат не запускает отправку или сборку.':'Клип можно вернуть в план этого поста. Черновик и правки сохранятся.','amber','Info')),btn('Назад','back')+btn(s.excluded?'Вернуть в план':s.lang?'Исключить Shorts':'Исключить клип','excludeNow',s.excluded?'primary':'danger')]
 }
 
 function other(){
  if(path==='home')return [pageHead('RestoApp','Редакция · 30 декабря')+sheet(row('CircleCheck','Согласование','Материалы и вопросы','','queue')+row('CalendarDays','Из индустрии','Открыть план','','plan')+row('ClipboardList','Задания','Статус подготовки','','tasks')),sheet(row('Users','Аудитории','Выбор каналов','','audience')+row('Waypoints','Где используется','Проверка привязок','','bindings')+row('Layers','Типы постов','Требования и форматы','','format')), '']
- if(path==='tasks'||path==='notices')return [pageHead(names[path],'RestoApp · Сегодня')+sheet(row('Lightbulb','Выберите идеи','3 варианта · Из индустрии','','ideas')+row('FileText','Материал на проверке','Про доставку еды · Telegram','','review')+row('CircleAlert','Выход приостановлен','RestoApp · VK','','blocked')),sheet(row('Film',s.order?'Сборка клипа':'Подготовить клип','Клип · 9:16','',s.order?'assembly':'video')+row('ListChecks','Проверить план поста','Аккаунты и форматы','','progress')), '']
+ if(path==='tasks'||path==='notices')return [pageHead(names[path],'RestoApp · Сегодня')+sheet((s.chosen||s.skip?'':row('Lightbulb','Выберите идеи','3 варианта · Из индустрии','','ideas'))+pending().map(v=>row('FileText','Материал на проверке',v.name+' · '+v.network,'','review:'+v.id)).join('')+(ru.excluded?'':row('CircleAlert','Выход приостановлен','RestoApp · VK','','blocked'))),sheet((s.excluded?'':row('Film',s.assembly?'Сборка клипа':'Подготовить клип',s.lang?'Shorts · 9:16':'Клип · 9:16','',s.assembly?'assembly':'video'))+row('ListChecks','Проверить план поста','Аккаунты и форматы','','progress')), '']
  if(path==='edit'||path==='revise'){
- const edit=path==='edit',field=edit?(s.lang===2?'esText':s.lang===1?'enText':'text'):'revise'
- return [heading('Как сократить ожидание курьера?','Версия 3')+art(0),stack(label(edit?'Текст поста':'Что изменить?'),`<textarea rows="6" aria-label="Текст" id="editor" placeholder="Например, замените иллюстрацию на фото кухни">${esc(s[field]||'')}</textarea>`,edit?tap('Настроить сборку клипа','video'):note('Правки для этого варианта','Остальные выходы останутся без изменений.')),btn('Отмена','back')+btn(edit?'Сохранить':'Вернуть агенту',edit?'saveEdit':'saveNotes','primary')]
+ const edit=path==='edit'
+ const target=editor.target
+ const title=target===releases[2]&&target.text===initialText[2]?'¿Cuándo avisar al repartidor?':titleOf(target)
+ const context=target.id?target.name+' · '+target.network:target.lang===2?'Черновик · es':target.lang===1?'Food delivery · Telegram':'Про доставку еды · Telegram'
+ return [heading(title,context+' · Версия '+(target.version||3))+art(target.artwork||target.art||0),stack(label(edit?'Текст поста':'Что изменить?'),`<textarea rows="6" aria-label="Текст" id="editor" placeholder="Например, замените иллюстрацию на фото кухни">${esc(editor.value)}</textarea>`,edit?tap('Настроить сборку клипа','video'):note('Правки для этого варианта','Остальные выходы останутся без изменений.')),btn('Отмена','back')+btn(edit?'Сохранить':'Вернуть агенту',edit?'saveEdit':'saveNotes','primary')]
  }
- if(path==='done')return [note(s.submitted?'Возвращено на доработку':'Утверждено в макете','Публикации и отправки не было.','green','CheckCircle2')+art(0),sheet(row('CalendarDays','План поста','Посмотреть остальные варианты','','progress')+row('CircleCheck','Согласование','Вернуться к очереди','','queue')),btn('Все экраны','all','primary')]
+ if(path==='done')return [note(current.decision==='revision'?'Возвращено на доработку':'Утверждено в макете',current.name+' · '+current.network+' · Версия '+current.version+'. Публикации и отправки не было.','green','CheckCircle2')+art(current.artwork),sheet(row('CalendarDays','План поста','Посмотреть остальные варианты','','progress')+row('CircleCheck','Согласование','Вернуться к очереди','','queue')),btn('Все экраны','all','primary')]
  const items=Object.keys(names).slice(0,14).map((k,j)=>row('',(j+1)+'. '+names[k],descriptions[j],'',k))
  return [pageHead('Экраны OpenPost','Локальный прототип · Без публикаций')+card(items.slice(0,7).join('')),card(items.slice(7).join(''))+card(row('Layers','Тип поста','Форматы по аккаунтам','','format')+row('Bell','Уведомления','Пример переходов','','notices')),btn('Начать заново','reset','','RotateCcw')]
 }
@@ -391,20 +445,52 @@ function render(keep=false){
  document.title=names[path]+' · OpenPost'
  if(keep&&focus){const f=document.querySelector('[data-bind="'+focus+'"]');if(f){f.focus();if(anchor!=null)f.setSelectionRange(anchor,anchor)}}
 }
-function go(k,remember=true){
- if(k==='back'){k=trail.pop()||'queue';remember=false}
- if(remember&&k!==path)trail.push(path)
- if(k==='spanish')s.lang=2
- if(k==='review'&&path==='queue'){s.reviewEdit=false;s.lang=0}
- if(k==='plan'&&path==='bindings')s.lang=1
- if(k==='audience'&&['all','home','queue'].includes(path))s.lang=1
- if(k==='assembly'&&s.assembly===0)s.assembly=Date.now()+15000
+function beginEditor(k,target){
+ return {target,value:k==='edit'?target.text:target.revise||''}
+}
+if(path==='edit'||path==='revise')editor=beginEditor(path,current)
+function go(k,id){
+ if(k==='back'){
+  const last=trail.pop()
+  if(last){
+   s=last.release
+   current=variants[last.id]
+   editor=last.editor
+   k=last.path
+  }else{k='queue';s=ru}
+ }else{
+  if(k!==path&&path!=='done')trail.push({path,release:s,id:current.id,editor})
+  if(k==='spanish')s=releases[2]
+  if(k==='queue'||k==='blocked')s=ru
+  if(k==='plan'&&path==='bindings')s=releases[1]
+  if(k==='audience'&&['all','home','queue'].includes(path))s=releases[1]
+  if(id&&Object.hasOwn(variants,id)){s=ru;current=variants[id]}
+  if(k==='review'&&['tasks','notices','all'].includes(path)&&!id){s=ru;current=variants.telegram}
+  if(k==='edit'||k==='revise')editor=beginEditor(k,path==='base'?s:current)
+ }
+ if(k==='progress'&&s===ru)hasVkReview=true
+ if(k==='done')k='progress'
+ if(k==='confirm'&&current.decision!=='pending')k='review'
+ if(k==='assembly'&&!s.assembly){
+  if(path==='all')s.assembly=Date.now()+15000
+  else k='video'
+ }
+ if(k==='video'&&s.assembly)k='assembly'
+ if(k==='video'&&s.excluded)k='exclude'
  path=k
+ render()
+}
+function finishDecision(decision){
+ current.decision=decision
+ // Going back from a receipt must never resubmit the previous form.
+ trail=trail.filter(entry=>!['confirm','revise','done'].includes(entry.path))
+ path='done'
  render()
 }
 function flash(t){clearTimeout(timer);$('#alerts').innerHTML='<div class="toast">'+esc(t)+'</div>';timer=setTimeout(()=>$('#alerts').replaceChildren(),2600)}
 function toggle(k,v){s[k]=s[k].includes(v)?s[k].filter(j=>j!==v):[...s[k],v]}
 document.addEventListener('input',e=>{
+ if(e.target.id==='editor'){editor.value=e.target.value;return}
  const k=e.target.dataset.bind
  if(!k)return
  s[k]=e.target.value
@@ -418,46 +504,78 @@ document.addEventListener('click',e=>{
  const el=e.target.closest('[data-do]')
  if(!el)return
  const [a,par]=el.dataset.do.split(':'),j=Number(par)
- if(Object.hasOwn(names,a)||a==='back')return go(a)
- if(['frame','duration','view','filter','format','replace','chunkFilter','lang'].includes(a)){
+ if(Object.hasOwn(names,a)||a==='back')return go(a,par)
+ if(['frame','duration','view','filter','format','replace','chunkFilter'].includes(a)){
   s[a]=j;return render(true)
  }
  switch(a){
+ case 'lang':s=releases[j];break
  case 'auto': s.auto=!s.auto;break
  case 'postType': toggle('postType',j);break
  case 'keepType': if(!s.postType.length)return flash('Выберите хотя бы один формат');go('plan');return flash('Изменения сохранены в макете')
  case 'idea':toggle('selected',j);break
  case 'custom':s.more=true;render(true);return $('[data-bind="custom"]').focus()
- case 'newIdeas':{const arr=s.lang===2?esIdeas:ideaData;arr.push(arr.shift());s.selected=[0];flash('Подборка обновлена');break}
+ case 'newIdeas':{const arr=s.lang===2?esIdeas:s.lang===1?enIdeas:ideaData;arr.push(arr.shift());s.selected=[0];flash('Подборка обновлена');break}
  case 'prepare':{
  if(!s.selected.length&&!s.custom.trim())return flash('Отметьте идею')
- const item=(s.lang===2?esIdeas:ideaData)[s.selected[0]]
+ const item=(s.lang===2?esIdeas:s.lang===1?enIdeas:ideaData)[s.selected[0]]
  const title=item?.[0]||s.custom.trim()
- if(s.lang===2)s.esText=title+'\n\n'+(esIdeas.indexOf(item)===0?s.esText:'Una entrega a tiempo empieza en la cocina.')
- else {
- s.text=title+(title.endsWith('?')?'':'?')+'\n\n'+(item?.[1]||s.wish||'Черновик для первой проверки.')
- if(title==='Как сократить ожидание курьера')s.text=title+'?\n\nКухня отмечает, когда пицца отправляется в печь. Курьер получает сигнал за пять минут до готовности и приезжает к выдаче.'
- }
+ const suffix=s.lang===0&&!title.endsWith('?')?'?':''
+ const body=item?.[1]||['Черновик для первой проверки.','Draft for review.','Borrador para revisión.'][s.lang]
+ s.text=title+suffix+'\n\n'+body
+ if(title==='Как сократить ожидание курьера')s.text=defaultText
+ if(title==='When should the kitchen call the courier?')s.text=initialText[1]
+ if(title==='¿Cuándo avisar al repartidor?')s.text=title+'\n\n'+initialText[2]
  s.art=s.selected[0]||0;s.skip=false;return go('base')
  }
  case 'skip':s.skip=true;return go('queue')
- case 'choose':s.chosen=true;s.approved=false;s.reviewEdit=false;return go('progress')
- case 'reviewTelegram':s.reviewEdit=false;return go('review')
- case 'reviewVK':s.reviewEdit=true;return go('review')
+ case 'choose':
+  if(s===ru&&(!s.chosen||s.baseText!==s.text||s.baseView!==s.view)){
+   variants=newVariants(s.text,s.art)
+   current=variants.telegram
+   trail=[]
+  }
+  s.chosen=true;s.baseText=s.text;s.baseView=s.view
+  return go('progress')
  case 'progressTab':if(j)return go('plan');break
- case 'schedule':s.schedule=1-s.schedule;break
- case 'approve':s.approved=true;s.submitted=false;return go('done')
- case 'revoke':s.approved=false;break
+ case 'schedule':
+  current.schedule=1-current.schedule
+  if(current.decision==='approved'){
+   current.decision='pending'
+   flash('Время изменилось. Подтвердите выход ещё раз.')
+  }
+  break
+ case 'approve':if(current.decision==='pending')finishDecision('approved');return
+ case 'revoke':current.decision='pending';break
  case 'saveEdit':case 'saveNotes':{
- const text=$('#editor').value.trim()
- if(!text)return flash('Заполните поле')
- if(a==='saveEdit'){s[s.lang===2?'esText':s.lang===1?'enText':'text']=text;s.approved=false;return go('back')}
- s.revise=text;s.submitted=true;s.approved=false;return go('done')
+  const value=editor.value.trim()
+  const target=editor.target
+  if(!value)return flash('Заполните поле')
+  if(a==='saveEdit'){
+   if(target.text!==value){
+    target.text=value
+    if(target.id){target.version++;target.decision='pending';target.revise=''}
+   }
+   return go('back')
+  }
+  target.revise=value
+  if(!target.id){go('back');return flash('Замечание к основе сохранено в макете')}
+  return finishDecision('revision')
  }
  case 'chunk':if(j===3)return flash('Подпись подходит только для Bluesky');if(j===0)return flash('Обязательное интро для клипа');toggle('chunks',j);break
- case 'build':s.assembly=Date.now()+15000;s.order=true;return go('assembly')
- case 'undo':s.assembly=0;s.order=false;go('video');return flash('Сборка отменена. Параметры сохранены')
- case 'excludeNow':if(!s.reason.trim())return flash('Укажите причину');s.excluded=!s.excluded;s.order=false;return go('progress')
+ case 'build':
+  if(s.excluded)return flash('Сначала верните формат в план поста')
+  if(!s.assembly)s.assembly=Date.now()+15000
+  return go('assembly')
+ case 'undo':
+  s.assembly=0
+  trail=trail.filter(entry=>entry.release!==s||!['assembly','video'].includes(entry.path))
+  path='video';render()
+  return flash('Сборка отменена. Параметры сохранены')
+ case 'excludeNow':
+  if(!s.reason.trim())return flash('Укажите причину')
+  if(s.assembly)return flash('Сначала отмените сборку')
+  s.excluded=!s.excluded;return go('progress')
  case 'reset':location.hash='queue';return location.reload()
  }
  render(true)
@@ -470,7 +588,7 @@ setInterval(()=>{
  if(!clock||clock.textContent==='В очереди')return
  if(!seconds){render(true);return}
  clock.textContent=seconds+' с'
- $('main h1').textContent='Сборка через '+seconds+' с'
+ $('#countdown').textContent='Сборка через '+seconds+' с'
  $('.meter>div').style.width=100*(15-seconds)/15+'%'
 },250)
 window.addEventListener('hashchange',()=>{const k=location.hash.slice(1);if(Object.hasOwn(names,k))go(k)})
