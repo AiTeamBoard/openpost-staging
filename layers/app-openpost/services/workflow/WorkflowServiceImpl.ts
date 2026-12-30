@@ -1662,7 +1662,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const task = await runTx(async (t) => {
         const task = await loadTask(actor, taskId, t);
         // Any actor, users included: a publish task ends only through markPublished/markFailed
-        // (a human also has markPublishedManually and cancelTask), which move the variant too.
+        // (or markPublishedManually / cancelTask), which move the variant too.
         // A bare "done" would leave the variant in publishing with no open task.
         if (task.type === "publish") {
           throw validation("A publish task is finished with publish.done / publish.failed", { taskId: idOf(task.id) });
@@ -2457,6 +2457,9 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         const resultData = { externalUrl, screenshotMediaId: result.screenshotMediaId ?? null };
         let taskId: string | null = null;
         if (actor.type === "agent") {
+          if (variant.status !== "publishing" && variant.status !== "scheduled") {
+            throw invalidTransition(variant.status, "published", "agent");
+          }
           // publishing: the publish task; scheduled (agent-queued on the platform): the verify task.
           const task = await heldPublishTask(t, actor, variant, opts.taskId);
           taskId = idOf(task.id);
@@ -2620,12 +2623,16 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     },
 
     async markPublishedManually(actor, variantId, result) {
-      assertHuman(actor);
+      assertActor(actor);
+      if (actor.type === "user" && actor.via === "assistant") {
+        throw forbidden("Only a human can do this: the assistant cannot mark a post published manually");
+      }
       const externalUrl = nonEmpty(result?.externalUrl, "externalUrl");
+      const actorType = actorFields(actor).actorType;
       const variant = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
         if (variant.status !== "approved" && variant.status !== "failed" && variant.status !== "scheduled") {
-          throw invalidTransition(variant.status, "published", "user");
+          throw invalidTransition(variant.status, "published", actorType);
         }
         if (variant.status === "scheduled") assertNotSending(variant);
         if (result.screenshotMediaId != null) await assertMedia(idOf(publication.projectId), [result.screenshotMediaId], t);

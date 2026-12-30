@@ -49,7 +49,7 @@ describe("/agent/mcp: standard MCP for worker keys", () => {
     const init = await rpc(fullKey, "initialize", { protocolVersion: "2025-06-18" });
     expect(init.result.serverInfo.name).toBe("openpost");
     const names = (await rpc(fullKey, "tools/list")).result.tools.map((tool: any) => tool.name);
-    expect(names).toEqual(expect.arrayContaining(["projects_snapshot", "tasks_create", "tasks_claim", "notes_write"]));
+    expect(names).toEqual(expect.arrayContaining(["projects_snapshot", "tasks_create", "tasks_claim", "notes_write", "publish_manual"]));
     for (const name of names) expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     const snapshot = await rpc(fullKey, "tools/call", { name: "projects_snapshot", arguments: { id: project } });
     expect(JSON.parse(snapshot.result.content[0].text).project.id).toBe(project);
@@ -60,7 +60,7 @@ describe("/agent/mcp: standard MCP for worker keys", () => {
     expect(init.result.instructions).toMatch(/Do NOT change anything/);
     const names = (await rpc(consultKey, "tools/list")).result.tools.map((tool: any) => tool.name);
     expect(names).toEqual(expect.arrayContaining(["projects_snapshot", "consult_next", "consult_reply", "notes_get"]));
-    for (const forbidden of ["tasks_create", "notes_write", "content_variants_upsert", "projects_update", "tasks_claim", "consult_ask"]) {
+    for (const forbidden of ["tasks_create", "notes_write", "content_variants_upsert", "projects_update", "tasks_claim", "consult_ask", "publish_manual"]) {
       expect(names).not.toContain(forbidden);
       expect((await rpc(consultKey, "tools/call", { name: forbidden, arguments: {} })).error.code).toBe(-32602);
     }

@@ -10,7 +10,7 @@ import { ImageOff, Maximize2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
-import { MediaPublicationContext, useMediaViewer } from "@/components/v2";
+import { MediaPublicationContext, ShareButton, useMediaViewer } from "@/components/v2";
 import { toPreviewMedia } from "@/v2/types";
 import { toViewerItem, type MediaViewerItem } from "@/components/v2/media/context";
 import { errorMessage, videoNoteMutations, type GMedia, type GVariantFull, type GVideoNote, type VideoNoteInput, type VideoNoteKind, type VideoNoteProps } from "../api";
@@ -220,6 +220,17 @@ export function ImageReview({ variant, projectId, userNames, workerNames, reload
         <span className="ml-auto text-xs text-muted-foreground">
           {openCount > 0 ? `Открытых правок: ${openCount}` : "Кликните по картинке — метка, протяните — область"}
         </span>
+        <ShareButton
+          size="sm"
+          className="h-8 gap-1.5 text-xs"
+          url={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("tab", "images");
+            if (image && image.id !== images[0]?.id) url.searchParams.set("image", image.id);
+            else url.searchParams.delete("image");
+            return url.toString();
+          }}
+        />
         {viewer && (
           <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 text-xs" onClick={openFullscreen}>
             <Maximize2 className="h-3.5 w-3.5" aria-hidden />

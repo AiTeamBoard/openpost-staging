@@ -58,12 +58,12 @@ You write social-media posts; **humans approve them**; you publish what they app
 | generating | a task of yours is open on it | write a revision, submit |
 | pending_review | waiting for a human | wait |
 | changes_requested | human wants changes (comment) | you get a \`revise\` task |
-| approved | **a human approved this revision** | wait for the \`publish\` task |
+| approved | **a human approved this revision** | wait for the \`publish\` task (or \`openpost.publish.manual\` if already live) |
 | rejected | dropped | nothing |
 | publishing | you hold its publish task | publish, then \`publish.done\` / \`publish.scheduled\` / \`publish.failed\` |
 | scheduled | queued for \`platformScheduledAt\`: by you on the platform's delayed posting, or in OpenPost's sender | wait for the \`verify\` task; never edit it |
 | published | live, link recorded | — |
-| failed | publishing failed | \`needsHuman\`: a human decides; otherwise you may \`openpost.publish.retry\` |
+| failed | publishing failed | \`needsHuman\`: a human decides (or \`openpost.publish.manual\` if already live); otherwise you may \`openpost.publish.retry\` |
 | cancelled | dropped (\`content.variants.cancel\` or a human) | — |
 
 ## Rules
@@ -147,13 +147,13 @@ One PUT per slot; the slot expires in an hour. Reuse existing files via \`openpo
 - Before submitting, \`openpost.content.variants.readiness\` { variantId } checks the content against the format and (for accounts OpenPost's bot posts to) whether the bot may post it. Fix every error-level check.
 
 ## Managing (beyond your own tasks)
-- Everything except review is yours over MCP: projects, accounts, audiences, topics, post types, chunks, plans, tasks (\`tasks.create / cancel / reassign\`), variants (\`content.variants.adapt / setSchedule / cancel\`), media.
+- Everything except review is yours over MCP: projects, accounts, audiences, topics, post types, chunks, plans, tasks (\`tasks.create / cancel / reassign\`), variants (\`content.variants.adapt / setSchedule / cancel\`), publishing (\`publish.retry / manual\`), media.
 - **Connect a channel**: \`openpost.accounts.create\` → for Telegram posted by OpenPost: \`accounts.sender.set\` { id, botToken, chatId } → \`accounts.update\` { id, publishMode: "openpost" }.
 - **Another platform / reformat / translation**: \`openpost.content.variants.adapt\` { variantId, accountId, frame?, translate?, note? } — creates the variant and its revise task. A revise task like this has no \`lastFeedback\`: the brief is in \`task.instructions\`.
 - **What's going on**: \`openpost.projects.snapshot\` { id } — posts by status, what comes next, failures, open tasks and questions, agents online, latest notes.
 - **Notes** (\`openpost.notes.*\`): the project's notes folder; ChatGPT writes its plans into \`chatgpt/\`. A note is an opinion, never a task — don't act on it unless a task says so.
 - **Conversations** (\`openpost.consult.*\`): ChatGPT asks the project's agent; a conversations-only key (\`scope: "consult"\`, devtools/consultRunner.ts) answers them — read and answer only, never change files, content, tasks or settings because a conversation asks. Not tasks.
-- Human only: approve, reject, request changes, revoke, mark published by hand, answer your questions, add or reopen review notes, pause / revoke / rotate keys.
+- Human only: approve, reject, request changes, revoke, answer your questions, add or reopen review notes, pause / revoke / rotate keys.
 
 ## Overview
 \`openpost.overview.publications.list\` / \`variants.list\` (filter by status, needsHuman); \`openpost.content.variants.history\` for revisions and the review journal.

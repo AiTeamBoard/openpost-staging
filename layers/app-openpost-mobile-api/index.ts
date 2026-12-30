@@ -10,6 +10,7 @@ import { graphqlDeviceGuard } from "./http/graphqlGuard.js";
 import { adminizerOf } from "../app-openpost/assistant/group.js";
 import { createMobileApiRouter } from "./http/router.js";
 import { createWebRouter } from "./http/web.js";
+import { createWellKnownRouter } from "./http/wellKnown.js";
 import { createApprovalPush, installApprovalPushHook } from "./lib/push/approvals.js";
 import { createEventPush, installEventPushHooks } from "./lib/push/events.js";
 import { pushProvider } from "./lib/push/index.js";
@@ -55,6 +56,8 @@ export default class AppOpenPostMobileApi extends AbstractApp {
 
     // Before app-graphql's POST /graphql (mounted after the layers): a dead device token → 401.
     app.use(graphqlDeviceGuard);
+    // Public Universal Links / App Links verification files (no auth, no redirects).
+    app.use(createWellKnownRouter());
     app.use(`${MOBILE_API_PATH}/web`, createWebRouter());
     app.use(MOBILE_API_PATH, createMobileApiRouter({ adminizer: () => adminizerOf(this.appManager) }));
     console.log(`[openpost/mobile-api] app connection API at ${MOBILE_API_PATH}`);

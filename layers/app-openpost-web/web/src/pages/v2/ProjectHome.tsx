@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowRight, CalendarClock, Clock, Loader2, Send } from "
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { NetworkBadge, NetworkIcon, TaskTypeBadge, VariantStatusBadge } from "@/components/v2";
+import { NetworkBadge, NetworkIcon, ShareButton, TaskTypeBadge, VariantStatusBadge } from "@/components/v2";
 import { navigate } from "@/lib/navigation";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
@@ -90,7 +90,17 @@ export default function ProjectHomePage(props: V2ServerProps) {
   const d = state.data;
 
   return (
-    <V2Page server={props} section="home" title={d?.project?.name ?? "Главная"}>
+    <V2Page
+      server={props}
+      section="home"
+      title={d?.project?.name ?? "Главная"}
+      headerActions={
+        <ShareButton
+          title={d?.project?.name ?? "OpenPost"}
+          url={() => new URL(routes.project(projectId), window.location.origin).toString()}
+        />
+      }
+    >
       {state.error && !d ? (
         <ErrorBlock message={state.error} onRetry={state.reload} />
       ) : !d ? (
@@ -241,18 +251,20 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
             ) : (
               <ul className="space-y-1.5 text-sm">
                 {accounts.map((a) => (
-                  <li key={a.id} className="flex items-center gap-2">
-                    <NetworkIcon network={a.socialNetwork} size="sm" decorative />
-                    <span className={cn("min-w-0 flex-1 truncate", a.isActive === false && "text-muted-foreground")}>{a.name}</span>
-                    {a.failedCount ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-red-700 dark:text-red-300">
-                        <AlertTriangle className="h-3 w-3" aria-hidden /> ошибка
-                      </span>
-                    ) : a.lastPublishedAt ? (
-                      <span className="text-xs text-muted-foreground">опубл. {formatAgo(a.lastPublishedAt, now)}</span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">{a.category === "listing" ? "карточка" : "ещё не было"}</span>
-                    )}
+                  <li key={a.id}>
+                    <a href={routes.account(projectId, a.id)} className="flex items-center gap-2 hover:underline">
+                      <NetworkIcon network={a.socialNetwork} size="sm" decorative />
+                      <span className={cn("min-w-0 flex-1 truncate", a.isActive === false && "text-muted-foreground")}>{a.name}</span>
+                      {a.failedCount ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-red-700 dark:text-red-300">
+                          <AlertTriangle className="h-3 w-3" aria-hidden /> ошибка
+                        </span>
+                      ) : a.lastPublishedAt ? (
+                        <span className="text-xs text-muted-foreground">опубл. {formatAgo(a.lastPublishedAt, now)}</span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">{a.category === "listing" ? "карточка" : "ещё не было"}</span>
+                      )}
+                    </a>
                   </li>
                 ))}
               </ul>

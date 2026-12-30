@@ -43,7 +43,6 @@ const HUMAN_ONLY = [
   "requestChanges",
   "reject",
   "revokeApproval",
-  "markPublishedManually",
   "answerQuestion",
 ] as const;
 
@@ -140,7 +139,7 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
 
   it("exposes no approve/reject/revoke tool and guides the agent", async () => {
     const names = OPENPOST_MCP_TOOLS.map((tool) => tool.name);
-    expect(names.filter((name) => /approv|reject|revoke|requestchanges|manual/i.test(name))).toEqual([]);
+    expect(names.filter((name) => /approv|reject|revoke|requestchanges/i.test(name))).toEqual([]);
     for (const name of [
       "openpost.tasks.claim",
       "openpost.tasks.heartbeat",
@@ -165,6 +164,7 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
       "openpost.publish.done",
       "openpost.publish.scheduled",
       "openpost.publish.failed",
+      "openpost.publish.manual",
       "openpost.overview.publications.list",
       "openpost.overview.variants.list",
       "openpost.help.workflow",
@@ -546,6 +546,96 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
     expect((await callError(server, agent, "openpost.publish.retry", { variantId: row.id })).status).toBe(403);
     await row.update({ needsHuman: false });
     expect(await call(server, agent, "openpost.publish.retry", { variantId: row.id })).toMatchObject({ status: "publishing" });
+  });
+
+  it("publish.manual: agent and admin key mark approved/failed variants published; unapproved/cancelled refused", async () => {
+    const createApproved = async (name: string) => {
+      const pub = await workflow.createPublication(user, {
+        projectId,
+        name,
+        variants: [{ accountId: vkId, revision: { content: name } }],
+      });
+      return workflow.approve(user, pub.variants[0].id, pub.variants[0].currentRevisionId!);
+    };
+
+    // failed (needsHuman: true) with screenshot and publishedAt
+    const failedVar = await createApproved("Manual failed");
+    await PostVariantModel.update({ status: "failed", needsHuman: true, errorReason: "Captcha" }, { where: { id: failedVar.id } });
+    await AgentTaskModel.update({ status: "failed", lastError: "Captcha" }, { where: { id: failedVar.openTaskId! } });
+    const slot = (await call(server, agent, "openpost.content.media.uploadSlot", {
+      projectId,
+      name: "manual-shot.png",
+      mimeType: "image/png",
+    })) as UploadSlot;
+    const shot = await getServices().media.receiveUpload(agentActor, slot.mediaId, Readable.from([Buffer.from("manual-shot")]), "image/png");
+    expect(
+      (await callError(server, agent, "openpost.publish.manual", { variantId: failedVar.id, externalUrl: "javascript:alert(1)" })).status,
+    ).toBe(400);
+    const doneFailed = (await call(server, agent, "openpost.publish.manual", {
+      variantId: failedVar.id,
+      externalUrl: "https://vk.com/wall-1_manual_failed",
+      screenshotMediaId: shot.id,
+      publishedAt: "2026-12-01T12:00:00.000Z",
+    })) as VariantDTO;
+    expect(doneFailed).toMatchObject({
+      status: "published",
+      needsHuman: false,
+      errorReason: null,
+      externalUrl: "https://vk.com/wall-1_manual_failed",
+      screenshotMediaId: shot.id,
+      publishedAt: "2026-12-01T12:00:00.000Z",
+    });
+    const history = (await call(server, agent, "openpost.content.variants.history", { variantId: failedVar.id })) as {
+      events: Array<{ action: string }>;
+    };
+    expect(history.events.at(-1)?.action).toBe("manual_published");
+
+    // approved by agent cancels pending publish task
+    const approvedVar = await createApproved("Manual approved");
+    const doneApproved = (await call(server, agent, "openpost.publish.manual", {
+      variantId: approvedVar.id,
+      externalUrl: "https://vk.com/wall-1_manual_approved",
+    })) as VariantDTO;
+    expect(doneApproved).toMatchObject({ status: "published", externalUrl: "https://vk.com/wall-1_manual_approved", openTaskId: null });
+    expect((await AgentTaskModel.findByPk(approvedVar.openTaskId!))?.status).toBe("cancelled");
+
+    // approved by admin key (system)
+    const adminVar = await createApproved("Manual admin");
+    const doneAdmin = (await call(server, ADMIN_KEY_CALLER, "openpost.publish.manual", {
+      variantId: adminVar.id,
+      externalUrl: "https://vk.com/wall-1_manual_admin",
+    })) as VariantDTO;
+    expect(doneAdmin).toMatchObject({ status: "published", externalUrl: "https://vk.com/wall-1_manual_admin" });
+
+    // unapproved and cancelled refused with 409 INVALID_TRANSITION
+    const unapproved = (await workflow.createPublication(user, {
+      projectId,
+      name: "Unapproved",
+      variants: [{ accountId: vkId, revision: { content: "wait" } }],
+    })).variants[0];
+    const errPending = await callError(server, agent, "openpost.publish.manual", {
+      variantId: unapproved.id,
+      externalUrl: "https://vk.com/wall-1_no",
+    });
+    expect(errPending.status).toBe(409);
+    expect(errPending.message).toMatch(/^INVALID_TRANSITION:/);
+
+    await workflow.cancelVariant(user, unapproved.id);
+    const errCancelled = await callError(server, agent, "openpost.publish.manual", {
+      variantId: unapproved.id,
+      externalUrl: "https://vk.com/wall-1_no",
+    });
+    expect(errCancelled.status).toBe(409);
+    expect(errCancelled.message).toMatch(/^INVALID_TRANSITION:/);
+
+    // stranger owner's agent gets 404
+    const otherOwner = await db.fixtures.user();
+    const otherKey = (await getServices().workerKeys.issue({ type: "user", userId: otherOwner, isAdmin: false }, { name: "stranger" })).key;
+    const stranger = callerOfAgent((await getServices().workerKeys.resolve(otherKey))!);
+    const targetVar = await createApproved("Stranger target");
+    expect(
+      (await callError(server, stranger, "openpost.publish.manual", { variantId: targetVar.id, externalUrl: "https://vk.com/wall-1_x" })).status,
+    ).toBe(404);
   });
 
   it("an agent connects a channel; the bot token is never returned", async () => {

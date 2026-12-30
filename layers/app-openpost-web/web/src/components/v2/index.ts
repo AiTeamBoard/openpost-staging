@@ -14,3 +14,4 @@ export * from "./history/ReviewTimeline";
 export * from "./media/context";
 export * from "./media/MediaLightbox";
 export * from "./media/MediaViewerProvider";
+export * from "./ShareButton";

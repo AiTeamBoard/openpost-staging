@@ -50,8 +50,9 @@ export interface Notifier {
   tick(now?: Date): Promise<number>;
 }
 
-/** Web path of the review screen for a publication (UI-v2 screen 8). */
-export const REVIEW_PATH = (projectId: string, publicationId: string) => `/project/${projectId}/publication/${publicationId}`;
+/** Web path of the review screen for a publication (UI-v2 screen 8), optionally targeting one variant. */
+export const REVIEW_PATH = (projectId: string, publicationId: string, variantId?: string) =>
+  `/project/${projectId}/publication/${publicationId}${variantId ? `/variant/${variantId}` : ""}`;
 
 const NOTIFY_ACTIONS: ReviewAction[] = ["submitted", "publish_failed", "published", "changes_requested"];
 const DEFAULT_TICK_SECONDS = 30;
@@ -140,9 +141,9 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
     return true;
   }
 
-  function link(projectId: string, publicationId: string): string {
+  function link(projectId: string, publicationId: string, variantId?: string): string {
     if (!publicUrl) return "";
-    return `<a href="${escapeHtml(publicUrl + REVIEW_PATH(projectId, publicationId))}">Открыть</a>`;
+    return `<a href="${escapeHtml(publicUrl + REVIEW_PATH(projectId, publicationId, variantId))}">Открыть</a>`;
   }
 
   function enqueue(chatIds: string[], text: string): void {
@@ -275,7 +276,9 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
             lines.push(eventLine(e, v));
           }
           if (!lines.length) continue;
-          enqueue([chatId], compose(publicationHeader(project, publication), lines, link(String(project.id), String(publication.id))));
+          const variantIds = new Set(items.map(({ v }) => String(v.id)));
+          const onlyVariantId = variantIds.size === 1 ? [...variantIds][0] : undefined;
+          enqueue([chatId], compose(publicationHeader(project, publication), lines, link(String(project.id), String(publication.id), onlyVariantId)));
         }
       } catch (e) {
         log.error("[notify] cannot build message:", (e as Error).message);
@@ -335,7 +338,7 @@ export function createNotifier(deps: NotifierDeps = {}): Notifier {
         const hours = Math.round(remindMs / 3600_000);
         const lines = items.map(({ v, since }) => {
           const waited = Math.floor((at.getTime() - since) / 3600_000);
-          const href = publicUrl ? ` — ${link(String(project.id), String(v.publicationId))}` : "";
+          const href = publicUrl ? ` — ${link(String(project.id), String(v.publicationId), String(v.id))}` : "";
           return `⏳ ${escapeHtml(v.publication!.name)} · <b>${escapeHtml(platform(v))}</b>: ждёт ${waited} ч${href}`;
         });
         enqueue(recipients, compose(`<b>${escapeHtml(project.name)}</b>: напоминание — ждут согласования больше ${hours} ч`, lines, ""));

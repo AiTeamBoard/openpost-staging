@@ -11,10 +11,11 @@
  * a needed change goes into the agent's report.
  *
  * Rules that every implementation keeps:
- *  - Approval is human-only: `approve`/`reject`/`revokeApproval`/`markPublishedManually`
- *    require `actor.type === "user"`; an agent actor gets ForbiddenError, whatever its key. So do the
- *    other review verdicts and answers (`requestChanges`, `answerQuestion`). Management (cancel, retry,
- *    reassign, schedule) is open to agents, except where it would undo a human's decision or check.
+ *  - Approval is human-only: `approve`/`reject`/`revokeApproval`/`requestChanges`/`answerQuestion`
+ *    require `actor.type === "user"`; an agent actor gets ForbiddenError, whatever its key. Management
+ *    (cancel, retry, reassign, schedule, `markPublishedManually`) is open to agents and system, except
+ *    where it would undo a human's decision or check; the in-app assistant (`via: "assistant"`) is still
+ *    refused on `markPublishedManually`.
  *  - Each variant (= post for one platform) is approved separately. No bulk approve.
  *  - Any new revision of a variant resets its approval (approved → pending_review).
  *  - Every status change writes a ReviewEvent (journal) in the same DB transaction.
@@ -117,7 +118,7 @@ export const VARIANT_TRANSITIONS: Record<VariantStatus, Partial<Record<VariantSt
     publishing: ["system", "agent"],
     scheduled: ["system"], // OpenPost's own sender queued it (publishMode=openpost)
     pending_review: ["user", "agent"], // approval revoked / new revision
-    published: ["user"], // marked published manually
+    published: ["user", "agent", "system"], // marked published manually
     cancelled: ["user", "agent"],
   },
   rejected: { generating: ["user"] /* «Сделать заново» */ },
@@ -139,7 +140,7 @@ export const VARIANT_TRANSITIONS: Record<VariantStatus, Partial<Record<VariantSt
     cancelled: ["user", "agent"], // → unschedule
   },
   published: {},
-  failed: { publishing: ["user", "agent", "system"] /* retry */, published: ["user"] /* manual */, cancelled: ["user", "agent"] },
+  failed: { publishing: ["user", "agent", "system"] /* retry */, published: ["user", "agent", "system"] /* manual */, cancelled: ["user", "agent"] },
   cancelled: {},
 };
 
@@ -607,8 +608,8 @@ export interface WorkflowService {
   markFailed(actor: Actor, variantId: string, reason: string, opts?: { needsHuman?: boolean; taskId?: string }): Promise<VariantDTO>;
   /** Human: failed → publishing with a new publish task. */
   retryPublish(actor: Actor, variantId: string, opts?: { workerId?: string | null }): Promise<VariantDTO>;
-  /** Human: approved/failed → published with link (+ optional screenshot). */
-  markPublishedManually(actor: UserActor, variantId: string, result: PublishResultInput): Promise<VariantDTO>;
+  /** Human, agent worker or admin key (not the assistant): approved/failed/scheduled → published with link (+ optional screenshot). */
+  markPublishedManually(actor: Actor, variantId: string, result: PublishResultInput): Promise<VariantDTO>;
   cancelVariant(actor: Actor, variantId: string, comment?: string): Promise<VariantDTO>;
 }
 

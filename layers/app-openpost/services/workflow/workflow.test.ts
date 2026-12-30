@@ -218,7 +218,7 @@ describe("WorkflowService: human-only actions", () => {
     await expectCode(svc.reject(a, vk.id, { redo: true }), "FORBIDDEN");
     await expectCode(svc.requestChanges(a, vk.id, "x"), "FORBIDDEN");
     await expectCode(svc.revokeApproval(a, vk.id), "FORBIDDEN");
-    await expectCode(svc.markPublishedManually(a, vk.id, { externalUrl: "https://x" }), "FORBIDDEN");
+    await expectCode(svc.markPublishedManually(a, vk.id, { externalUrl: "https://x" }), "INVALID_TRANSITION");
     await expectCode(svc.retryPublish(a, vk.id), "INVALID_TRANSITION"); // only a failed post
     const system = { type: "system" } as unknown as UserActor;
     await expectCode(svc.approve(system, vk.id, vk.currentRevisionId!), "FORBIDDEN");
@@ -391,6 +391,108 @@ describe("WorkflowService: per-platform independence and other paths", () => {
     expect(manual.status).toBe("published");
     expect(manual.publishedAt).toBe(new Date(T0).toISOString());
     expect((await svc.getPublication(w.user, vk.publicationId)).rollup).toBe("published");
+  });
+
+  it("markPublishedManually allows agents and system on approved/failed/scheduled, refuses assistant and other statuses", async () => {
+    const { svc } = makeService();
+    const w = await world();
+    const stranger = await world();
+    const assistant: UserActor = { type: "user", userId: w.user.userId, isAdmin: false, via: "assistant" };
+    const system: Actor = { type: "system" };
+
+    const makeApproved = async (name: string) => {
+      const pub = await svc.createPublication(w.user, {
+        projectId: w.projectId,
+        name,
+        variants: [{ accountId: w.vkId, revision: { content: name } }],
+      });
+      return svc.approve(w.user, pub.variants[0].id, pub.variants[0].currentRevisionId!);
+    };
+
+    // approved by agent: cancels open publish task, writes manual_published with actorType "agent"
+    const approvedForAgent = await makeApproved("agent-approved");
+    const agentDone = await svc.markPublishedManually(w.agent, approvedForAgent.id, {
+      externalUrl: "https://vk.com/wall1_a",
+      publishedAt: new Date(T0),
+    });
+    expect(agentDone).toMatchObject({ status: "published", externalUrl: "https://vk.com/wall1_a", publishedAt: new Date(T0).toISOString(), openTaskId: null });
+    expect((await AgentTaskModel.findByPk(approvedForAgent.openTaskId!))?.status).toBe("cancelled");
+    const agentEv = (await svc.listEvents(w.user, approvedForAgent.id)).at(-1)!;
+    expect(agentEv).toMatchObject({ action: "manual_published", fromStatus: "approved", toStatus: "published", actorType: "agent", workerId: w.agent.workerId });
+    expect(canTransition(agentEv.fromStatus!, agentEv.toStatus!, agentEv.actorType)).toBe(true);
+
+    // failed (needsHuman: true) by agent: clears needsHuman and errorReason
+    const failedForAgent = await makeApproved("agent-failed");
+    const pctx = await svc.claimTask(w.agent, { types: ["publish"], projectId: w.projectId });
+    expect(pctx?.variant?.id).toBe(failedForAgent.id);
+    await svc.markFailed(w.agent, failedForAgent.id, "Капча", { needsHuman: true, taskId: pctx!.task.id });
+    const failedDone = await svc.markPublishedManually(w.agent, failedForAgent.id, { externalUrl: "https://vk.com/wall1_f" });
+    expect(failedDone).toMatchObject({ status: "published", needsHuman: false, errorReason: null, externalUrl: "https://vk.com/wall1_f" });
+
+    // scheduled by agent: cancels open verify task
+    const scheduledForAgent = await makeApproved("agent-scheduled");
+    const sctx = await svc.claimTask(w.agent, { types: ["publish"], projectId: w.projectId });
+    expect(sctx?.variant?.id).toBe(scheduledForAgent.id);
+    await svc.markScheduled(w.agent, scheduledForAgent.id, { scheduledFor: new Date(T0 + 3600_000) }, { taskId: sctx!.task.id });
+    const verifyTask = (await AgentTaskModel.findOne({ where: { variantId: scheduledForAgent.id, type: "verify" } }))!;
+    const schedDone = await svc.markPublishedManually(w.agent, scheduledForAgent.id, { externalUrl: "https://vk.com/wall1_s" });
+    expect(schedDone).toMatchObject({ status: "published", externalUrl: "https://vk.com/wall1_s", openTaskId: null });
+    expect((await AgentTaskModel.findByPk(verifyTask.id))?.status).toBe("cancelled");
+
+    // system on approved and failed
+    const approvedForSys = await makeApproved("sys-approved");
+    const sysApprovedDone = await svc.markPublishedManually(system, approvedForSys.id, { externalUrl: "https://vk.com/wall1_sa" });
+    expect(sysApprovedDone.status).toBe("published");
+    expect((await svc.listEvents(w.user, approvedForSys.id)).at(-1)).toMatchObject({ action: "manual_published", actorType: "system" });
+
+    const failedForSys = await makeApproved("sys-failed");
+    const sfctx = await svc.claimTask(w.agent, { types: ["publish"], projectId: w.projectId });
+    await svc.markFailed(w.agent, failedForSys.id, "Ошибка", { needsHuman: true, taskId: sfctx!.task.id });
+    const sysFailedDone = await svc.markPublishedManually(system, failedForSys.id, { externalUrl: "https://vk.com/wall1_sf" });
+    expect(sysFailedDone).toMatchObject({ status: "published", needsHuman: false, errorReason: null });
+    expect((await svc.listEvents(w.user, failedForSys.id)).at(-1)).toMatchObject({ action: "manual_published", actorType: "system" });
+
+    // publishing (claim before leaving any other approved variant queued)
+    const publishing = await makeApproved("publishing");
+    const pubCtx = await svc.claimTask(w.agent, { types: ["publish"], projectId: w.projectId });
+    expect(pubCtx?.variant?.id).toBe(publishing.id);
+    await expectCode(svc.markPublishedManually(w.agent, publishing.id, { externalUrl: "https://x" }), "INVALID_TRANSITION");
+
+    // assistant refused even on approved; stranger gets NOT_FOUND
+    const approvedForGuards = await makeApproved("guards");
+    await expectCode(svc.markPublishedManually(assistant, approvedForGuards.id, { externalUrl: "https://vk.com/x" }), "FORBIDDEN");
+    await expectCode(svc.markPublishedManually(stranger.agent, approvedForGuards.id, { externalUrl: "https://vk.com/x" }), "NOT_FOUND");
+
+    // disallowed statuses: draft, pending_review, changes_requested, rejected, cancelled, published
+    const draft = (await svc.createPublication(w.user, {
+      projectId: w.projectId, name: "draft", submit: false, variants: [{ accountId: w.vkId, revision: { content: "d" } }],
+    })).variants[0];
+    await expectCode(svc.markPublishedManually(w.agent, draft.id, { externalUrl: "https://x" }), "INVALID_TRANSITION");
+
+    const pending = (await svc.createPublication(w.user, {
+      projectId: w.projectId, name: "pending", variants: [{ accountId: w.vkId, revision: { content: "p" } }],
+    })).variants[0];
+    await expectCode(svc.markPublishedManually(w.agent, pending.id, { externalUrl: "https://x" }), "INVALID_TRANSITION");
+
+    const changes = (await svc.createPublication(w.user, {
+      projectId: w.projectId, name: "changes", variants: [{ accountId: w.vkId, revision: { content: "c" } }],
+    })).variants[0];
+    await svc.requestChanges(w.user, changes.id, "fix");
+    await expectCode(svc.markPublishedManually(w.agent, changes.id, { externalUrl: "https://x" }), "INVALID_TRANSITION");
+
+    const rejected = (await svc.createPublication(w.user, {
+      projectId: w.projectId, name: "rejected", variants: [{ accountId: w.vkId, revision: { content: "r" } }],
+    })).variants[0];
+    await svc.reject(w.user, rejected.id);
+    await expectCode(svc.markPublishedManually(w.agent, rejected.id, { externalUrl: "https://x" }), "INVALID_TRANSITION");
+
+    const cancelled = (await svc.createPublication(w.user, {
+      projectId: w.projectId, name: "cancelled", variants: [{ accountId: w.vkId, revision: { content: "x" } }],
+    })).variants[0];
+    await svc.cancelVariant(w.user, cancelled.id);
+    await expectCode(svc.markPublishedManually(w.agent, cancelled.id, { externalUrl: "https://x" }), "INVALID_TRANSITION");
+
+    await expectCode(svc.markPublishedManually(w.agent, agentDone.id, { externalUrl: "https://x" }), "INVALID_TRANSITION");
   });
 
   it("enforces the transition table and validation", async () => {

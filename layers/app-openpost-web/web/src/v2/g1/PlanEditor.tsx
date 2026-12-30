@@ -15,7 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/sonner";
-import { TaskStatusBadge, TaskTypeBadge } from "@/components/v2";
+import { ShareButton, TaskStatusBadge, TaskTypeBadge } from "@/components/v2";
 import { cn } from "@/lib/utils";
 import { routes } from "@/v2/routes";
 import { formatShortDateTime, shortId } from "@/v2/format";
@@ -371,6 +371,10 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{plan ? plan.name : "Новый контент-план"}</h2>
         {plan && (
           <>
+            <ShareButton
+              title={plan.name}
+              url={() => new URL(`${routes.plans(projectId)}/content-plan/${plan.id}`, window.location.origin).toString()}
+            />
             <Button variant="outline" size="sm" onClick={runNow} disabled={running}>
               {running ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" aria-hidden /> : <Play className="mr-1.5 h-4 w-4" aria-hidden />}
               Запустить сейчас

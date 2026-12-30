@@ -171,7 +171,7 @@ describe("ChatGPT: OAuth and MCP", () => {
     expect(JSON.parse(list.result.content[0].text).items.map((item: any) => item.id)).toEqual([mine]);
     const closed = await rpc(body.access_token, "tools/call", { name: "projects_get", arguments: { id: mineToo } });
     expect(closed.result.isError).toBe(true);
-    for (const name of ["workers_issueKey", "tasks_claim", "openpost.projects.delete", "notes_delete", "notes_restore", "consult_next", "consult_reply"]) {
+    for (const name of ["workers_issueKey", "tasks_claim", "openpost.projects.delete", "notes_delete", "notes_restore", "consult_next", "consult_reply", "publish_manual"]) {
       expect((await rpc(body.access_token, "tools/call", { name })).error.code).toBe(-32602);
     }
     const note = await rpc(body.access_token, "tools/call", { name: "notes_write", arguments: { projectId: mine, path: "plan.md", content: "# План" } });

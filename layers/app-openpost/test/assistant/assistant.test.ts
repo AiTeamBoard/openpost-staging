@@ -121,7 +121,7 @@ describe("what the assistant never does", () => {
   const WORKER_ONLY = [
     "openpost.tasks.claim", "openpost.tasks.heartbeat", "openpost.tasks.plan", "openpost.tasks.progress", "openpost.tasks.ask",
     "openpost.tasks.question", "openpost.tasks.complete", "openpost.tasks.fail", "openpost.tasks.release",
-    "openpost.publish.done", "openpost.publish.scheduled", "openpost.publish.failed",
+    "openpost.publish.done", "openpost.publish.scheduled", "openpost.publish.failed", "openpost.publish.manual",
     "openpost.workers.me", "openpost.workers.issueKey", "openpost.workers.announce",
   ];
 
@@ -145,6 +145,8 @@ describe("what the assistant never does", () => {
   it("cannot call a worker-loop tool, even by its exact name", async () => {
     const error = await callError(server, callerOfAssistant({ id: aliceId, login: "alice" }), "openpost.tasks.claim", {});
     expect(error.message).toMatch(/not found/i);
+    const manualError = await callError(server, callerOfAssistant({ id: aliceId, login: "alice" }), "openpost.publish.manual", {});
+    expect(manualError.message).toMatch(/not found/i);
   });
 
   it("has no tool that approves, rejects or answers for a person", () => {

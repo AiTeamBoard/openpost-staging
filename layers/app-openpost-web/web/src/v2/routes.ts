@@ -38,6 +38,8 @@ export const routes = {
   media: (projectId: Id) => `/project/${projectId}/media`,
   plans: (projectId: Id) => `/project/${projectId}/plans`,
   accounts: (projectId: Id) => `/project/${projectId}/accounts`,
+  /** One platform: the «Площадки» page with its dialog open. */
+  account: (projectId: Id, accountId: Id) => `/project/${projectId}/accounts/account/${accountId}`,
   topics: (projectId: Id) => `/project/${projectId}/topics`,
   chunks: (projectId: Id) => `/project/${projectId}/chunks`,
   /** «Заметки»: `?path=<file>&version=<n>` opens one note (and an old version of it). */

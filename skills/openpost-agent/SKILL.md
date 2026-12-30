@@ -119,9 +119,10 @@ Could not do something? Decline that note with the reason and send `tasks.progre
 You can set up and run a project over MCP: accounts, audiences, topics, post types, chunks, plans, tasks, variants, media.
 - Connect a Telegram channel: `accounts.create` → `accounts.sender.set { id, botToken, chatId }` → `accounts.update { id, publishMode: "openpost" }`.
 - Another platform, reformat or translation: `content.variants.adapt { variantId, accountId, frame?, translate?, note? }`.
-- `tasks.cancel` / `tasks.reassign`, `content.variants.cancel` / `setSchedule`, `publish.retry` (not when `needsHuman`).
+- `tasks.cancel` / `tasks.reassign`, `content.variants.cancel` / `setSchedule`, `publish.retry` (not when `needsHuman`),
+  `publish.manual` (mark an already-approved/failed/scheduled post published with link + optional screenshot; does not undo cancellation).
   Cancelling is irreversible: do it only when asked.
-- Only a human reviews: approve, reject, request changes, revoke, mark published by hand.
+- Only a human reviews: approve, reject, request changes, revoke.
 
 ## Rules
 

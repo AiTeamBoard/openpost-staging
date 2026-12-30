@@ -69,8 +69,9 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 - Всё остальное агент может делать сам: заводить проекты и аккаунты, подключать Telegram-бота
   (`openpost.accounts.sender.*`, `publishMode`), запускать адаптацию и реформат
   (`openpost.content.variants.adapt`), отменять и переназначать задания, отменять и переносить варианты,
-  повторять неудачную публикацию (`openpost.publish.retry`). Только человеку: одобрить, отклонить, вернуть на
-  доработку, отозвать одобрение, отметить опубликованным вручную, ответить на вопрос агента, поставить или
+  повторять неудачную публикацию (`openpost.publish.retry`), отмечать уже одобренный пост (`approved`, `failed`,
+  `scheduled`) опубликованным вручную (`openpost.publish.manual`). Только человеку: одобрить, отклонить, вернуть на
+  доработку, отозвать одобрение, ответить на вопрос агента, поставить или
   переоткрыть метку проверки, отменить задания `unschedule` и `manual`, повторить публикацию с `needsHuman`,
   приостановить, отозвать или перевыпустить ключ.
 - Каждую платформу (вариант поста) человек одобряет отдельно.
@@ -365,6 +366,10 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 # не получилось
 #   { variantId, taskId, reason: "Сессия истекла, нужна капча", needsHuman: true }
 #   → openpost.publish.failed
+
+# пост уже опубликован вне задания publish (статус approved, failed — включая needsHuman — или scheduled)
+#   { variantId, externalUrl: "https://vk.com/wall-1_123", screenshotMediaId?, publishedAt? }
+#   → openpost.publish.manual (закрывает/отменяет открытые задания publish/verify; отмену не откатывает)
 ```
 
 Пост в статусе `scheduled` заморожен: новая ревизия вернёт `CONFLICT`. Если человек отменит такой

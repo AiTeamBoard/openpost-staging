@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
+import { ShareButton } from "@/components/v2";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
 import { routes } from "@/v2/routes";
 import { setUrlParams } from "@/v2/url";
@@ -303,7 +304,7 @@ export default function NotesPage(props: V2ServerProps) {
   };
 
   return (
-    <V2Page server={props} section="notes" title="Заметки">
+    <V2Page server={props} section="notes" title="Заметки" headerActions={<ShareButton title="Заметки" />}>
       {loading && !data ? (
         <LoadingState label="Загружаем заметки…" />
       ) : error && !data ? (

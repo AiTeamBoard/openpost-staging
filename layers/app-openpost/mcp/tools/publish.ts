@@ -11,7 +11,8 @@ const GROUP = "openpost.publish";
 const GROUP_DESCRIPTION =
   "Report the result of a `publish` or `verify` task. You publish on the platform yourself (browser/API, using the " +
   "account's url from the task context), exactly the approved revision, then report `done` with the link (+ screenshot), " +
-  "`scheduled` when you queued it with the platform's own delayed posting, or `failed`. Accounts with publishMode " +
+  "`scheduled` when you queued it with the platform's own delayed posting, or `failed`. Use `manual` to mark an " +
+  "already-approved/failed/scheduled post published with a link (+ screenshot) outside a publish task. Accounts with publishMode " +
   "`openpost` (Telegram channels with OpenPost's bot) are posted by OpenPost itself — you never get publish tasks for them.";
 
 function httpUrl(value: string): string {
@@ -149,6 +150,36 @@ export const publishTools: IMcpTool[] = [
     },
     async handler(p, actor) {
       return service("workflow").retryPublish(actor, uuid(p, "variantId", { required: true })!, { workerId: uuid(p, "workerId") ?? null });
+    },
+  }),
+
+  defineTool({
+    name: "openpost.publish.manual",
+    group: GROUP,
+    workerOnly: true,
+    description:
+      "Mark an already-approved variant (`approved`, `failed` including `needsHuman`, or `scheduled`) as `published` " +
+      "without holding a publish task (e.g. published by hand, after an expired publish lease, or outside the normal " +
+      "publish loop). Records `externalUrl`, optional `screenshotMediaId` (upload it first with " +
+      "`openpost.content.media.uploadSlot` + PUT) and optional `publishedAt`, and cancels any open `publish`/`verify` " +
+      "tasks on the variant. Cannot bypass human approval: unapproved or `cancelled` variants return INVALID_TRANSITION.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        variantId: idSchema("Variant"),
+        externalUrl: { type: "string", format: "uri", description: "Public URL of the published post." },
+        screenshotMediaId: { ...idSchema("Media"), description: "Screenshot of the published post (recommended)." },
+        publishedAt: { type: "string", format: "date-time", description: "When it went live (ISO 8601). Default now." },
+      },
+      required: ["variantId", "externalUrl"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      return service("workflow").markPublishedManually(actor, uuid(p, "variantId", { required: true }), {
+        externalUrl: httpUrl(str(p, "externalUrl", { required: true })),
+        screenshotMediaId: uuid(p, "screenshotMediaId", { nullable: true }) ?? null,
+        publishedAt: dateParam(p, "publishedAt") ?? undefined,
+      });
     },
   }),
 ];
