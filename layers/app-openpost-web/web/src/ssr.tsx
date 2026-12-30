@@ -14,7 +14,14 @@ export async function renderPage(page: {
   version: string;
 }): Promise<{ html: string; head: string[] }> {
   const result = await createInertiaApp({
-    page,
+    page: {
+      clearHistory: false,
+      encryptHistory: false,
+      flash: {},
+      rememberedState: {},
+      ...page,
+      props: { errors: {}, ...page.props },
+    },
     render: renderToString,
     resolve: async (name) => {
       const pages = import.meta.glob("./pages/**/*.tsx", { eager: true });

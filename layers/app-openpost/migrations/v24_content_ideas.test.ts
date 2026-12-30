@@ -28,7 +28,12 @@ describe.each(["sqlite", "postgres"] as const)("migration v24_content_ideas (%s)
     close = null;
   }, 60_000);
 
-  run("links each old post to its first generate task; down removes the columns", async () => {
+  run.each(["v23", "v23 + post_type_formats"])("upgrades %s without losing formats or run history", async (baseline) => {
+    const formats = migrations.find((m) => m.name === "post_type_formats")!;
+    const permissions = migrations.find((m) => m.name === "v25_acts_for_owner")!;
+    const tail = migrations.filter((m) => m.timestamp >= v24.timestamp && m.timestamp <= formats.timestamp);
+    expect(tail.map((m) => m.name)).toEqual([v24.name, permissions.name, formats.name]);
+    const local = baseline !== "v23";
     const sequelize = connect(dialect);
     close = () => sequelize.close();
     if (dialect === "postgres") await sequelize.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
@@ -61,7 +66,31 @@ describe.each(["sqlite", "postgres"] as const)("migration v24_content_ideas (%s)
     await insert("agent_tasks", { ...task, id: later, plan_id: null, created_at: "2026-02-01 00:00:00.000 +00:00" });
     await insert("agent_tasks", { ...task, id: first, plan_id: plan, created_at: "2026-01-01 00:00:00.000 +00:00" });
 
-    await v24.up({ context: qi });
+    // The local branch already recorded post_type_formats in Umzug before v24 and v25 arrived.
+    const typeId = newId();
+    const accountId = newId();
+    await insert("post_types", { id: typeId, project_id: project, name: "Posts" });
+    await insert("agent_workers", { id: newId(), owner_id: 1, name: "Agent" });
+    const savedFormats = { [accountId]: ["post", "short"] };
+    const savedPlan = { postTypeId: typeId, formats: savedFormats };
+    if (local) {
+      await formats.up({ context: qi });
+      await sequelize.query("UPDATE post_types SET variant_formats = $1", { bind: [JSON.stringify(savedFormats)] });
+      await sequelize.query("UPDATE publications SET format_plan = $1 WHERE id = $2", { bind: [JSON.stringify(savedPlan), written] });
+    }
+    for (const m of tail) {
+      if (!local || m !== formats) await m.up({ context: qi });
+    }
+    const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
+    const [type] = await sequelize.query<{ variant_formats: unknown }>("SELECT variant_formats FROM post_types", { type: QueryTypes.SELECT });
+    const [post] = await sequelize.query<{ format_plan: unknown }>("SELECT format_plan FROM publications WHERE id = $1", {
+      bind: [written], type: QueryTypes.SELECT,
+    });
+    expect(json(type.variant_formats)).toEqual(local ? savedFormats : {});
+    expect(json(post.format_plan)).toEqual(local ? savedPlan : null);
+    const [worker] = await sequelize.query<{ acts_for_owner: boolean | number }>("SELECT acts_for_owner FROM agent_workers", { type: QueryTypes.SELECT });
+    expect(Boolean(worker.acts_for_owner)).toBe(false);
+    expect((await qi.describeTable("oauth_grants")).acts_for_owner.allowNull).toBe(false);
 
     const rows = await sequelize.query<{ id: string; plan_id: string | null; origin_task_id: string | null }>(
       "SELECT id, plan_id, origin_task_id FROM publications",
@@ -76,6 +105,7 @@ describe.each(["sqlite", "postgres"] as const)("migration v24_content_ideas (%s)
     });
     expect([Number(saved.ideas), Number(saved.picks), Boolean(saved.ask_ideas)]).toEqual([1, 1, true]);
 
+    await permissions.down!({ context: qi });
     await v24.down!({ context: qi });
     expect(Object.keys(await qi.describeTable("publications"))).not.toContain("origin_task_id");
     expect(Object.keys(await qi.describeTable("content_plans"))).not.toContain("ideas");

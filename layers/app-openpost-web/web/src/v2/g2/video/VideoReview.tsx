@@ -663,7 +663,7 @@ export function VideoReview({
       time,
       feed,
     });
-    void shareUrl(target, variant.publication?.name, `Ссылка на ${formatTime(time)} скопирована`);
+    void shareUrl(target, viewRev.title ?? video.name, `Ссылка на ${formatTime(time)} скопирована`);
   };
 
   return (

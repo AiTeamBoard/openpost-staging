@@ -38,14 +38,14 @@ export function ShareButton({
 
   return (
     <Button
+      {...rest}
       type="button"
       variant={variant}
       size={size}
       disabled={busy || rest.disabled}
       onClick={(e) => void handleClick(e)}
-      aria-label={iconOnly ? label : rest["aria-label"]}
-      title={rest.title ?? label}
-      {...rest}
+      aria-label={rest["aria-label"] ?? (iconOnly ? label : undefined)}
+      title={label}
     >
       <Share2 className={iconOnly ? "h-4 w-4" : "h-3.5 w-3.5"} aria-hidden />
       {!iconOnly && label}
