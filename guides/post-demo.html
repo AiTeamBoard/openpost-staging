@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>OpenPost · Как подготовить выпуск</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.48 system-ui,sans-serif;color:#162538;--ink:#112337;--soft:#526479;--line:#d6e0e7;--green:#086451;--pale:#e1f4ee;--bg:#f3f6f8}
+body{margin:0;background:var(--bg)}
+header{background:var(--ink);color:white}
+.wrap{width:min(1200px,95%);margin:auto}
+.row,nav,.actions,.tagline{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header .row{padding:15px 0}
+.logo{background:#abf0d4;color:var(--ink);padding:6px 8px;border-radius:10px;font-weight:900}
+header small{color:#cfdae4}
+.end{margin-left:auto}
+nav{gap:4px;margin:24px 0 16px}
+button,select,input,textarea{font:inherit;color:inherit;max-width:100%}
+button,select,input[type=search],textarea{background:white;border:1px solid #bdcbd6;padding:10px 14px;border-radius:10px}
+button{cursor:pointer;font-size:.93rem;font-weight:600}
+button:disabled{opacity:.55;cursor:default}
+button:not(:disabled):hover{border-color:var(--green);box-shadow:0 0 0 1px var(--green)}
+button.go,nav button[aria-current=step]{background:var(--green);color:white;border-color:var(--green)}
+nav button{background:transparent;border-color:transparent;color:var(--soft)}
+nav button span{font-size:.8rem;opacity:.85;margin-right:7px}
+:focus-visible{outline:3px solid #167fd1;outline-offset:3px}
+main{padding-bottom:30px}
+section{scroll-margin-top:16px}
+section:focus{outline:0}
+h1{font-size:clamp(1.5rem,3vw,2rem);line-height:1.2;letter-spacing:-.035em;margin:10px 0}
+h2,h3,p{margin:0 0 12px}
+h2{font-size:1.12rem}
+h3{font-size:1rem}
+.eyebrow,.pill{display:inline-block;font-weight:700;font-size:.82rem;color:var(--green)}
+.pill{background:var(--pale);padding:4px 10px;border-radius:16px}
+small,.sub,.muted{font-size:.89rem;color:var(--soft)}
+small{display:block}
+.sub{font-size:1rem;margin-bottom:18px}
+.card,.actions,.frame{padding:clamp(14px,2vw,24px);background:white;border:1px solid var(--line);border-radius:16px;min-width:0;overflow-wrap:anywhere}
+.grid,.split,.picker{display:grid;gap:16px;align-items:start}
+.split{grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr)}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.picker{grid-template-columns:minmax(210px,.8fr) minmax(240px,1.2fr) minmax(280px,1.35fr)}
+.actions{position:sticky;z-index:1;bottom:8px;padding:15px 20px;margin-top:16px;box-shadow:0 5px 20px #1223370d}
+.actions>div:first-child{flex:1 1 220px}
+label.line,.task{display:flex;gap:12px;align-items:flex-start;padding:13px 0;border-top:1px solid var(--line)}
+label{cursor:pointer}
+input[type=checkbox],input[type=radio]{margin:3px 0 0;accent-color:var(--green);width:19px;height:19px;flex:none}
+label.line:has(:checked) b{color:var(--green)}
+select,input[type=search],textarea{width:100%;margin:5px 0 14px}
+textarea{resize:vertical}
+.notice{padding:14px;border-radius:10px;background:#fff4d8;font-size:.94rem;color:#694709;margin:12px 0 0}
+.good{background:var(--pale);color:#095645}
+.choice{display:flex;flex-direction:column;gap:12px}
+.choice:has(:checked){border:2px solid var(--green);padding:calc(clamp(14px,2vw,24px) - 1px)}
+.frame{background:#e2eef1;flex:1;display:flex;align-items:flex-start;justify-content:center;border:0}
+.bubble{width:min(100%,355px);border-radius:15px 15px 15px 3px;background:white;box-shadow:0 2px 5px #142b4010;overflow:hidden}
+.bubble div.copy{padding:13px 16px}
+.bubble b{color:#086473}
+.bubble p{margin:8px 0 4px}
+.bubble small{text-align:right;font-size:.76rem}
+.poster{background:#ffda84;color:#1b302e;overflow:hidden;position:relative;aspect-ratio:1.6;display:flex;flex-direction:column;justify-content:space-between;padding:6%;isolation:isolate}
+.poster strong{font-size:clamp(18px,2vw,25px);letter-spacing:-.04em;line-height:1.06;width:70%;text-wrap:balance}
+.poster svg{width:45%;position:absolute;right:-5%;bottom:-4%;z-index:-1}
+.poster span{font-weight:800;font-size:.67rem;text-transform:uppercase;letter-spacing:.12em}
+.task{align-items:center;flex-wrap:wrap}
+.task div{flex:1 1 175px}
+.rule{list-style:none;padding:0}
+.rule li{padding:10px 0;border-top:1px solid var(--line)}
+.item{display:flex;align-items:flex-start;gap:10px;padding:8px 0}
+.item button{width:100%;text-align:left;border:1px solid transparent}
+.item button[aria-pressed=true]{background:var(--pale);border-color:#7fbfae}
+.item input{margin-top:12px}
+.sample{padding:18px;border-radius:12px;background:var(--bg);margin:16px 0}
+#mockFrame{display:grid;place-items:center;min-height:240px;padding:14px;border-radius:12px;background:var(--ink);color:white}
+#ratio{display:grid;place-items:center;max-width:100%;font-weight:bold;border:2px dashed #9ae8d5;background:#214452;border-radius:6px}
+#ratio[data-shape=post]{width:200px;aspect-ratio:1}
+#ratio[data-shape=short]{width:122px;aspect-ratio:9/16}
+#ratio[data-shape=video]{width:320px;aspect-ratio:16/9}
+[hidden]{display:none!important}
+footer{font-size:.85rem;color:var(--soft);padding:12px 0 35px}
+@media(max-width:920px){.picker{grid-template-columns:1fr 1fr}.picker>div:last-child{grid-column:1/-1}}
+@media(max-width:740px){.grid,.split,.picker{grid-template-columns:1fr}.actions{position:static}.end{margin-left:0}header small{width:100%}nav{margin-top:14px}nav button{padding:8px}.actions button{width:100%}.pill{font-size:.77rem}.frame{padding:12px}button{min-height:44px}}
+</style>
+<body>
+<header><div class="wrap row"><span class="logo">OP</span><b>OpenPost</b> / Лаборатория редакции
+<small class="end">Интерактивный макет · Учебные данные · Без отправки</small></div></header>
+<div class="wrap">
+<nav aria-label="Экраны макета">
+<button data-page="ideas" aria-current="step"><span>01</span>Идеи</button>
+<button data-page="preview" disabled><span>02</span>Превью</button>
+<button data-page="preset"><span>03</span>По типу</button>
+<button data-page="chunks"><span>04</span>Чанки</button>
+<button data-page="video"><span>05</span>Переформат</button>
+</nav>
+<noscript>Для взаимодействия с макетом нужен JavaScript. Подробное описание есть в руководстве.</noscript>
+<main>
+<section id="ideas" tabindex="-1">
+<div class="eyebrow">Контент-план / Новости недели / Из индустрии</div>
+<h1>Какие сюжеты берём?</h1>
+<p class="sub">Агент отметил три идеи. Измените выбор и состав первой проверки.</p>
+<div class="split">
+<div class="card">
+<div class="row"><h2 style="margin:0">10 идей</h2><button class="end" id="clear">Снять все</button></div>
+<div id="list" style="margin-top:10px"></div>
+</div>
+<div class="card"><h2>К первой проверке</h2>
+<p class="muted">Telegram · Пост · Из пресета «Из индустрии»</p>
+<label class="line"><input type="checkbox" id="plain" checked><span><b>Только текст</b><small>Самостоятельная публикация без медиа</small></span></label>
+<label class="line"><input type="checkbox" id="art" checked><span><b>Текст с иллюстрацией</b><small>Одна карточка на каждый сюжет</small></span></label>
+<div class="notice good">Клипы подготовим отдельно после выбора основы. Пока вы отмечаете идеи, расходы на генерацию не возникают.</div>
+</div></div>
+<div class="actions"><div aria-live="polite" id="total"></div><button class="go" id="prepare">Подготовить</button></div>
+</section>
+<section id="preview" tabindex="-1" hidden>
+<div class="eyebrow">На согласовании / Первая проверка</div>
+<h1>Выберите основу</h1>
+<p class="sub">Один сюжет займёт одно место в расписании. Сравните подачи для Telegram.</p>
+<label>Подготовленные сюжеты<select id="which"></select></label>
+<div class="grid" id="compare"></div>
+<div class="actions"><div aria-live="polite" id="decision">Выход пока не разрешён.</div><button id="choose" class="go" disabled>Выбрать основу</button><button data-page="preset">По типу →</button></div>
+</section>
+<section id="preset" tabindex="-1" hidden>
+<div class="eyebrow">Редактор публикации / По типу</div>
+<h1>Из индустрии <span class="pill">Версия 4</span></h1>
+<p class="sub" id="subject"></p>
+<div class="split">
+<div class="card"><h2 id="coverage"></h2>
+<div id="targets"></div>
+<div class="notice good" id="state" aria-live="polite"></div>
+</div>
+<div class="card"><h2>Гайд этого выпуска</h2>
+<ul class="rule"><li>Указать первоисточник и дату. Отделить факты от предположений.</li>
+<li>Объяснить, как вывод пригодится управляющему рестораном.</li>
+<li>В иллюстрации оставить одну мысль. Проверить подписи на телефоне.</li>
+<li>Для VK сделать клип 9:16 с титрами и заставкой.</li></ul>
+<button data-page="chunks">Чанки для клипа →</button></div></div>
+<div class="actions"><div id="remaining"></div><button id="fill" class="go">Подготовить недостающее</button></div>
+</section>
+<section id="chunks" tabindex="-1" hidden>
+<div class="eyebrow">Чанки / Из индустрии / VK · Клип</div>
+<h1>Что получит агент?</h1>
+<p class="sub">Откройте строку, чтобы прочитать чанк. Галочка добавляет его в задание для клипа.</p>
+<div class="picker">
+<div class="card">
+<label>Поиск<input id="search" type="search" placeholder="Название или текст"></label>
+<label>Вид чанка<select id="kind"><option value="">Все виды</option><option>Промпт</option><option>Текст</option><option>Видео</option><option>Логотип</option><option>Шаблон</option></select></label>
+<label>Для материала<select id="material"><option value="">Все материалы</option><option>Видео</option><option>Графика</option><option>Текст</option></select></label>
+<label class="line"><input id="fits" type="checkbox" checked>Подходят этому клипу</label>
+<label class="line"><input id="marked" type="checkbox">Только выбранные</label>
+<button id="resetFilters">Сбросить фильтры</button></div>
+<div class="card"><h2 id="found"></h2><div id="items"></div></div>
+<div class="card" id="detail" aria-live="polite"></div>
+</div>
+<div class="actions"><div id="chunkTotal" aria-live="polite"></div><button id="cancelChunks">Отмена</button><button id="apply" class="go">Применить к клипу</button></div>
+</section>
+<section id="video" tabindex="-1" hidden>
+<div class="eyebrow">Независимый пример / VK · Пост с фото / Ревизия 2</div>
+<h1>Переформатировать пост</h1>
+<p class="sub">Попробуйте переключить формат несколько раз. Только сохранение запускает отсчёт.</p>
+<div class="grid">
+<div class="card"><h2>Параметры сборки</h2>
+<label class="line"><input name="format" type="radio" value="post" checked><b>Оставить пост с фото</b></label>
+<label class="line"><input name="format" type="radio" value="short"><span><b>Клип · 9:16</b><small>Вертикальный монтаж · 15 секунд</small></span></label>
+<label class="line"><input name="format" type="radio" value="video"><span><b>Видео · 16:9</b><small>Горизонтальный монтаж · 30 секунд</small></span></label>
+<label>Что учесть при сборке<textarea rows="3" id="note">Сохранить текст. Добавить титры.</textarea></label>
+<small>В этом примере заменяем текущий вариант. До проверки результата исходник сохраняется.</small>
+</div>
+<div class="card"><h2>Целевой кадр</h2><div id="mockFrame"><div id="ratio" data-shape="post">Фото</div></div>
+<div class="notice" id="summary"></div></div>
+</div>
+<div class="actions"><div id="timer" role="status"></div><button id="undo" hidden>Отменить сборку</button><button id="save" class="go" disabled>Сохранить и отправить на сборку</button><button hidden id="again">Повторить пример</button></div>
+</section>
+</main>
+<footer>Макет иллюстрирует предложение. Все примеры вымышлены. Никаких запросов к OpenPost. Обновление страницы сбрасывает демонстрацию.</footer>
+</div>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const all = selector => [...document.querySelectorAll(selector)];
+const stories = [
+  ["Зачем гостям самовывоз", "Какие неудобства можно убрать на выдаче?", "Попробуйте забрать заказ в собственном ресторане. Видно ли с улицы, куда идти? Понятно ли, когда заказ готов? Если за ответом нужно стоять в общей очереди, начните с отдельного указателя и сообщения о готовности."],
+  ["Когда кухня загружена", "Как обещать реалистичное время доставки?", "Разделите ожидание на два интервала. Сначала кухня собирает заказ, затем его везёт курьер. Посмотрите, на каком этапе растёт очередь в пятницу вечером, прежде чем менять обещанное время доставки."],
+  ["Два меню одного кафе", "Как сравнить блюда в зале и в доставке?", "Выберите одно популярное блюдо. Попробуйте его сразу и после получаса в коробке. Если текстура изменилась, поэкспериментируйте с упаковкой, прежде чем убирать позицию из меню доставки."],
+  ["Что слышит оператор", "Зачем записывать причины звонков?", "Попросите операторов отмечать причины звонков в течение смены. Если гости постоянно спрашивают, где заказ, проверьте, виден ли его статус в подтверждении."],
+  ["Доставка в дождь", "Как оценить упаковку в пути?", "Проверьте, что произойдёт с бумажным пакетом от входа в ресторан до машины под дождём. Сохранится ли этикетка? Выдержат ли ручки вес заказа?"],
+  ["Цена последней минуты", "Что тормозит выдачу уже готовых блюд?", "Замерьте время от упаковки последнего блюда до передачи курьеру. Так вы отделите причины задержки на кассе от времени работы кухни."],
+  ["Без лишних приборов", "Где спросить, нужны ли вилки и салфетки?", "Проверьте путь пожелания гостя от корзины до кухни. Даже удобный выбор приборов мало помогает, если он не попадает в лист комплектации."],
+  ["Заказ для офиса", "Как развести несколько обедов по пакетам?", "Подпишите коробки короткими именами из заказа. Попросите коллег разобрать обеды без общего чека и посмотрите, что вызывает вопросы."],
+  ["Первый повторный заказ", "Какие шаги можно убрать из привычного сценария?", "Попробуйте повторить вчерашний заказ. Что произойдёт, если один из напитков закончился? Проверьте, можно ли его заменить, сохранив остальную корзину."],
+  ["Куда пропал соус", "Как собрать комплект без пропусков?", "При следующей сборке посмотрите на лист заказа глазами новичка. Насколько легко заметить вторую порцию соуса под длинным названием блюда?"]
+];
+const picks = new Set([0,2,5]);
+const outputs = new Map();
+const defaults = { basis:"art", queued:false, saved:new Set([0,1]) };
+let selected = null;
+let prepared = [];
+let modes = [];
+function go(page) {
+  all("section").forEach(s => s.hidden = s.id !== page);
+  all("nav button").forEach(b => {
+    if (b.dataset.page === page) b.setAttribute("aria-current","step");
+    else b.removeAttribute("aria-current");
+  });
+  if (page === "preset") showPreset();
+  if (page === "chunks") openPicker();
+  el(page).focus({preventScroll:true});
+  window.scrollTo(0,0);
+}
+all("[data-page]").forEach(b => b.onclick = () => go(b.dataset.page));
+el("list").innerHTML = stories.map(([name,desc],i) =>
+  `<label class="line"><input type="checkbox" value="${i}" ${picks.has(i)?"checked":""}>
+   <span><b>${name}</b> ${picks.has(i)?'<span class="pill">Агент советует</span>':""}<small>${desc}</small></span></label>`).join("");
+const checkedStories = () => all("#list input:checked").map(box => Number(box.value));
+function count() {
+  const n=checkedStories().length;
+  const a=el("art").checked;
+  const m=Number(a)+Number(el("plain").checked);
+  el("total").innerHTML=`<b>Выбрано ${n} из 10</b><small>Превью · ${n*m} &nbsp; Иллюстрации · ${a?n:0} &nbsp; Видео · 0</small>`;
+  el("prepare").disabled=!n||!m;
+  el("prepare").textContent=!n?"Выберите идеи":!m?"Отметьте подачу":`Подготовить посты (${n})`;
+}
+el("ideas").onchange=count;
+el("clear").onclick=()=>{ all("#list input").forEach(c=>c.checked=false);count(); };
+count();
+const labels = {plain:"Только текст",art:"Текст с иллюстрацией"};
+function poster(i) {
+  return `<div class="poster" role="img" aria-label="Иллюстрация к теме «${stories[i][0]}»">
+    <strong>${stories[i][0]}</strong><span>Из индустрии<br>Выпуск ${i+1}</span>
+    <svg viewBox="0 0 160 140" aria-hidden="true"><circle cx="80" cy="86" r="72" fill="#f69b6c"/>
+    <g transform="rotate(-11 80 90)"><path d="M35 52h86l10 83H25z" fill="#125b4d"/>
+    <path d="M56 68V44a22 22 0 0 1 44 0v24" stroke="#14372f" stroke-width="8" fill="none"/>
+    <path d="M56 90q22 32 44 0" stroke="#ffefc6" stroke-width="6" fill="none"/></g></svg></div>`;
+}
+function stateOfPost() { return selected===null ? defaults : outputs.get(selected); }
+function compare() {
+  selected=Number(el("which").value);
+  const entry=stateOfPost();
+  el("compare").innerHTML=modes.map(mode =>
+    `<div class="choice card"><label class="row"><input type="radio" name="basis" value="${mode}"
+     ${entry.basis===mode||modes.length===1?"checked":""}><b>${labels[mode]}</b></label>
+     <div class="frame"><div class="bubble">${mode==="art"?poster(selected):""}
+     <div class="copy"><b>Ресторанная практика</b><p>${stories[selected][2]}</p><small>Telegram · 12:00</small></div>
+     </div></div></div>`).join("");
+  activation();
+}
+function activation(){
+  const mode=document.querySelector("input[name=basis]:checked")?.value;
+  const current=stateOfPost().basis;
+  el("choose").disabled=!mode||current===mode;
+  el("decision").textContent=(current?"Основа выбрана · "+labels[current]:"Отметьте подходящую подачу.")+" Выход пока не разрешён.";
+}
+el("prepare").onclick=()=>{
+  prepared=checkedStories();
+  modes=Object.keys(labels).filter(id=>el(id).checked);
+  for(const i of prepared) {
+    const entry=outputs.get(i);
+    if(!entry||(entry.basis&&!modes.includes(entry.basis)))outputs.set(i,{basis:null,queued:false,saved:new Set([0,1])});
+  }
+  el("which").innerHTML=prepared.map(i=>`<option value="${i}">${stories[i][0]}</option>`).join("");
+  document.querySelector("nav [data-page=preview]").disabled=false;
+  compare();go("preview");
+};
+el("which").onchange=compare;
+el("compare").onchange=activation;
+el("choose").onclick=()=>{
+  const entry=stateOfPost();
+  entry.basis=document.querySelector("input[name=basis]:checked").value;
+  entry.queued=false;
+  activation();
+};
+function showPreset() {
+  const {basis,queued}=stateOfPost();
+  el("subject").textContent=selected===null?"Пример готовой основы · "+stories[0][0]:stories[selected][0];
+  el("coverage").textContent="Подготовлено "+(basis?1:0)+" из 3 · Утверждено 0";
+  const targets=[["Telegram · Пост",basis?labels[basis]:"Ожидает выбора основы",basis?"На согласовании":"Нужен выбор"],
+    ["VK · Пост","Подпись аккаунта",queued?"В очереди":"Не начат"],
+    ["VK · Клип","9:16 · Чанков для клипа — "+stateOfPost().saved.size,queued?"В очереди":"Не начат"]];
+  el("targets").innerHTML=targets.map(([title,text,status])=>
+    `<div class="task"><div><b>${title}</b><small>${text}</small></div><span class="pill">${status}</span></div>`).join("");
+  el("state").textContent=!basis?"Сначала выберите основу во вкладке «Превью».":queued?"В макете добавлены два задания. Утверждений на выход нет.":"Основа выбрана. Адаптации можно готовить до утверждения выхода.";
+  el("remaining").textContent=queued?"В очереди 2 варианта.":basis?"Будет подготовлено 2 варианта для VK.":"Адаптации ожидают решения.";
+  el("fill").disabled=!basis||queued;
+  el("fill").textContent=queued?"В работе":"Подготовить недостающее";
+}
+el("fill").onclick=()=>{stateOfPost().queued=true;showPreset();};
+const chunks=[
+  ["Проверка источника","Промпт","Все",4,"Авто · Тип «Из индустрии»","Сверить вывод с первоисточником. В описании указать дату и ссылку.",true,true],
+  ["Заставка VK","Видео","Видео",2,"Авто · VK → Клип","Разместить в конце ролика на две секунды. Оставить заголовок внутри безопасной зоны.",true,true],
+  ["Знак редакции","Логотип","Видео",3,"Вручную · Видео","Добавить знак в правый верхний угол кадра, не перекрывая текст.",true,false],
+  ["Короткая подпись","Текст","Видео",1,"Вручную · VK","Завершить ролик вопросом к зрителям о практике в их ресторане.",true,false],
+  ["Шаблон карточки","Шаблон","Графика",5,"Только для графики","Разместить одну мысль на иллюстрации. Проверить контраст букв.",false,false],
+  ["Подпись Telegram","Текст","Текст",2,"Только для Telegram","Указать название канала и дать ссылку на источник в конце сообщения.",false,false]
+];
+let draft=new Set(), focusIndex=0;
+function openPicker() {draft=new Set(stateOfPost().saved);filterChunks();}
+function filterChunks(){
+  const q=el("search").value.trim().toLowerCase(), kind=el("kind").value, mat=el("material").value;
+  const visible=chunks.map((_,i)=>i).filter(i=>{
+    const c=chunks[i];
+    return (!q||c.join(" ").toLowerCase().includes(q))&&(!kind||kind===c[1])&&(!mat||[mat,"Все"].includes(c[2]))&&
+      (!el("fits").checked||c[6])&&(!el("marked").checked||draft.has(i));
+  });
+  el("found").textContent="Найдено · "+visible.length;
+  if(!visible.includes(focusIndex))focusIndex=visible[0];
+  el("items").innerHTML=visible.map(i=>{
+    const [title,kind,,version,,,fits,required]=chunks[i];
+    return `<div class="item"><input type="checkbox" data-mark="${i}" aria-label="Включить ${title}" ${draft.has(i)?"checked":""} ${required||!fits||stateOfPost().queued?"disabled":""}>
+    <button data-item="${i}" aria-pressed="${focusIndex===i}">${title}<small>${kind} · v${version} · ${required?"Обязательный":fits?"По выбору":"Не подходит"}</small></button></div>`;
+  }).join("")||"Снимите фильтр или измените запрос.";
+  all("[data-item]").forEach(b=> b.onclick=()=>{
+    focusIndex=Number(b.dataset.item);
+    all("[data-item]").forEach(o=>o.setAttribute("aria-pressed",String(o===b)));detail();
+  });
+  all("[data-mark]").forEach(box=>box.onchange=()=>{
+    const i=Number(box.dataset.mark);
+    if(box.checked)draft.add(i);else draft.delete(i);
+    filterChunks();document.querySelector(`[data-mark="${i}"]`)?.focus();
+  });
+  const hidden=[...draft].filter(i=>!visible.includes(i)).length;
+  el("apply").disabled=stateOfPost().queued;
+  el("chunkTotal").textContent=stateOfPost().queued?"В очереди. Набор чанков зафиксирован.":"Выбрано "+draft.size+" · Скрыто фильтрами "+hidden;
+  detail();
+}
+function detail() {
+  const c=chunks[focusIndex];
+  if(!c){el("detail").textContent="Нет подходящих чанков.";return;}
+  const [title,kind,mat,version,scope,text,fits,required]=c;
+  el("detail").innerHTML=`<p class="eyebrow">${kind} · v${version}</p><h2>${title}</h2><small>${scope}</small>
+  <div class="sample">${text}</div><p>Материал · ${mat}</p>
+  <div class="notice ${fits?"good":""}">${required?"Включён пресетом. Снять обязательную отметку нельзя.":fits?"Подходит для этой задачи. Вы можете добавить его вручную.":"Не входит в задание для клипа VK."}</div>`;
+}
+el("search").oninput=filterChunks;
+for(const id of ["kind","material","fits","marked"])el(id).onchange=filterChunks;
+el("resetFilters").onclick=()=>{
+  for(const id of ["search","kind","material"])el(id).value="";
+  el("fits").checked=false;el("marked").checked=false;filterChunks();
+};
+el("cancelChunks").onclick=()=>go("preset");
+el("apply").onclick=()=>{stateOfPost().saved=new Set(draft);go("preset");};
+
+const formats={post:["Фото","Исходный пост остаётся без изменений."],short:["9:16","VK · Клип, 9:16, 15 с"],video:["16:9","VK · Видео, 16:9, 30 с"]};
+const videoInputs=all("#video input,#note");
+const format=()=>document.querySelector("input[name=format]:checked").value;
+let due=0, tick;
+function editVideo() {
+  const id=format();
+  el("ratio").dataset.shape=id;
+  el("ratio").textContent=formats[id][0];
+  el("summary").textContent=formats[id][1]+(id==="post"?"":" · "+el("note").value);
+  el("save").disabled=id==="post";
+  el("timer").textContent=id==="post"?"Заданий на сборку нет.":"Изменения не сохранены. Задание ещё не создано.";
+}
+videoInputs.forEach(c=>c.oninput=editVideo);
+function countdown() {
+  const n=Math.ceil((due-Date.now())/1000);
+  if(n>0){el("timer").textContent="Сборка через "+n+" с · Можно отменить";return;}
+  clearInterval(tick);
+  el("timer").textContent="В очереди · Теперь агент сможет забрать задание. В макете сборка не выполняется.";
+  el("again").hidden=false;
+}
+el("save").onclick=()=>{
+  if(due||format()==="post")return;
+  videoInputs.forEach(c=>c.disabled=true);
+  el("undo").hidden=false;el("save").hidden=true;
+  due=Date.now()+15000;
+  countdown();tick=setInterval(countdown,250);
+};
+function resetVideo() {
+  clearInterval(tick);due=0;
+  videoInputs.forEach(c=>c.disabled=false);
+  el("undo").hidden=true;el("again").hidden=true;el("save").hidden=false;
+  editVideo();
+}
+el("undo").onclick=()=>{resetVideo();el("timer").textContent="Сборка отменена. Исходник сохранён, параметры доступны для повтора.";};
+el("again").onclick=()=>{document.querySelector("input[value=post]").checked=true; resetVideo();};
+editVideo();
+</script>
+</body>
+</html>
