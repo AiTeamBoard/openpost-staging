@@ -140,6 +140,22 @@ export function normalizeExec(input: unknown, field = "exec"): ExecProfile | nul
   return exec.harness || exec.model || exec.effort ? exec : null;
 }
 
+/**
+ * A run's own choice over the plan's, field by field. A different harness drops the plan's model:
+ * a model belongs to its harness.
+ */
+export function mergeExec(over: ExecProfile | null, base: ExecProfile | null): ExecProfile | null {
+  if (!over) return base;
+  if (!base) return over;
+  const sameHarness = !over.harness || over.harness === base.harness;
+  const exec: ExecProfile = {
+    harness: over.harness ?? base.harness,
+    model: over.model ?? (sameHarness ? base.model : null),
+    effort: over.effort ?? base.effort,
+  };
+  return exec.harness || exec.model || exec.effort ? exec : null;
+}
+
 /** A stored value (JSON column, may be a string on some dialects) → profile, never throws. */
 export function readExec(value: unknown): ExecProfile | null {
   let v = value;
@@ -170,7 +186,32 @@ export interface RunnerInfo {
   version: string | null;
   /** The runner's own default when a task asks for nothing. */
   defaultExec: ExecProfile | null;
+  /** Skills the runner can use (a content plan names some of them). */
+  skills: RunnerSkill[];
   reportedAt: string;
+}
+
+export interface RunnerSkill {
+  name: string;
+  description: string | null;
+}
+
+const MAX_SKILLS = 100;
+
+function skillsOf(value: unknown): RunnerSkill[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_SKILLS) throw new ExecInputError(`runner.skills must be an array (≤ ${MAX_SKILLS})`);
+  const out: RunnerSkill[] = [];
+  value.forEach((raw, i) => {
+    const field = `runner.skills[${i}]`;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new ExecInputError(`${field} must be an object { name, description }`);
+    const o = raw as Record<string, unknown>;
+    const name = text(o.name, `${field}.name`, 64);
+    if (!name) throw new ExecInputError(`${field}.name is required`);
+    const description = typeof o.description === "string" && o.description.trim() ? o.description.trim().slice(0, 500) : null;
+    if (!out.some((s) => s.name === name)) out.push({ name, description });
+  });
+  return out;
 }
 
 export interface Capability {
@@ -190,6 +231,7 @@ export function normalizeRunner(input: unknown, now: Date): RunnerInfo {
     host: text(o.host, "runner.host", MAX_TEXT),
     version: text(o.version, "runner.version", 64),
     defaultExec: normalizeExec(o.defaultExec, "runner.defaultExec"),
+    skills: skillsOf(o.skills),
     reportedAt: now.toISOString(),
   };
 }
@@ -227,8 +269,17 @@ export function readRunner(value: unknown): RunnerInfo | null {
     host: typeof o.host === "string" ? o.host : null,
     version: typeof o.version === "string" ? o.version : null,
     defaultExec: readExec(o.defaultExec),
+    skills: safeSkills(o.skills),
     reportedAt: typeof o.reportedAt === "string" ? o.reportedAt : "",
   };
+}
+
+function safeSkills(value: unknown): RunnerSkill[] {
+  try {
+    return skillsOf(value);
+  } catch {
+    return [];
+  }
 }
 
 export function readCapabilities(value: unknown): Capability[] {

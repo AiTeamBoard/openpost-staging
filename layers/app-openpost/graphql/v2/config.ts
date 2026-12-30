@@ -31,6 +31,7 @@ import {
 import { PostTypeModel } from "../../models/PostType.js";
 import { AudienceModel } from "../../models/Audience.js";
 import { chunkIdsInput } from "../../services/chunks.js";
+import { assertPlanIdeas, planIdeaFields } from "../../services/contentIdeas.js";
 import {
   accountAudienceInput,
   audienceDTO,
@@ -54,7 +55,7 @@ import {
   storiesConfigured,
 } from "../../services/senderSettings.js";
 import { cronFromSchedule, scheduleFromCron, type PlanSchedule } from "../../services/scheduler/PlanSchedulerImpl.js";
-import { WORKER_SCOPES, WorkflowError, notFound, type UserActor } from "../../services/workflow/contracts.js";
+import { WORKER_SCOPES, WorkflowError, forbidden, notFound, type UserActor } from "../../services/workflow/contracts.js";
 import { iso, toTaskDTO } from "../../services/workflow/dto.js";
 import {
   authed,
@@ -71,6 +72,7 @@ import {
   type Resolver,
 } from "./context.js";
 import { accountDTO, planDTO, projectDTO, topicDTO, workerDTO, type PlanDTO, type ProjectDTO } from "./mappers.js";
+import { EFFORTS, EFFORT_TITLES, HARNESSES } from "../../services/exec.js";
 
 // ---- shared loaders ------------------------------------------------------------------------
 
@@ -257,6 +259,7 @@ function planFields(input: Record<string, unknown> = {}) {
     chunkIds: ids(input.chunkIds, "chunkIds"),
     variantFormats: input.variantFormats == null ? undefined : variantFormatsOf(input.variantFormats),
     formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
+    ...planIdeaFields(input),
   });
 }
 
@@ -289,6 +292,11 @@ export const MCP_URL = "/mcp";
 function issued(row: AgentWorkerModel, key: string) {
   const mcpUrl = row.scope === "consult" ? AGENT_MCP_PATH : MCP_URL;
   return { worker: workerDTO(row), key, header: `Authorization: Bearer ${key}`, mcpUrl };
+}
+
+/** Keys and what they may do are the person's own: an agent's session could otherwise outlive its permission. */
+function ownSession(actor: UserActor): void {
+  if (actor.delegate) throw forbidden("This is an agent's sign-in: agent keys are managed only by you, signed in with your password");
 }
 
 // ---- resolvers -----------------------------------------------------------------------------
@@ -396,6 +404,8 @@ export const configQueries: Record<string, Resolver> = {
     await loadScoped(actor, "Variant", () => PublicationModel.findByPk(variant.publicationId));
     return variantReadiness(variantId);
   }),
+
+  execCatalog: authed(async () => ({ harnesses: HARNESSES, efforts: EFFORTS.map((id) => ({ id, title: EFFORT_TITLES[id] })) })),
 
   workers: authed(async (actor) => {
     const rows = await AgentWorkerModel.findAll({
@@ -578,6 +588,7 @@ export const configMutations: Record<string, Resolver> = {
     if (!fields.cron) throw invalid("cron or schedule is required", { field: "cron" });
     previewOrThrow(fields.cron, project.timezone || "UTC", 1);
     await assertPlanReferences(projectId, fields);
+    await assertPlanIdeas({ ...fields, projectId }, fields);
     const row = await ContentPlanModel.create({ accountIds: [], formats: [], isActive: true, ...fields, projectId } as never);
     await services().scheduler.reschedule(String(row.id));
     await row.reload();
@@ -590,6 +601,7 @@ export const configMutations: Record<string, Resolver> = {
     const fields = planFields(args.input);
     if (fields.cron) previewOrThrow(fields.cron, await timezoneOf(projectId), 1);
     await assertPlanReferences(projectId, fields);
+    await assertPlanIdeas({ ...planDTO(row), ...fields, projectId }, fields);
     await row.update(fields);
     await services().scheduler.reschedule(String(row.id));
     await row.reload();
@@ -602,7 +614,18 @@ export const configMutations: Record<string, Resolver> = {
     return true;
   }),
 
-  runPlanNow: authed(async (actor, args) => services().scheduler.runNow(actor, id(args.id))),
+  runPlanNow: authed(async (actor, args) => {
+    const input = (args.input ?? {}) as Record<string, unknown>;
+    const settings = planIdeaFields(input);
+    return services().scheduler.runNow(actor, id(args.id), {
+      ideas: settings.ideas,
+      picks: settings.picks,
+      askIdeas: settings.askIdeas,
+      note: str(input.note, "note", { max: 4000, nullable: true }) ?? null,
+      exec: settings.exec,
+      workerId: optId(input.workerId, "workerId") ?? null,
+    });
+  }),
 
   deleteMedia: authed(async (actor, args) => {
     await services().media.remove(actor, id(args.id));
@@ -610,6 +633,7 @@ export const configMutations: Record<string, Resolver> = {
   }),
 
   issueWorkerKey: authed(async (actor, args) => {
+    ownSession(actor);
     const name = str(args.name, "name", { max: 255 });
     const { workerId, key } = await services().workerKeys.issue(actor, {
       name: name ?? "",
@@ -620,13 +644,28 @@ export const configMutations: Record<string, Resolver> = {
   }),
 
   rotateWorkerKey: authed(async (actor, args) => {
+    ownSession(actor);
     const workerId = id(args.id);
     await loadWorker(actor, workerId);
     const { key } = await services().workerKeys.rotate(actor, workerId);
     return issued(await loadWorker(actor, workerId), key);
   }),
 
+  setWorkerActsForOwner: authed(async (actor, args) => {
+    ownSession(actor);
+    const workerId = id(args.id);
+    const row = await loadWorker(actor, workerId);
+    const allowed = Boolean(args.allowed);
+    // Not even an administrator lets an agent speak as somebody else.
+    if (allowed && Number(row.ownerId) !== actor.userId) throw forbidden("Only the agent's owner can let it act in their name");
+    if (allowed && row.scope) throw invalid("A conversations-only key cannot act for you", { field: "allowed" });
+    if (allowed && row.status === "revoked") throw invalid("A revoked agent cannot act for you", { field: "allowed" });
+    await row.update({ actsForOwner: allowed });
+    return workerDTO(await loadWorker(actor, workerId));
+  }),
+
   setWorkerStatus: authed(async (actor, args) => {
+    ownSession(actor);
     const workerId = id(args.id);
     const status = oneOf(args.status, WORKER_STATUSES, "status");
     if (!status) throw invalid("status is required", { field: "status" });

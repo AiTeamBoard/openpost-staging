@@ -111,7 +111,10 @@ export function ReviewTimeline({
         const meta = reviewActionMeta(ev.action);
         const Icon = ACTION_ICONS[ev.action] ?? MessageSquare;
         const ActorIcon = ACTOR_ICONS[ev.actorType] ?? Cog;
-        const actor = actorDisplayName(ev, userNames, workerNames);
+        const delegate = str(ev.data?.delegateWorkerId);
+        const actor =
+          actorDisplayName(ev, userNames, workerNames) +
+          (delegate ? ` · через агента ${workerNames?.[delegate] ? `«${workerNames[delegate]}»` : `#${shortId(delegate)}`}` : "");
         const num = ev.revisionId !== null ? revNumber.get(ev.revisionId) : undefined;
         const url = str(ev.data?.externalUrl) ?? str(ev.data?.url);
         const reason = ev.action === "publish_failed" ? str(ev.data?.reason) ?? str(ev.data?.errorReason) : null;

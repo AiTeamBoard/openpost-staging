@@ -506,6 +506,8 @@ export async function pickChunks(
     notes?: Record<string, string>;
     /** Only the explicit chunks (revise and other follow-up tasks: no auto ones). */
     explicitOnly?: boolean;
+    /** Only chunks of these kinds (a text-only run takes no media pieces). */
+    kinds?: ChunkKind[];
   },
   t?: Transaction,
 ): Promise<ChunkPin[]> {
@@ -538,6 +540,7 @@ export async function pickChunks(
   const pins: ChunkPin[] = [];
   for (const c of chunks) {
     if (c.currentVersionId == null) continue;
+    if (input.kinds && !input.kinds.includes(c.kind as ChunkKind)) continue;
     const id = String(c.id);
     let pin: Omit<ChunkPin, "versionId"> | null = null;
     if (explicit.has(id)) pin = { chunkId: id, forAccountIds: null, forFormats: null, source: "explicit" };

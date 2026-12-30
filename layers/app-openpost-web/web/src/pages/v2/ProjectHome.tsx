@@ -2,7 +2,7 @@
 import * as React from "react";
 import { TaskProgressLine } from "@/v2/g3/TaskProgress";
 import { QUESTION_FIELDS, QuestionCard, type GTaskQuestion } from "@/v2/g3/Questions";
-import { AlertTriangle, ArrowRight, CalendarClock, Clock, Loader2, Send } from "lucide-react";
+import { AlertTriangle, ArrowRight, CalendarClock, Clock, ExternalLink, Loader2, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -251,8 +251,8 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
             ) : (
               <ul className="space-y-1.5 text-sm">
                 {accounts.map((a) => (
-                  <li key={a.id}>
-                    <a href={routes.account(projectId, a.id)} className="flex items-center gap-2 hover:underline">
+                  <li key={a.id} className="flex items-center gap-2">
+                    <a href={routes.account(projectId, a.id)} className="flex min-w-0 flex-1 items-center gap-2 hover:underline">
                       <NetworkIcon network={a.socialNetwork} size="sm" decorative />
                       <span className={cn("min-w-0 flex-1 truncate", a.isActive === false && "text-muted-foreground")}>{a.name}</span>
                       {a.failedCount ? (
@@ -265,6 +265,18 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
                         <span className="text-xs text-muted-foreground">{a.category === "listing" ? "карточка" : "ещё не было"}</span>
                       )}
                     </a>
+                    {a.url ? (
+                      <a
+                        href={a.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Открыть на площадке"
+                        aria-label={`Открыть ${a.name} на площадке`}
+                        className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                      </a>
+                    ) : null}
                   </li>
                 ))}
               </ul>

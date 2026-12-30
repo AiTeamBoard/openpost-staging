@@ -5,6 +5,8 @@ import passwordHash from "password-hash";
 import { Op } from "sequelize";
 import { requireSecret } from "./secrets.js";
 import { joinUsersGroup } from "../assistant/group.js";
+import { AGENT_SESSION_TTL_S, delegateOfWorker } from "./agentLogin.js";
+import type { Delegate } from "./workflow/contracts.js";
 
 type RequestWithAuth = Request & {
   appManager?: {
@@ -23,6 +25,8 @@ export interface AuthUser {
   name: string;
   timezone: string;
   language: string;
+  /** Set for an agent's browser session (services/agentLogin.ts): it is this person, through that agent. */
+  delegate?: Delegate;
 }
 
 export interface LoginResult {
@@ -101,7 +105,12 @@ function signToken(userId: number): string {
   return jwt.sign({ userId }, getJwtSecret(), { expiresIn: getJwtExpiresIn() });
 }
 
-function verifyToken(token: string): (JwtPayload & { userId: number }) | null {
+/** The web session of an agent acting for this person: the JWT names the agent, which is re-checked on each use. */
+export function signAgentSession(userId: number, workerId: string): string {
+  return jwt.sign({ userId, agent: workerId }, getJwtSecret(), { expiresIn: AGENT_SESSION_TTL_S });
+}
+
+function verifyToken(token: string): (JwtPayload & { userId: number; agent?: unknown }) | null {
   try {
     const decoded = jwt.verify(token, getJwtSecret()) as JwtPayload & {
       userId?: unknown;
@@ -185,8 +194,11 @@ async function resolveUserByToken(req: RequestWithAuth, token: string): Promise<
     return null;
   }
 
-  const user = await getUserModel(req).findByPk(decoded.userId);
-  return normalizeUser(toRecord(user));
+  const user = normalizeUser(toRecord(await getUserModel(req).findByPk(decoded.userId)));
+  if (!user || decoded.agent === undefined) return user;
+  const delegate = await delegateOfWorker(decoded.agent);
+  if (!delegate || delegate.ownerId !== decoded.userId) return null;
+  return { ...user, delegate: { workerId: delegate.workerId, allowedProjectIds: delegate.allowedProjectIds } };
 }
 
 export const AUTH_COOKIE_NAME = "openpost_token";

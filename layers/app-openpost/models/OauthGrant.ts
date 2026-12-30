@@ -34,6 +34,11 @@ export class OauthGrantModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false, field: "project_ids" })
   declare projectIds: string[];
 
+  /** Ticked on the consent screen: the connection's agent gets `actsForOwner` when the code is exchanged. */
+  @Default(false)
+  @Column({ type: DataType.BOOLEAN, allowNull: false, field: "acts_for_owner" })
+  declare actsForOwner: boolean;
+
   @Column({ type: DataType.STRING(64), allowNull: false, unique: true, field: "code_hash" })
   declare codeHash: string;
 

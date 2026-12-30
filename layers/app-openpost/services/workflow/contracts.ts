@@ -11,11 +11,13 @@
  * a needed change goes into the agent's report.
  *
  * Rules that every implementation keeps:
- *  - Approval is human-only: `approve`/`reject`/`revokeApproval`/`requestChanges`/`answerQuestion`
- *    require `actor.type === "user"`; an agent actor gets ForbiddenError, whatever its key. Management
- *    (cancel, retry, reassign, schedule, `markPublishedManually`) is open to agents and system, except
- *    where it would undo a human's decision or check; the in-app assistant (`via: "assistant"`) is still
- *    refused on `markPublishedManually`.
+ *  - Approval is the person's: `approve`/`reject`/`revokeApproval`
+ *    require `actor.type === "user"`; an agent actor gets ForbiddenError, whatever its key. So do the
+ *    other review verdicts and answers (`requestChanges`, `answerQuestion`). Management (cancel, retry,
+ *    reassign, schedule) is open to agents, except where it would undo a human's decision or check.
+ *    Marking an approved post already live is also available to workers, but not to the in-app assistant.
+ *    The one exception is the owner's own choice: an agent they marked «действует от моего имени» speaks as
+ *    them through a delegate user actor (services/delegate.ts), journalled with the agent's id.
  *  - Each variant (= post for one platform) is approved separately. No bulk approve.
  *  - Any new revision of a variant resets its approval (approved → pending_review).
  *  - Every status change writes a ReviewEvent (journal) in the same DB transaction.
@@ -39,6 +41,7 @@ import type { QuestionAnswer, QuestionOption, QuestionStatus } from "../../model
 import type { ProgressInput, ReportingInstructions, TaskProgress } from "./progress.js";
 import type { ExecProfile } from "../exec.js";
 import type { TaskChunk } from "../chunks.js";
+import type { PlanHistory, Selection } from "../contentIdeas.js";
 
 // ---- actors ------------------------------------------------------------------------------
 
@@ -48,11 +51,21 @@ export interface UserActor {
   /** adminizer admin: sees all projects. */
   isAdmin: boolean;
   /**
-   * Set when the human's AI assistant acts for them (mcp/access.ts `callerOfAssistant`). It reaches what the
+   * "assistant" — the human's AI assistant acts for them (mcp/access.ts `callerOfAssistant`). It reaches what the
    * human reaches, but it is not "a human" for the review verdicts: `assertHuman` refuses it, so approval stays
    * a person's click whatever tools the MCP gains later.
+   *
+   * "delegate" — an agent the owner let act in their name (services/delegate.ts): it is the person for the
+   * verdicts, limited to the agent's projects, never an administrator.
    */
-  via?: "assistant";
+  via?: "assistant" | "delegate";
+  /** Set with `via: "delegate"`: the agent that acts, and its project limit (empty = all of the owner's). */
+  delegate?: Delegate;
+}
+
+export interface Delegate {
+  workerId: string;
+  allowedProjectIds: string[];
 }
 
 export interface AgentActor {
@@ -64,6 +77,8 @@ export interface AgentActor {
   allowedProjectIds: string[];
   /** "consult" = a conversation runner's key: reads and answers conversations only (mcp/scopes.ts). Absent = full. */
   scope?: WorkerScope | null;
+  /** The owner let this agent act in their name (verdicts, browser sign-in). Absent = no. */
+  actsForOwner?: boolean;
 }
 
 export const WORKER_SCOPES = ["consult"] as const;
@@ -297,6 +312,8 @@ export interface TaskDTO {
   lastActivityAt: string | null;
   /** What the runner reported it works on in the current attempt; null until `tasks.plan` with exec. */
   exec: ExecProfile | null;
+  /** What a human asked the run to use; null = the runner decides. */
+  requestedExec: ExecProfile | null;
 }
 
 /** A question the agent asked a human on a task. */
@@ -305,6 +322,8 @@ export interface TaskQuestionDTO {
   taskId: string;
   projectId: string;
   workerId: string | null;
+  /** `ideas` = the choice of a content plan run's ideas; null = an ordinary question. */
+  kind: string | null;
   header: string | null;
   question: string;
   options: QuestionOption[];
@@ -324,9 +343,12 @@ export interface TaskQuestionDTO {
 export interface AskQuestionInput {
   question: string;
   header?: string | null;
-  options?: Array<{ label: string; description?: string | null }>;
+  /** `recommended`: ticked in advance (kind ideas). */
+  options?: Array<{ label: string; description?: string | null; recommended?: boolean }>;
   multiSelect?: boolean;
   allowOther?: boolean;
+  /** `ideas`: which ideas of a content plan run to write (context `selection`). */
+  kind?: "ideas" | null;
   /**
    * Default true: asking lets go of the task (back to the queue, nobody else gets it until the human
    * answers; the answer comes in `questions` on the next claim). false: the agent keeps the task and
@@ -396,6 +418,22 @@ export interface TaskContext {
   chunks: TaskChunk[];
   /** How to use `chunks`; null when there are none. */
   chunkRules: string | null;
+  /** Skills of the runner the plan wants used. */
+  skills: string[];
+  /** The human's wish for this run (manual start). */
+  runNote: string | null;
+  /** Set for a run that offers ideas first: what to do, and what it has made so far. */
+  selection:
+    | (Selection & {
+        howTo: string;
+        answered: boolean;
+        /** How many publications the run may hold now. */
+        limit: number;
+        made: Array<{ publicationId: string; name: string }>;
+      })
+    | null;
+  /** New posts of a content plan: what the plan made before and what a human decided. */
+  history: PlanHistory | null;
 }
 
 export interface CreateTaskInput {
@@ -420,6 +458,10 @@ export interface CreateTaskInput {
   chunkIds?: string[] | null;
   /** chunkId → what to do with it in this task (payload.chunkNotes); keys must be in chunkIds. */
   chunkNotes?: Record<string, string> | null;
+  /** What to make it with: { harness, model, effort }. Unvalidated input. */
+  requestedExec?: unknown;
+  /** A content plan run that offers ideas before writing (services/contentIdeas.ts); new posts only. */
+  selection?: Selection | null;
 }
 
 export interface CreatePublicationInput {
@@ -711,6 +753,19 @@ export interface PlanRunResult {
   ranAt: string;
 }
 
+/** A manual run may differ from the plan this once. */
+export interface PlanRunOptions {
+  ideas?: number | null;
+  picks?: number | null;
+  askIdeas?: boolean | null;
+  /** The human's wish for this run. */
+  note?: string | null;
+  /** { harness, model, effort } over the plan's. */
+  exec?: unknown;
+  /** Only this worker may take it. */
+  workerId?: string | null;
+}
+
 export interface PlanScheduler {
   start(): void;
   stop(): void;
@@ -720,7 +775,7 @@ export interface PlanScheduler {
    * Returns created task count.
    */
   tick(now?: Date): Promise<number>;
-  runNow(actor: Actor, planId: string): Promise<PlanRunResult>;
+  runNow(actor: Actor, planId: string, options?: PlanRunOptions): Promise<PlanRunResult>;
   /** Next N fire times (ISO) for a cron in a timezone; throws VALIDATION on bad cron. */
   preview(cron: string, timezone: string, count?: number, from?: Date): string[];
   /** Recompute nextRunAt after create/update of a plan. */

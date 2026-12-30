@@ -8,7 +8,7 @@ import { DataTypes } from "sequelize";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { isAllowedRedirect } from "../../chatgpt/oauth.js";
 import { createChatgptRouter } from "../../chatgpt/router.js";
-import { TOOL_LIST } from "../../chatgpt/tools.js";
+import { toolListFor } from "../../chatgpt/tools.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { OauthGrantModel } from "../../models/OauthGrant.js";
 import { assertRemoteUrl, isPublicAddress, openRemoteFile } from "../../services/media/remoteFile.js";
@@ -165,7 +165,7 @@ describe("ChatGPT: OAuth and MCP", () => {
     const init = await rpc(body.access_token, "initialize", { protocolVersion: "2025-06-18" });
     expect(init.result.protocolVersion).toBe("2025-06-18");
     expect((await post(body.access_token, { jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
-    expect((await rpc(body.access_token, "tools/list")).result.tools).toHaveLength(TOOL_LIST.length);
+    expect((await rpc(body.access_token, "tools/list")).result.tools).toHaveLength(toolListFor(false).length);
 
     const list = await rpc(body.access_token, "tools/call", { name: "projects_list", arguments: {} });
     expect(JSON.parse(list.result.content[0].text).items.map((item: any) => item.id)).toEqual([mine]);
@@ -185,6 +185,30 @@ describe("ChatGPT: OAuth and MCP", () => {
     const all = await connect([["scope", "all"]]);
     const everything = await rpc(all.access_token, "tools/call", { name: "projects_list" });
     expect(JSON.parse(everything.result.content[0].text).items.map((item: any) => item.id).sort()).toEqual([mine, mineToo].sort());
+  });
+
+  it("the box on the consent screen gives the connection the owner's tools, and nothing else does", async () => {
+    const plain = await connect();
+    const listed = async (access: string) => ((await rpc(access, "tools/list")).result.tools as Array<{ name: string }>).map((tool) => tool.name);
+    expect(await listed(plain.access_token)).not.toContain("review_approve");
+    const refused = await rpc(plain.access_token, "tools/call", { name: "browser_loginLink" });
+    expect(refused.result.isError).toBe(true);
+    expect(refused.result.content[0].text).toContain("от моего имени");
+
+    const trusted = await connect([["scope", "selected"], ["projects", mine], ["actsForOwner", "on"]]);
+    expect(await listed(trusted.access_token)).toEqual(expect.arrayContaining(["review_approve", "review_requestChanges", "browser_loginLink"]));
+    const init = await rpc(trusted.access_token, "initialize");
+    expect(init.result.instructions).toContain("act in their name");
+    const link = await rpc(trusted.access_token, "tools/call", { name: "browser_loginLink" });
+    expect(JSON.parse(link.result.content[0].text).url).toContain(`${base}/auth/agent?code=`);
+  });
+
+  it("an agent's own sign-in cannot connect another application", async () => {
+    await connect([["scope", "all"], ["actsForOwner", "on"]]);
+    const worker = (await AgentWorkerModel.findOne({ where: { actsForOwner: true }, order: [["createdAt", "DESC"]] }))!;
+    const session = `openpost_token=${jwt.sign({ userId, agent: String(worker.id) }, "test-jwt-secret")}`;
+    const res = await fetch(authorizeUrl(), { headers: { cookie: session }, redirect: "manual" });
+    expect(res.status).toBe(403);
   });
 
   it("a code needs its verifier and works once; a replay ends the connection", async () => {
@@ -230,11 +254,12 @@ describe("ChatGPT: OAuth and MCP", () => {
   });
 
   it("tool list: safe names, hints, file input", () => {
-    for (const tool of TOOL_LIST) {
+    const all = toolListFor(true);
+    for (const tool of all) {
       expect(tool.name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
       expect(tool.annotations.readOnlyHint).toBe(/_(list|get|readiness|history|snapshot)$/.test(tool.name) || tool.name.startsWith("consult_"));
     }
-    const media = TOOL_LIST.find((tool) => tool.name === "content_media_import")!;
+    const media = all.find((tool) => tool.name === "content_media_import")!;
     expect(media._meta).toMatchObject({ "openai/fileParams": ["file"] });
   });
 });

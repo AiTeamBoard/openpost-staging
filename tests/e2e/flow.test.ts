@@ -467,6 +467,87 @@ describe.skipIf(!ENABLED)("e2e: plan → agent → human review → publish", ()
     expect(publication.variants.map((v: any) => v.status)).toEqual(["published", "published"]);
     expect(publication.rollup).toBe("published");
   });
+
+  it("a plan that offers ideas: settings and the run button (GraphQL), question and texts (MCP), history", async () => {
+    const account = await gql(`mutation($projectId: ID!, $input: AccountInput!) { createAccount(projectId: $projectId, input: $input) { id } }`, {
+      projectId: ids.project,
+      input: { name: "Телеграм кофейни", socialNetwork: "telegram", url: "https://t.me/e2e" },
+    });
+    const telegram = account.createAccount.id;
+
+    const PLAN = `id ideas picks askIdeas skills exec { harness model effort }`;
+    const input = {
+      name: "Идеи недели",
+      schedule: { frequency: "weekly", time: "10:00", weekdays: [1] },
+      brief: "Про доставку",
+      topicId: ids.topic,
+      accountIds: [ids.vk, telegram],
+      ideas: 4,
+      picks: 2,
+      skills: ["/feed-ideas"],
+      exec: { harness: "claude", model: "sonnet", effort: "medium" },
+    };
+    const CREATE = `mutation($projectId: ID!, $input: ContentPlanInput!) { createContentPlan(projectId: $projectId, input: $input) { ${PLAN} } }`;
+    const noTelegram = await gqlRaw(CREATE, { projectId: ids.project, input: { ...input, accountIds: [ids.vk] } }, { Cookie: cookie });
+    expect(noTelegram.errors?.[0]?.extensions?.code).toBe("VALIDATION");
+    const { createContentPlan: plan } = await gql(CREATE, { projectId: ids.project, input });
+    expect(plan).toMatchObject({ ideas: 4, picks: 2, askIdeas: true, skills: ["feed-ideas"], exec: input.exec });
+
+    const RUN = `mutation($id: ID!, $input: PlanRunInput) {
+      runPlanNow(id: $id, input: $input) { taskId task { accountIds requestedExec { harness model effort } } }
+    }`;
+    const { runPlanNow } = await gql(RUN, { id: plan.id, input: { note: "Без праздников", exec: { effort: "high" } } });
+    expect(runPlanNow.task).toEqual({ accountIds: [telegram], requestedExec: { harness: "claude", model: "sonnet", effort: "high" } });
+    const twice = await gqlRaw(RUN, { id: plan.id }, { Cookie: cookie });
+    expect(twice.errors?.[0]?.extensions?.code).toBe("CONFLICT");
+
+    const { execCatalog } = await gql(`{ execCatalog }`);
+    expect(execCatalog.harnesses.map((h: any) => h.key)).toContain("claude");
+
+    const taskId: string = runPlanNow.taskId;
+    const claim = () => agent.claim(["generate"]) as Promise<any>;
+    const first = await claim();
+    expect(first.task.id).toBe(taskId);
+    expect(first).toMatchObject({ runNote: "Без праздников", skills: ["feed-ideas"], selection: { ideas: 4, picks: 2, answered: false } });
+    await agent.call("openpost.tasks.ask", {
+      taskId,
+      kind: "ideas",
+      question: "Какие темы берём?",
+      options: [1, 2, 3, 4].map((n) => ({ label: `Тема ${n}`, description: `Суть ${n}`, recommended: n <= 2 })),
+    });
+
+    const { taskQuestions } = await gql(`{ taskQuestions { id taskId kind multiSelect allowOther options { label recommended } } }`);
+    const question = taskQuestions.find((q: any) => q.taskId === taskId);
+    expect(question).toMatchObject({ kind: "ideas", multiSelect: true, allowOther: true });
+    expect(question.options.filter((o: any) => o.recommended).map((o: any) => o.label)).toEqual(["Тема 1", "Тема 2"]);
+    await gql(`mutation($id: ID!, $selected: [String!]) { answerTaskQuestion(id: $id, selected: $selected) { id } }`, {
+      id: question.id,
+      selected: ["Тема 1", "Тема 3"],
+    });
+
+    const second = await claim();
+    expect(second.selection).toMatchObject({ answered: true, limit: 2 });
+    for (const name of ["Тема 1", "Тема 3"]) {
+      await agent.call("openpost.content.publications.create", {
+        projectId: ids.project,
+        name,
+        taskId,
+        variants: [{ accountId: telegram, content: `${name}: текст для канала` }],
+      });
+    }
+    await agent.call("openpost.tasks.complete", { taskId, result: { summary: "2 поста" } });
+
+    const { task } = await gql(`query($id: ID!) { task(id: $id) { task { status madePublications { name } } skills runNote selection } }`, {
+      id: taskId,
+    });
+    expect(task.task).toEqual({ status: "done", madePublications: [{ name: "Тема 1" }, { name: "Тема 3" }] });
+    expect(task).toMatchObject({ skills: ["feed-ideas"], runNote: "Без праздников", selection: { ideas: 4, picks: 2 } });
+
+    const history = (await agent.call("openpost.plans.history", { id: plan.id })) as any;
+    expect(history.posts.map((p: any) => [p.name, p.outcome])).toEqual([["Тема 3", "waiting"], ["Тема 1", "waiting"]]);
+    expect(history.ideaRounds[0].chosen.map((i: any) => i.title)).toEqual(["Тема 1", "Тема 3"]);
+    expect(history.ideaRounds[0].passed.map((i: any) => i.title)).toEqual(["Тема 2", "Тема 4"]);
+  });
 });
 
 /** `needle` appears in `haystack` in order (not necessarily contiguous). */

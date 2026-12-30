@@ -2,14 +2,14 @@ import type { IMcpTool } from "@nodeknit/app-mcp";
 import { defineTool, idSchema, service, str, uuid } from "../util.js";
 
 /**
- * The agent's side of review. Deliberately no approve / reject / revoke / request-changes tool:
- * approval is human-only (GraphQL under a user session), for any key.
+ * The agent's side of review. No verdict tools here: those are the person's, and only an agent they marked
+ * «действует от моего имени» gets them (./owner.ts).
  */
 
 const GROUP = "openpost.review";
 const GROUP_DESCRIPTION =
-  "Send your work to the human reviewer and talk to them. Approval is human-only: there is no approve tool and an " +
-  "agent can never approve, reject or publish unapproved content. Each platform variant is reviewed separately.";
+  "Send your work to the human reviewer and talk to them. Approval is the person's: an agent cannot approve, reject or " +
+  "publish unapproved content, unless its owner lets it act in their name. Each platform variant is reviewed separately.";
 
 export const reviewTools: IMcpTool[] = [
   defineTool({

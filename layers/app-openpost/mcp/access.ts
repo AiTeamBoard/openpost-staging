@@ -1,5 +1,6 @@
 import { McpToolError, type IMcpCaller, type IMcpContext } from "@nodeknit/app-mcp";
 import { Op, type WhereOptions } from "sequelize";
+import { actsForOwner } from "../services/delegate.js";
 import { getServices } from "../services/registry.js";
 import type { Actor, AgentActor, ProjectAccess, UserActor } from "../services/workflow/contracts.js";
 
@@ -35,6 +36,12 @@ export function callerOfAssistant(user: { id?: number | string; login?: string; 
 export function isAssistantCaller(caller: IMcpCaller | null | undefined): boolean {
   const actor = (caller?.user as Partial<WorkerCallerUser> | undefined)?.actor;
   return caller?.kind === "user" && actor?.type === "user" && actor.via === "assistant";
+}
+
+/** An agent its owner lets act in their name (services/delegate.ts). */
+export function mayActForOwner(caller: IMcpCaller | null | undefined): boolean {
+  const actor = (caller?.user as Partial<WorkerCallerUser> | undefined)?.actor;
+  return caller?.kind === "user" && actor?.type === "agent" && actsForOwner(actor);
 }
 
 export const ADMIN_KEY_CALLER: IMcpCaller = Object.freeze({ kind: "admin-key", isAdmin: true, label: "MCP_ADMIN_KEY" }) as IMcpCaller;

@@ -11,6 +11,7 @@ import type { IMcpTool } from "@nodeknit/app-mcp";
 import { OPENPOST_MCP_TOOLS } from "./mcp/index.js";
 import { createAgentMcpRouter } from "./chatgpt/agentRouter.js";
 import { createChatgptRouter } from "./chatgpt/router.js";
+import { createAgentLoginRouter } from "./routes/agentLogin.js";
 import { installMcp } from "./mcp/install.js";
 import { adminizerOf } from "./assistant/group.js";
 import { registerAssistant } from "./assistant/register.js";
@@ -192,6 +193,9 @@ export default class AppOpenPost extends AbstractApp {
     installMcp(this.appManager);
     // Standard MCP + OAuth for ChatGPT at /chatgpt/mcp (chatgpt/).
     if (process.env.MCP_ENABLED === "true") this.appManager.app.use(createChatgptRouter(this.appManager));
+    if (process.env.MCP_ENABLED === "true") {
+      this.appManager.app.use(createAgentLoginRouter({ secureCookie: process.env.NODE_ENV === "production" }));
+    }
     // Standard MCP for worker keys at /agent/mcp (Claude Code / Codex plug OpenPost in natively; chatgpt/agentRouter.ts).
     if (process.env.MCP_ENABLED === "true") this.appManager.app.use(createAgentMcpRouter(this.appManager));
 

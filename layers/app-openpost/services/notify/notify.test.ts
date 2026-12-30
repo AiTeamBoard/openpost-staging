@@ -84,7 +84,7 @@ describe("Telegram notifier", () => {
     expect(text).toContain("VK группа (vk)");
     expect(text).toContain("ждёт согласования");
     expect(text).toContain("Текст поста про новое меню");
-    expect(text).toContain(`href="https://op.example.com/project/${project.id}/publication/${pub.id}"`);
+    expect(text).toContain(`href="https://op.example.com/project/${project.id}/publication/${pub.id}/variant/${v.id}"`);
   });
 
   it("batches several events of one publication into one message", async () => {

@@ -75,6 +75,8 @@ export function agentActorOf(row: AgentWorkerModel): AgentActor {
     ownerId: row.ownerId === null || row.ownerId === undefined ? null : Number(row.ownerId),
     allowedProjectIds: toIdArray(row.allowedProjectIds),
     ...(scope ? { scope } : {}),
+    // Never for a scoped key, whatever the column says.
+    ...(!scope && row.actsForOwner ? { actsForOwner: true } : {}),
   };
 }
 

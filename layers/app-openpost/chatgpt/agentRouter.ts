@@ -4,6 +4,8 @@ import express, { type Request, type Response } from "express";
 import { callerOfAgent } from "../mcp/access.js";
 import { OPENPOST_MCP_TOOLS } from "../mcp/index.js";
 import { scopeAllows } from "../mcp/scopes.js";
+import { OWNER_TOOL_NAMES } from "../mcp/tools/owner.js";
+import { actsForOwner } from "../services/delegate.js";
 import { hasQueryKey, workerKeyOf, workerKeysService } from "../services/actorFromRequest.js";
 import { CONSULT_RULES } from "../services/consult.js";
 import { respondJsonRpc, type McpEndpoint } from "./jsonRpc.js";
@@ -19,7 +21,7 @@ export const AGENT_MCP_PATH = "/agent/mcp";
 
 const INSTRUCTIONS =
   "OpenPost tools for your worker key. help_workflow explains the task loop; projects_snapshot shows what is going on in a project. " +
-  "Approving posts is for humans only.";
+  "Approving posts is the person's, unless your owner lets you act in their name (then review_approve and friends are listed).";
 
 const CONSULT_INSTRUCTIONS =
   "OpenPost, read-only: you answer a conversation about the project. Read with projects_snapshot, tasks_*, overview_*, " +
@@ -58,7 +60,8 @@ export function createAgentMcpRouter(appManager: AppManager): express.Router {
       }
       const caller = callerOfAgent(actor);
       const scope = actor.scope ?? null;
-      const tools = OPENPOST_MCP_TOOLS.filter((tool) => scopeAllows(scope, tool.name));
+      // The key's scope, and the verdicts only for an agent that acts for its owner.
+      const tools = OPENPOST_MCP_TOOLS.filter((tool) => scopeAllows(scope, tool.name) && (!OWNER_TOOL_NAMES.has(tool.name) || actsForOwner(actor)));
       await respondJsonRpc(endpointFor(scope, tools), caller, appManager, req, res);
     })().catch(next);
   });

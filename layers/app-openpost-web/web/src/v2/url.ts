@@ -8,7 +8,7 @@ import * as React from "react";
 
 export type UrlPatch = Record<string, string | number | null | undefined>;
 
-export const URL_MODELS = ["publication", "account", "variant", "revision", "note", "topic", "chunk", "media-file", "content-plan"] as const;
+export const URL_MODELS = ["publication", "account", "variant", "revision", "note", "topic", "chunk", "media-file", "content-plan", "agent"] as const;
 export type UrlModel = (typeof URL_MODELS)[number];
 
 const isModel = (s: string): s is UrlModel => (URL_MODELS as readonly string[]).includes(s);

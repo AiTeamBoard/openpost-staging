@@ -28,6 +28,8 @@ export function consentPage(input: {
   userName: string;
   projects: Array<{ id: string; name: string }>;
   request: string;
+  /** The «act in my name» box, kept when the form comes back with an error. */
+  actsForOwner?: boolean;
   error?: string;
 }): string {
   const name = escape(input.clientName);
@@ -41,12 +43,15 @@ export function consentPage(input: {
 ${input.error ? `<p class="error" role="alert">${escape(input.error)}</p>` : ""}
 <p>ChatGPT сможет:</p>
 <ul><li>читать проекты, публикации, задания и медиа;</li><li>создавать и менять посты, темы и контент-планы;</li><li>отправлять посты вам на проверку и назначать время.</li></ul>
-<p>Одобрить пост ChatGPT не сможет: это делаете только вы.</p>
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="request" value="${escape(input.request)}">
 <fieldset><legend>Доступ</legend>
 ${projects ? `<label><input type="radio" name="scope" value="selected" checked><span>Только выбранные проекты</span></label><div class="list">${projects}</div>` : ""}
 <label><input type="radio" name="scope" value="all"${projects ? "" : " checked"}><span>Все мои проекты, включая будущие, и создание новых</span></label>
+</fieldset>
+<fieldset><legend>Согласование</legend>
+<label><input type="checkbox" name="actsForOwner" value="on"${input.actsForOwner ? " checked" : ""}><span>Действовать от моего имени: одобрять и отклонять посты, отвечать на вопросы агентов и входить в OpenPost в браузере как я</span></label>
+<p class="muted">Без этой галочки пост одобряете только вы. С ней одобренное ChatGPT публикуется так же, как одобренное вами.</p>
 </fieldset>
 <div class="row"><button name="decision" value="deny">Отмена</button><button class="primary" name="decision" value="allow">Разрешить</button></div>
 </form>

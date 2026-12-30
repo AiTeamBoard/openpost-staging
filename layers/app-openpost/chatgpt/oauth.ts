@@ -27,6 +27,9 @@ const REFRESH_IDLE_MS = 90 * 24 * 3600_000;
 /** A client that lost the answer to a refresh may repeat it this long. */
 const REFRESH_RETRY_MS = 60_000;
 
+/** A new connection would outlive the agent whose session asks for it. */
+const AGENT_SESSION_CANNOT_CONNECT = "Это вход агента. Подключить новое приложение можно только из вашего собственного входа по паролю.";
+
 interface Client {
   name: string;
   redirectUris: string[];
@@ -209,6 +212,7 @@ export function createOauthRouter(): express.Router {
 
     const user = await getUserFromRequest(req);
     if (!user) return res.redirect(302, `/login?${new URLSearchParams({ next: req.originalUrl })}`);
+    if (user.delegate) return html(res, 403, errorPage(AGENT_SESSION_CANNOT_CONNECT));
 
     const request = sign("consent", {
       userId: user.id,
@@ -229,6 +233,7 @@ export function createOauthRouter(): express.Router {
     if (!request || request.expiresAt < Date.now() || !user || user.id !== request.userId) {
       return html(res, 400, errorPage("Запрос устарел. Начните подключение в ChatGPT ещё раз."));
     }
+    if (user.delegate) return html(res, 403, errorPage(AGENT_SESSION_CANNOT_CONNECT));
     const client = unsign<Client>("client", request.clientId);
     if (!client || !isAllowedRedirect(request.redirectUri)) return html(res, 400, errorPage("Неизвестное приложение."));
     const back = (params: Record<string, string>) =>
@@ -244,7 +249,8 @@ export function createOauthRouter(): express.Router {
       // An empty list would mean «all projects», so it is never stored by accident.
       if (!projectIds.length || projectIds.some((id) => !projects.some((project) => project.id === id))) {
         return html(res, 400, consentPage({
-          clientName: client.name, userName: user.name, projects, request: text(body.request), error: "Выберите хотя бы один проект.",
+          clientName: client.name, userName: user.name, projects, request: text(body.request),
+          actsForOwner: body.actsForOwner === "on", error: "Выберите хотя бы один проект.",
         }));
       }
     }
@@ -257,6 +263,7 @@ export function createOauthRouter(): express.Router {
       clientName: client.name,
       redirectUri: request.redirectUri,
       projectIds,
+      actsForOwner: body.actsForOwner === "on",
       codeHash: sha256(code),
       codeChallenge: request.challenge,
       codeExpiresAt: new Date(Date.now() + CODE_TTL_MS),
@@ -296,6 +303,7 @@ async function exchangeCode(body: Record<string, unknown>, res: Response): Promi
     { type: "user", userId: grant.userId, isAdmin: false },
     { name: grant.clientName, allowedProjectIds: grant.projectIds },
   );
+  if (grant.actsForOwner) await AgentWorkerModel.update({ actsForOwner: true }, { where: { id: workerId } });
   const tokens = freshTokens();
   await OauthGrantModel.update({ workerId, ...tokens.columns }, { where: { id: grant.id } });
   res.json(tokens.body);

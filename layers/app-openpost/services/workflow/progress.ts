@@ -276,7 +276,15 @@ export interface ReportingInstructions {
   suggestedStages: StageInput[];
 }
 
-export function reportingInstructions(type: TaskType, opts: { video?: boolean; image?: boolean } = {}): ReportingInstructions {
+/** Stages of a content plan run that offers ideas before writing. */
+const IDEA_STAGES: StageInput[] = [
+  { key: "sources", title: "Собрать материал" },
+  { key: "ideas", title: "Идеи и вопрос" },
+  { key: "write", title: "Тексты" },
+  { key: "submit", title: "На проверку" },
+];
+
+export function reportingInstructions(type: TaskType, opts: { video?: boolean; image?: boolean; ideas?: boolean } = {}): ReportingInstructions {
   return {
     required: true,
     howTo:
@@ -290,6 +298,6 @@ export function reportingInstructions(type: TaskType, opts: { video?: boolean; i
       "move on; the answer comes in `questions` when the task is claimed again. progress also extends the lease like heartbeat. Then finish the task as usual (complete / submit / " +
       "publish.*). A task without a plan and progress shows up to the human as «агент молчит».",
     tools: { plan: "openpost.tasks.plan", progress: "openpost.tasks.progress", log: "openpost.tasks.log", ask: "openpost.tasks.ask", question: "openpost.tasks.question" },
-    suggestedStages: suggestedStages(type, opts),
+    suggestedStages: opts.ideas ? IDEA_STAGES : suggestedStages(type, opts),
   };
 }

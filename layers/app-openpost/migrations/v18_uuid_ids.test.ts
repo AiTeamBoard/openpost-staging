@@ -18,6 +18,9 @@ import { newId } from "../models/ids.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const v18 = migrations.find((m) => m.name === "v18_uuid_ids")!;
+/** What a v17 database went through, and what runs on it after v18 — the app's models need the latter. */
+const BEFORE_V18 = migrations.filter((m) => m.timestamp < v18.timestamp);
+const AFTER_V18 = migrations.filter((m) => m.timestamp > v18.timestamp);
 const PG_URL = process.env.PG_TEST_URL;
 
 function connect(dialect: "sqlite" | "postgres") {
@@ -53,7 +56,7 @@ async function seeded(dialect: "sqlite" | "postgres") {
   if (dialect === "postgres") await sequelize.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
   const qi = sequelize.getQueryInterface();
   await qi.createTable("userap", { id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true }, login: { type: DataTypes.STRING, allowNull: true } });
-  for (const m of migrations.filter((m) => m !== v18)) await m.up({ context: qi });
+  for (const m of BEFORE_V18) await m.up({ context: qi });
   await sequelize.query("INSERT INTO userap (id, login) VALUES (1, 'admin')");
 
   let clock = Date.parse("2026-01-01T00:00:00Z");
@@ -247,6 +250,7 @@ describe.each(["sqlite", "postgres"] as const)("migration v18_uuid_ids (%s)", { 
     expect([video.storage_path, image.storage_path]).toEqual(["1/2026-01/a.mp4", "1/2026-01/b.png"]);
 
     // The app's models read the result, relations and foreign keys work, new rows sort after old ones.
+    for (const m of AFTER_V18) await m.up({ context: db.qi });
     db.sequelize.addModels(ALL_OPENPOST_MODELS as never);
     const loaded = (await PostVariantModel.findByPk(M("post_variants", 61), { include: [{ model: PublicationModel, as: "publication" }] }))!;
     expect(loaded.publication!.projectId).toBe(M("projects", 1));

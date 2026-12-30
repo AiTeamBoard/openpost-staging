@@ -176,6 +176,8 @@ export function createAssistantSessionRouter(deps: SessionDeps): Router {
       // The cookie wins over any bearer in getUserFromRequest: this is the web session's person.
       const user = await (deps.authenticate ?? getUserFromRequest)(req);
       if (!user) throw new SessionError("unauthorized", signIn);
+      // An adminizer session would not end with the agent's permission.
+      if (user.delegate) throw new SessionError("forbidden", say(lang, "Ассистент недоступен во входе агента", "The assistant is not available to an agent's sign-in"));
 
       const opened = await openAssistantSession(deps.adminizer(), user, { lang, now: deps.now });
       res.cookie(ADMINIZER_COOKIE, opened.token, {

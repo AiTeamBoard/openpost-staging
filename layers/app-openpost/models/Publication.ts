@@ -51,6 +51,14 @@ export class PublicationModel extends Model {
   @Column({ type: DataType.DATE, allowNull: true, field: "scheduled_at" })
   declare scheduledAt: Date | null;
 
+  /** The content plan whose run made this post (its history for the next run). */
+  @Column({ type: DataType.UUID, allowNull: true, field: "plan_id" })
+  declare planId: string | null;
+
+  /** The `generate` task that made it; one run may make several posts. */
+  @Column({ type: DataType.UUID, allowNull: true, field: "origin_task_id" })
+  declare originTaskId: string | null;
+
   @Column({ type: DataType.JSON, allowNull: true, field: "format_plan" })
   declare formatPlan: PostFormatPlan | null;
 

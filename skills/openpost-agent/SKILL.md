@@ -43,6 +43,19 @@ Vocabulary: `openpost.workers.catalog` (harness `claude | codex | agy`, effort `
    Can't do it → `tasks.release`. Broken → `tasks.fail { error, retry }`.
 6. Back to 1.
 
+## Plans that offer ideas first
+
+A `generate` task with `selection` in its context: **follow `selection.howTo`**.
+- Run the plan's `skills` first (e.g. a feed collector) and take the ideas from what they bring. A skill you don't have →
+  `openpost.tasks.progress { level: "warn" }`, don't pretend you ran it.
+- Read `history` (taken, rejected and why, rewritten, passed over) and `runNote`. Guess what will be chosen; repeat nothing.
+- Ask once: `openpost.tasks.ask { taskId, kind: "ideas", question, options: [{ label, description, recommended }] }` — `selection.ideas`
+  options. The task is released; finish your turn.
+- Claimed again: one publication per chosen idea (and the human's own), on the task's Telegram account, **text only**, each with its own
+  `scheduledAt`. Then `tasks.complete`. Other platforms and media are made later from the approved text.
+- Stages: `sources` → `ideas` → `write` → `submit` (they are in `reporting.suggestedStages`).
+- `task.requestedExec` is the harness · model · effort the human asked for; report what you really run in `tasks.plan { exec }`.
+
 ## Video: compose for the frame the platform shows (safe field)
 
 Some platforms show only part of the frame. It is in `accounts[].safeFields` of the task (per format: `shape`, box in % and
@@ -122,11 +135,12 @@ You can set up and run a project over MCP: accounts, audiences, topics, post typ
 - `tasks.cancel` / `tasks.reassign`, `content.variants.cancel` / `setSchedule`, `publish.retry` (not when `needsHuman`),
   `publish.manual` (mark an already-approved/failed/scheduled post published with link + optional screenshot; does not undo cancellation).
   Cancelling is irreversible: do it only when asked.
-- Only a human reviews: approve, reject, request changes, revoke.
+- The person reviews: approve, reject, request changes, revoke. If your owner let you act in their
+  name (`review.approve` and friends are in your tools), use them only on the owner's word for that very post.
 
 ## Rules
 
-- Approval is human-only. Never publish anything except the approved `currentRevision` of a `publish` task.
+- Approval is the person's (or their word, see above). Never publish anything except the approved `currentRevision` of a `publish` task.
 - `LEASE_LOST` → stop working on that task and send nothing for it.
 - Picking up a task that someone already tried (`attempt > 1`)? Read `openpost.tasks.log { taskId }` and continue from where the last attempt stopped.
 - Media goes through an upload slot (`content.media.uploadSlot` → HTTP PUT), never inside JSON.
