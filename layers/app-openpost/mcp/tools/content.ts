@@ -241,6 +241,30 @@ export const contentTools: IMcpTool[] = [
   }),
 
   defineTool({
+    name: "openpost.content.publications.update",
+    group: GROUP,
+    description: "Update a publication's `name` and/or `topicId` (rubric; pass null to clear) without resetting variant approvals.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        publicationId: idSchema("Publication"),
+        name: { type: "string", minLength: 1, maxLength: 255 },
+        topicId: { type: ["string", "null"], description: "Topic (rubric) UUID, or null to clear." },
+      },
+      required: ["publicationId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const patch: { name?: string; topicId?: string | null } = {};
+      if (p.name !== undefined) patch.name = str(p, "name", { required: true, max: 255 });
+      if (Object.prototype.hasOwnProperty.call(p, "topicId") && p.topicId !== undefined) {
+        patch.topicId = p.topicId === null ? null : uuid(p, "topicId");
+      }
+      return service("workflow").updatePublication(actor, uuid(p, "publicationId", { required: true })!, patch);
+    },
+  }),
+
+  defineTool({
     name: "openpost.content.publications.continue",
     group: GROUP,
     description:

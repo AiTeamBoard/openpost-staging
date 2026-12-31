@@ -544,6 +544,20 @@ export const contentMutations: Record<string, Resolver> = {
     return wf().addComment(actor, id(args.variantId, "variantId"), comment);
   }),
 
+  updatePublication: authed((actor, args) => {
+    const input = (args.input ?? {}) as Record<string, unknown>;
+    const patch: { name?: string; topicId?: string | null } = {};
+    if (input.name !== undefined) {
+      const name = str(input.name, "name", { max: 255 })?.trim();
+      if (!name) throw invalid("name is required", { field: "name" });
+      patch.name = name;
+    }
+    if (Object.prototype.hasOwnProperty.call(input, "topicId") && input.topicId !== undefined) {
+      patch.topicId = input.topicId === null || input.topicId === "" ? null : id(input.topicId, "topicId");
+    }
+    return wf().updatePublication(actor, id(args.id, "id"), patch);
+  }),
+
   createPublication: authed((actor, args) => {
     const input = (args.input ?? {}) as Record<string, unknown>;
     const name = str(input.name, "name", { max: 255 })?.trim();

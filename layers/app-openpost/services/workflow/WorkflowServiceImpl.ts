@@ -13,6 +13,8 @@ import { AgentTaskQuestionModel, type QuestionOption } from "../../models/AgentT
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
+import { PostStatModel } from "../../models/PostStat.js";
+import { collectAccountOf, scheduledPostsOf, scheduledProgress } from "../statsBatch.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { ProjectModel } from "../../models/Project.js";
 import { PublicationModel } from "../../models/Publication.js";
@@ -75,6 +77,7 @@ import {
   type PublishResultInput,
   type ReviewEventDTO,
   type RevisionInput,
+  type UpdatePublicationInput,
   type ScheduledInput,
   type TaskContext,
   type UserActor,
@@ -388,7 +391,8 @@ export async function variantDTOsFor(variants: PostVariantModel[], t?: Transacti
   const lastRun = new Map<string, string>();
   for (const task of tasks) {
     // latest wins
-    if ((OPEN_TASK as readonly string[]).includes(task.status)) open.set(idOf(task.variantId), idOf(task.id));
+    // reading the statistics is not work on the post: no «the agent is working» on it
+    if ((OPEN_TASK as readonly string[]).includes(task.status) && task.type !== "collect_stats") open.set(idOf(task.variantId), idOf(task.id));
     if (RUN_TASK_TYPES.includes(task.type)) lastRun.set(idOf(task.variantId), idOf(task.id));
   }
   const accountIds = [...new Set(variants.map((v) => v.accountId).filter((x): x is string => x != null).map(String))];
@@ -657,6 +661,31 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       await logStatus(t, task, { type: "system" }, "cancelled", reason);
     }
     return tasks.map((x) => idOf(x.id));
+  }
+
+  /** A statistics task is only good while its post is still out (or its account exists): cancels it otherwise (true = dropped). */
+  async function dropStaleStats(t: Transaction, task: AgentTaskModel): Promise<boolean> {
+    if (task.type !== "collect_stats") return false;
+    let reason: string;
+    if (task.variantId == null) {
+      const progress = await scheduledProgress(idOf(task.id), task.payload, t);
+      if (progress.published > 0) return false;
+      const target = collectAccountOf(task.payload);
+      if (target) {
+        const account = await AccountModel.findByPk(target.accountId, { attributes: ["id"], transaction: t });
+        if (account) return false;
+        reason = "account is gone";
+      } else {
+        reason = "none of its posts is published any more";
+      }
+    } else {
+      const variant = await PostVariantModel.findByPk(task.variantId, { attributes: ["id", "status"], transaction: t });
+      if (variant?.status === "published") return false;
+      reason = variant ? `variant is ${variant.status}, not published` : "variant is gone";
+    }
+    await task.update({ status: "cancelled", finishedAt: clock(), lastError: reason, lockedUntil: null }, { transaction: t });
+    await logStatus(t, task, { type: "system" }, "cancelled", reason);
+    return true;
   }
 
   async function insertTask(
@@ -1615,13 +1644,37 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.type === "publish") throw validation("Publish tasks are created by approval, not directly", { type: input.type });
       // Verify tasks come only from markScheduled (a post queued on the platform).
       if (input.type === "verify") throw validation("Verify tasks are created when a post is scheduled, not directly", { type: input.type });
-      const title = nonEmpty(input.title, "title");
+      // a statistics task gets its title and instructions from the post (or account) it is about
+      const collectStats = input.type === "collect_stats";
+      const targetAccount = collectStats && input.variantId == null ? collectAccountOf(input.payload) : null;
+      const scheduledStats =
+        collectStats &&
+        actor.type === "system" &&
+        input.variantId == null &&
+        (scheduledPostsOf(input.payload).length > 0 || targetAccount !== null);
+      const accountStatsHuman =
+        collectStats &&
+        actor.type === "user" &&
+        input.variantId == null &&
+        targetAccount !== null &&
+        scheduledPostsOf(input.payload).length === 0;
+      if (collectStats && input.variantId == null && !scheduledStats && !accountStatsHuman) {
+        throw validation("Statistics are collected for one published post: variantId is required", { field: "variantId" });
+      }
+      let title = collectStats ? (input.title ?? "").trim() : nonEmpty(input.title, "title");
       const accountIds = (input.accountIds ?? []).map(String);
       await assertAccounts(projectId, accountIds);
       await assertTopic(projectId, input.topicId);
       let publicationId = input.publicationId ?? null;
+      let statsOf: { variantId: string; accountId: string | null; url: string; name: string } | null = null;
       if (input.variantId != null) {
-        const { publication } = await loadVariant(actor, input.variantId);
+        const { variant, publication } = await loadVariant(actor, input.variantId);
+        if (collectStats) {
+          if (variant.status !== "published" || !variant.externalUrl) {
+            throw validation("Statistics are collected for a published post with a link", { field: "variantId", status: variant.status });
+          }
+          statsOf = { variantId: idOf(variant.id), accountId: idOrNull(variant.accountId), url: variant.externalUrl, name: publication.name };
+        }
         if (idOf(publication.projectId) !== projectId) throw validation("Variant belongs to another project");
         if (publicationId != null && String(publicationId) !== idOf(publication.id)) throw validation("Variant is not in this publication");
         publicationId = idOf(publication.id);
@@ -1708,12 +1761,59 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         }
       }
 
-      const task = await runTx((t) =>
-        insertTask(t, actor, {
+      let accountStatsOf: { accountId: string; name: string; url: string | null } | null = null;
+      if (accountStatsHuman && targetAccount) {
+        const account = await AccountModel.findOne({ where: { id: targetAccount.accountId, projectId } });
+        if (!account) throw notFound("Account");
+        accountStatsOf = { accountId: idOf(account.id), name: account.name, url: account.url?.trim() || null };
+      }
+
+      let instructions = input.instructions ?? null;
+      if (accountStatsOf) {
+        taskAccountIds = [accountStatsOf.accountId];
+        payload.trigger = "human";
+        payload.collectAccount = true;
+        payload.accountId = accountStatsOf.accountId;
+        if (accountStatsOf.url) payload.url = accountStatsOf.url;
+        title ||= `Статистика канала: ${accountStatsOf.name}`.slice(0, 255);
+        instructions ||=
+          `Откройте страницу площадки «${accountStatsOf.name}»${accountStatsOf.url ? ` (${accountStatsOf.url})` : ""} и снимите текущие показатели ` +
+          "(подписчики/участники, всего публикаций, суммарные просмотры канала и доп. счётчики в extra). " +
+          `Отправьте их через openpost.stats.reportAccount с taskId этого задания и accountId ${accountStatsOf.accountId}. ` +
+          "Чего площадка не показывает, не заполняйте: пусто — это не ноль; если цифр нет, укажите причину в note. На площадке ничего не меняйте и не отвечайте.";
+      }
+      if (statsOf) {
+        taskAccountIds = statsOf.accountId == null ? [] : [statsOf.accountId];
+        payload.url = statsOf.url;
+        title ||= `Статистика: ${statsOf.name} — ${await accountName(statsOf.accountId)}`.slice(0, 255);
+        instructions ||=
+          `Откройте вышедший пост ${statsOf.url} и снимите статистику, которую показывает площадка (кабинет, а без него — ` +
+          "открытая страница). Отправьте её через openpost.stats.report с taskId этого задания. Чего площадка не " +
+          "показывает, не заполняйте: пусто — это не ноль. На площадке ничего не меняйте и не отвечайте.";
+      }
+
+      const task = await runTx(async (t) => {
+        if (accountStatsOf) {
+          await AccountModel.findByPk(accountStatsOf.accountId, { transaction: t, lock: t.LOCK.UPDATE });
+          const open = await AgentTaskModel.findAll({
+            attributes: ["id", "payload"],
+            where: { projectId, type: "collect_stats", variantId: null, status: ["pending", "claimed"] },
+            transaction: t,
+          });
+          const dup = open.find((row) => collectAccountOf(row.payload)?.accountId === accountStatsOf!.accountId);
+          if (dup) throw new WorkflowError("CONFLICT", "Statistics of this account are already being collected", { taskId: idOf(dup.id) });
+        }
+        if (statsOf) {
+          // the variant lock makes two clicks at once create one task
+          await PostVariantModel.findByPk(statsOf.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+          const open = (await openTasksOf(t, statsOf.variantId, ["collect_stats"]))[0];
+          if (open) throw new WorkflowError("CONFLICT", "Statistics of this post are already being collected", { taskId: idOf(open.id) });
+        }
+        return insertTask(t, actor, {
           projectId,
           type: input.type,
           title,
-          instructions: input.instructions ?? null,
+          instructions,
           planId: input.planId ?? null,
           publicationId,
           variantId: input.variantId ?? null,
@@ -1722,8 +1822,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           runAt: input.runAt,
           assignedWorkerId: input.assignedWorkerId ?? null,
           requestedExec,
-        }),
-      );
+        });
+      });
       return toTaskDTO(task);
     },
 
@@ -1781,7 +1881,12 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       where.type = { [Op.in]: types };
 
       for (let round = 0; round < 5; round++) {
-        const candidates = await AgentTaskModel.findAll({ where, order: [["runAt", "ASC"], ["id", "ASC"]], limit: 10 });
+        // Scheduled statistics wait behind everything else: nobody is waiting for them.
+        const candidates = await AgentTaskModel.findAll({
+          where,
+          order: [[literal("CASE WHEN type = 'collect_stats' AND variant_id IS NULL THEN 1 ELSE 0 END"), "ASC"], ["runAt", "ASC"], ["id", "ASC"]],
+          limit: 10,
+        });
         if (candidates.length === 0) return null;
         for (const candidate of candidates) {
           const claimed = await runTx(async (t) => {
@@ -1792,6 +1897,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             if ((await AgentTaskQuestionModel.count({ where: { taskId: candidate.id, status: "open" }, transaction: t })) > 0) return null;
             if (!(await tryClaimTask(idOf(candidate.id), actor.workerId, now, lockedUntil, t))) return null;
             const task = (await AgentTaskModel.findByPk(candidate.id, { transaction: t }))!;
+            if (await dropStaleStats(t, task)) return null;
             if (!(await onClaimed(t, task, actor))) return null;
             await logStatus(t, task, actor, "claimed");
             return task;
@@ -2006,6 +2112,25 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         }
         const selection = task.type === "generate" ? selectionOf(task.payload) : null;
         if (actor.type === "agent" && selection) await assertIdeasDone(t, task, selection, result ?? {});
+        // «done» without a single number would look like the post was measured
+        if (actor.type === "agent" && task.type === "collect_stats") {
+          if (task.variantId == null) {
+            const { left, accountLeft } = await scheduledProgress(idOf(task.id), task.payload, t);
+            if (left.length) {
+              throw validation("Report every post with openpost.stats.report (a note if there are no numbers), or fail the task", {
+                taskId: idOf(task.id),
+                left: left.map((p) => p.variantId),
+              });
+            }
+            if (accountLeft) {
+              throw validation("Report account metrics with openpost.stats.reportAccount (a note if there are no numbers), or fail the task", {
+                taskId: idOf(task.id),
+              });
+            }
+          } else if ((await PostStatModel.count({ where: { taskId: task.id }, transaction: t })) === 0) {
+            throw validation("Report the numbers with openpost.stats.report (with this taskId), or fail the task", { taskId: idOf(task.id) });
+          }
+        }
         // Without the publication (taskId) the approval would never reach the other platforms.
         if (actor.type === "agent" && task.type === "generate" && task.publicationId == null && !selection && prototypeOf(task.payload)) {
           throw validation("Create the prototype publication with this taskId before completing the task", { taskId: idOf(task.id) });
@@ -2251,6 +2376,28 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         }
         return publication;
       });
+      return publicationDTO(publication);
+    },
+
+    async updatePublication(actor, publicationId, input: UpdatePublicationInput) {
+      const publication = await PublicationModel.findByPk(publicationId);
+      if (!publication) throw notFound("Publication");
+      const projectId = idOf(publication.projectId);
+      try {
+        await assertProject(actor, projectId);
+      } catch (e) {
+        if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Publication");
+        throw e;
+      }
+      const patch: Record<string, unknown> = {};
+      if (input.name !== undefined) {
+        patch.name = nonEmpty(input.name, "name").slice(0, 255);
+      }
+      if ("topicId" in input && input.topicId !== undefined) {
+        if (input.topicId !== null) await assertTopic(projectId, String(input.topicId));
+        patch.rubricId = input.topicId ?? null;
+      }
+      if (Object.keys(patch).length) await publication.update(patch);
       return publicationDTO(publication);
     },
 

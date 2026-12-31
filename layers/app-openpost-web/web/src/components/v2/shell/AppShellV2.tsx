@@ -29,6 +29,7 @@ import {
   CalendarX,
   type LucideIcon,
   HelpCircle,
+  BarChart3,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { navigate } from "@/lib/navigation";
@@ -134,6 +135,7 @@ export const SHELL_MENU: MenuItem[] = [
   { section: "review", label: "На согласовании", icon: ClipboardCheck, defaultTone: "warning" },
   { section: "content", label: "Контент", icon: LayoutGrid },
   { section: "published", label: "Публикации", icon: Send, defaultTone: "danger" },
+  { section: "stats", label: "Статистика", icon: BarChart3 },
   { section: "media", label: "Медиа", icon: ImageIcon },
   { section: "plans", label: "Контент-планы", icon: CalendarClock },
   { section: "accounts", label: "Площадки", icon: Store },

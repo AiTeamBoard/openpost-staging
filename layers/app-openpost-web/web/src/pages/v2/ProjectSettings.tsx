@@ -3,6 +3,8 @@ import * as React from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
 import { navigate } from "@/lib/navigation";
@@ -21,6 +23,10 @@ interface Draft {
   agentPrompt: string;
   timezone: string;
   chats: string;
+  statsEnabled: boolean;
+  statsTime: string;
+  statsIncludeAccounts: boolean;
+  statsAccountFrequency: string;
 }
 
 function draftFrom(p: ProjectRow): Draft {
@@ -30,6 +36,10 @@ function draftFrom(p: ProjectRow): Draft {
     agentPrompt: p.agentPrompt ?? "",
     timezone: p.timezone,
     chats: (p.notifyTelegramChatIds ?? []).join(", "),
+    statsEnabled: p.statsSchedule.enabled,
+    statsTime: p.statsSchedule.time,
+    statsIncludeAccounts: p.statsSchedule.includeAccounts ?? true,
+    statsAccountFrequency: p.statsSchedule.accountFrequency || "daily",
   };
 }
 
@@ -64,6 +74,12 @@ function SettingsForm({ project, onSaved }: { project: ProjectRow; onSaved: (p: 
             agentPrompt: blankToNull(draft.agentPrompt),
             timezone: draft.timezone.trim() || "UTC",
             notifyTelegramChatIds: parseChats(draft.chats),
+            statsSchedule: {
+              enabled: draft.statsEnabled,
+              ...(draft.statsTime ? { time: draft.statsTime } : {}),
+              includeAccounts: draft.statsIncludeAccounts,
+              accountFrequency: draft.statsAccountFrequency,
+            },
           },
         },
       );
@@ -115,6 +131,42 @@ function SettingsForm({ project, onSaved }: { project: ProjectRow; onSaved: (p: 
             aria-invalid={badField === "notifyTelegramChatIds" || undefined}
           />
         </Field>
+        <div className="space-y-3 rounded-lg border p-3">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="ps-stats">Сбор статистики по расписанию</Label>
+            <Switch id="ps-stats" checked={draft.statsEnabled} onCheckedChange={(v) => set("statsEnabled", v)} />
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Агент снимает цифры каждого поста ежедневно первую неделю после выхода, потом на 30-й и 90-й день — одним заданием
+            на площадку в день. Кнопка «Собрать статистику» работает и без расписания.
+          </p>
+          {draft.statsEnabled && (
+            <div className="space-y-3 border-t pt-3">
+              <Field label="Время сбора" htmlFor="ps-stats-time" hint="По таймзоне проекта.">
+                <Input id="ps-stats-time" type="time" className="w-32" value={draft.statsTime} onChange={(e) => set("statsTime", e.target.value)} />
+              </Field>
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="ps-stats-accounts" className="text-sm font-normal">
+                  Собирать подписчиков и показатели каналов
+                </Label>
+                <Switch id="ps-stats-accounts" checked={draft.statsIncludeAccounts} onCheckedChange={(v) => set("statsIncludeAccounts", v)} />
+              </div>
+              {draft.statsIncludeAccounts && (
+                <Field label="Частота сбора каналов" htmlFor="ps-stats-freq" hint="Для площадок с URL без созревших постов на сегодня.">
+                  <select
+                    id="ps-stats-freq"
+                    value={draft.statsAccountFrequency}
+                    onChange={(e) => set("statsAccountFrequency", e.target.value)}
+                    className="h-9 w-48 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <option value="daily">Ежедневно</option>
+                    <option value="weekly">Раз в неделю</option>
+                  </select>
+                </Field>
+              )}
+            </div>
+          )}
+        </div>
         <FormError error={error} />
         <div className="flex items-center justify-end gap-2 border-t pt-4">
           {dirty && (

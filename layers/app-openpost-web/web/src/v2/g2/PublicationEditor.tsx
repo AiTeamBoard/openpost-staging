@@ -52,12 +52,14 @@ import {
   type GMedia,
   type GPublication,
   type GRevision,
+  type GTopic,
   type GVariantFull,
   type GAdaptPlan,
 } from "./api";
 import { ContentEditor, type DraftContent } from "./ContentEditor";
 import { G2Page, useReloadShell } from "./G2Page";
 import { HistoryPanel } from "./HistoryPanel";
+import { StatsPanel } from "./StatsPanel";
 import { DiscussionPanel, PublishResult, ScheduledBanner, SchedulePassedNote } from "./Panels";
 import { ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
 import { hasVideo, VideoReview } from "./video/VideoReview";
@@ -158,6 +160,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [reloading, setReloading] = React.useState(false);
   const [accounts, setAccounts] = React.useState<GAccount[]>([]);
+  const [topics, setTopics] = React.useState<GTopic[]>([]);
   const [workerNames, setWorkerNames] = React.useState<Record<string, string>>({});
   const [activeId, setActiveId] = React.useState<string | null>(idParam(server.query.variant));
   const [drafts, setDrafts] = React.useState<Record<string, Draft>>({});
@@ -215,6 +218,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
     fetchProjectRefs(projectId)
       .then((r) => {
         setAccounts(r.accounts);
+        setTopics(r.topics);
       })
       .catch(() => undefined);
     fetchWorkers()
@@ -341,12 +345,33 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           // What the open variant is: «это шортс, а не пост».
           <FormatBadge network={networkOf(variant)} format={variant.format} className="text-sm" />
         )}
-        {pub.topic && (
+        {topics.length > 0 ? (
+          <label className="inline-flex items-center gap-1.5 rounded-full border bg-background px-2 py-0.5 text-xs">
+            <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: pub.topic?.color ?? "#94a3b8" }} />
+            <span className="sr-only">Тема (рубрика)</span>
+            <select
+              aria-label="Тема (рубрика)"
+              value={pub.topicId ?? ""}
+              onChange={(e) => {
+                const next = e.target.value || null;
+                void act(() => mutations.updatePublicationTopic(pub.id, next), { success: "Тема обновлена" });
+              }}
+              className="bg-transparent text-xs focus:outline-none"
+            >
+              <option value="">Без темы</option>
+              {topics.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : pub.topic ? (
           <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">
             <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: pub.topic.color ?? "#94a3b8" }} />
             {pub.topic.name}
           </span>
-        )}
+        ) : null}
         {reloading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Обновляем" />}
         <div className="ml-auto flex items-center gap-2">
           <ShareButton
@@ -812,6 +837,11 @@ function VariantWorkspace({
 
           {variant.openTaskId != null && <AgentWorkBanner key={variant.openTaskId} taskId={variant.openTaskId} projectId={projectId} />}
           <PublishResult variant={variant} projectId={projectId} />
+          <StatsPanel
+            variant={variant}
+            projectId={projectId}
+            onCollect={() => void act(() => mutations.collectStats(variant.id), { success: `${name}: агент соберёт статистику` })}
+          />
           <ScheduledBanner
             variant={variant}
             onCancel={(comment) =>

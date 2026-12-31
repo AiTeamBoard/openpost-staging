@@ -76,6 +76,7 @@ describe("OpenPost MCP config tools", () => {
         "openpost.tasks",
         "openpost.content",
         "openpost.review",
+        "openpost.stats",
         "openpost.publish",
         "openpost.overview",
         "openpost.help",

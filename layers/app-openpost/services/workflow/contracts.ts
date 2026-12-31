@@ -488,6 +488,11 @@ export interface CreatePublicationInput {
   submit?: boolean;
 }
 
+export interface UpdatePublicationInput {
+  name?: string;
+  topicId?: string | null;
+}
+
 export interface PublishResultInput {
   externalUrl: string;
   screenshotMediaId?: string | null;
@@ -606,6 +611,7 @@ export interface WorkflowService {
 
   // content
   createPublication(actor: Actor, input: CreatePublicationInput): Promise<PublicationDTO>;
+  updatePublication(actor: Actor, publicationId: string, input: UpdatePublicationInput): Promise<PublicationDTO>;
   getPublication(actor: Actor, publicationId: string): Promise<PublicationDTO>;
   adaptVariant(actor: Actor, request: AdaptRequest): Promise<AdaptResult>;
   queueVideoBuild(actor: UserActor, variantId: string, input: VideoBuildInput): Promise<TaskDTO>;

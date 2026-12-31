@@ -251,6 +251,8 @@ export function suggestedStages(type: TaskType, opts: { video?: boolean; image?:
       return [s("find", "Найти отложенный пост"), s("remove", "Удалить"), s("report", "Отчёт")];
     case "check_feedback":
       return [s("read", "Прочитать новое"), s("summary", "Сводка"), s("report", "Отчёт")];
+    case "collect_stats":
+      return [s("open", "Открыть пост"), s("read", "Снять цифры"), s("report", "Отчёт")];
     default:
       return [s("work", "Работа"), s("report", "Отчёт")];
   }

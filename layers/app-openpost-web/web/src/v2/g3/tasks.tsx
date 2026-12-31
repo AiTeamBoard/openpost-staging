@@ -111,12 +111,17 @@ export const WORKFLOW_TASK_TYPES: ReadonlySet<string> = new Set(["verify", "unsc
 /** Tasks only a human does (agents never get them): «Сделано» instead of «Завершить», no «Передать». */
 export const HUMAN_TASK_TYPES: ReadonlySet<string> = new Set(["manual"]);
 
-export function canRetryTask(task: Pick<GTask, "type" | "status">): boolean {
-  return (task.status === "failed" || task.status === "cancelled") && !WORKFLOW_TASK_TYPES.has(task.type);
+export function canRetryTask(task: Pick<GTask, "type" | "status" | "variantId">): boolean {
+  return (
+    (task.status === "failed" || task.status === "cancelled") &&
+    !WORKFLOW_TASK_TYPES.has(task.type) &&
+    !(task.type === "collect_stats" && task.variantId == null)
+  );
 }
 
 /** What the agent does for a workflow task, in plain Russian. */
 export const WORKFLOW_TASK_TEXT: Record<string, string> = {
+  collect_stats: "Открыть вышедшие посты и прислать их статистику: просмотры, реакции, комментарии и остальное, что показывает площадка. Кнопка на посте даёт задание на один пост, расписание — одно на площадку в день. На площадке агент ничего не меняет.",
   verify: "Проверить, что запланированный пост вышел на площадке, и прислать ссылку (или сообщить об ошибке).",
   unschedule: "Удалить пост из отложенных на площадке: публикацию отменили или отозвали утверждение.",
   check_feedback:

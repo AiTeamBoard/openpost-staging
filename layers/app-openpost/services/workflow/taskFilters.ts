@@ -4,16 +4,25 @@ import type { TaskDTO, TaskFilter } from "./contracts.js";
 const AUTO_TASK_TYPES = ["revise", "publish", "verify", "unschedule", "check_feedback"];
 const DAY_MS = 86_400_000;
 
-export function taskSource(task: Pick<TaskDTO, "planId" | "type">) {
+/** Statistics without a post of its own: made by the schedule (the button's task names its post). */
+const SCHEDULED_STATS = { type: "collect_stats", variantId: null };
+
+export function taskSource(task: Pick<TaskDTO, "planId" | "type" | "variantId">) {
   if (task.planId != null) return "plan";
-  return AUTO_TASK_TYPES.includes(task.type) ? "auto" : "human";
+  return AUTO_TASK_TYPES.includes(task.type) || (task.type === SCHEDULED_STATS.type && task.variantId == null) ? "auto" : "human";
 }
 
 export function taskListConditions(filter: TaskFilter, db: Sequelize, now: Date): WhereOptions[] {
   const conditions: WhereOptions[] = [];
   if (filter.source === "plan") conditions.push({ planId: { [Op.ne]: null } });
-  if (filter.source === "auto") conditions.push({ planId: null, type: { [Op.in]: AUTO_TASK_TYPES } });
-  if (filter.source === "human") conditions.push({ planId: null, type: { [Op.notIn]: AUTO_TASK_TYPES } });
+  if (filter.source === "auto") conditions.push({ planId: null, [Op.or]: [{ type: { [Op.in]: AUTO_TASK_TYPES } }, SCHEDULED_STATS] });
+  if (filter.source === "human") {
+    conditions.push({
+      planId: null,
+      type: { [Op.notIn]: AUTO_TASK_TYPES },
+      [Op.or]: [{ type: { [Op.ne]: SCHEDULED_STATS.type } }, { variantId: { [Op.ne]: null } }],
+    });
+  }
   if (filter.effectiveWorkerId != null) {
     conditions.push({
       [Op.or]: [

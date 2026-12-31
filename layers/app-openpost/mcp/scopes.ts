@@ -34,6 +34,7 @@ export const SCOPE_TOOLS: Record<WorkerScope, ReadonlySet<string>> = {
     "openpost.video.notes.list",
     "openpost.notes.list",
     "openpost.notes.get",
+    "openpost.stats.list",
     "openpost.help.workflow",
     "openpost.workers.me",
     "openpost.workers.announce",

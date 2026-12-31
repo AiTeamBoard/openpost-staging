@@ -30,6 +30,8 @@ type Project {
   timezone: String!
   "Telegram chat ids for notifications (settings.notify.telegramChatIds); empty = the owner's Telegram."
   notifyTelegramChatIds: [String!]!
+  "Daily collection of post statistics (first week, day 30, day 90)."
+  statsSchedule: StatsSchedule!
   ownerId: Int
   createdAt: String!
   updatedAt: String!
@@ -48,6 +50,7 @@ input ProjectInput {
   timezone: String
   "Replaces settings.notify.telegramChatIds (numeric ids or @channel names)."
   notifyTelegramChatIds: [String!]
+  statsSchedule: StatsScheduleInput
 }
 
 # ---- accounts (площадки) ----------------------------------------------------------------------
@@ -481,7 +484,7 @@ type PlanRunResult {
 type Task {
   id: ID!
   projectId: ID!
-  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform) | check_feedback (read new comments/reviews; result = FeedbackReport) | manual (a human's reminder; agents never get it)"
+  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform) | check_feedback (read new comments/reviews; result = FeedbackReport) | manual (a human's reminder; agents never get it) | collect_stats (read published posts' statistics: one post from the button, several from the schedule)"
   type: String!
   "pending | claimed | done | failed | cancelled"
   status: String!
@@ -967,6 +970,12 @@ input PublicationVariantInput {
 }
 
 "Manual post. submit=true → variants go to pending_review, else draft."
+input UpdatePublicationInput {
+  name: String
+  "Pass null to clear the topic (rubric); omit to leave unchanged."
+  topicId: ID
+}
+
 input CreatePublicationInput {
   projectId: ID!
   name: String!
@@ -1409,6 +1418,8 @@ extend type Mutation {
   queueVideoBuild(variantId: ID!, input: VideoBuildInput!): Task!
   addVariantComment(variantId: ID!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
+  "Update a publication's name and/or topic (rubric) without resetting variant approvals."
+  updatePublication(id: ID!, input: UpdatePublicationInput!): Publication!
   fillPublicationFormats(publicationId: ID!): Int!
   addVariant(publicationId: ID!, accountId: ID!, content: String!, title: String, mediaIds: [ID!], submit: Boolean, format: String): Variant!
   "Add a platform from the closest approved variant and give the agent the rework: language, frame, note, and the edits and chunks left on (exclude turns off, include turns on by key)."

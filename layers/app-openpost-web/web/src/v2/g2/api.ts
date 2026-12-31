@@ -7,6 +7,7 @@ import { EXEC_FIELDS } from "@/v2/exec";
 import { GraphQLClientError, graphqlRequest } from "@/lib/graphql";
 import type { AccountPublishMode, ActorType, MediaDTO, ReviewEventDTO, RevisionDTO, VariantStatus } from "@/v2/types";
 import type { VariantFormat } from "@/v2/formats";
+import { STAT_FIELDS, type GPostStat } from "@/v2/stats";
 
 // ---- shapes ------------------------------------------------------------------------------
 
@@ -82,6 +83,10 @@ export interface GVariantFull extends GVariant {
   videoPeers: GNoteAudience[];
   /** Other platforms of the publication with the same picture. */
   imagePeers?: GNoteAudience[];
+  /** The waiting or running collect_stats task of a published post. */
+  statsTaskId: string | null;
+  /** Measurements of the published post, oldest first. */
+  stats: GPostStat[];
 }
 
 export interface GNoteAudience {
@@ -263,7 +268,7 @@ const VARIANT = `id publicationId accountId account { ${ACCOUNT} } status conten
   approvedRevisionId approvedAt approvedByUserId externalUrl screenshotUrl publishedAt platformScheduledAt publishMode format
   errorReason needsHuman openTaskId waitingSince`;
 const EVENT = `id variantId revisionId action fromStatus toStatus comment actorType userId workerId taskId data createdAt`;
-const VARIANT_FULL = `${VARIANT} revisions { ${REVISION} } events { ${EVENT} } videoNotes { ${VIDEO_NOTE} } videoPeers { ${AUDIENCE} } imagePeers { ${AUDIENCE} }`;
+const VARIANT_FULL = `${VARIANT} statsTaskId stats { ${STAT_FIELDS} extra } revisions { ${REVISION} } events { ${EVENT} } videoNotes { ${VIDEO_NOTE} } videoPeers { ${AUDIENCE} } imagePeers { ${AUDIENCE} }`;
 
 // ---- errors ------------------------------------------------------------------------------
 
@@ -360,6 +365,13 @@ export interface MediaUploadInfo {
 const V = `variant { id status currentRevisionId }`;
 
 export const mutations = {
+  collectStats: (variantId: string) =>
+    graphqlRequest(`mutation G2CollectStats($variantId: ID!) { collectVariantStats(variantId: $variantId) { id } }`, { variantId }),
+  updatePublicationTopic: (id: string, topicId: string | null) =>
+    graphqlRequest<{ updatePublication: { id: string; topicId: string | null } }>(
+      `mutation G2UpdatePublicationTopic($id: ID!, $input: UpdatePublicationInput!) { updatePublication(id: $id, input: $input) { id topicId } }`,
+      { id, input: { topicId } },
+    ),
   approve: (variantId: string, expectedRevisionId: string) =>
     graphqlRequest(`mutation G2Approve($variantId: ID!, $rev: ID!) { approveVariant(variantId: $variantId, expectedRevisionId: $rev) { id status } }`, {
       variantId,
