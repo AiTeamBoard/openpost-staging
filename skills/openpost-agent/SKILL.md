@@ -136,7 +136,11 @@ Could not do something? Decline that note with the reason and send `tasks.progre
 
 You can set up and run a project over MCP: accounts, audiences, topics, post types, chunks, plans, tasks, variants, media.
 - Connect a Telegram channel: `accounts.create` → `accounts.sender.set { id, botToken, chatId }` → `accounts.update { id, publishMode: "openpost" }`.
-- Another platform, reformat or translation: `content.variants.adapt { variantId, accountId, frame?, translate?, note? }`.
+- For another platform or a translation, call `content.variants.adaptPreview { publicationId, accountId, format?, variantId? }`.
+  Check the approved source and selected items. Leave manual destinations to the editor.
+  Call `content.variants.adapt` with the same destination and format, `variantId: source.variantId` and
+  `expectedPlanVersion: version` from that preview. After a conflict, preview again and check the selection.
+  Keep the assigned task ID when saving and submitting. Stop if the editor withdraws the work.
 - `tasks.cancel` / `tasks.reassign`, `content.variants.cancel` / `setSchedule`, `publish.retry` (not when `needsHuman`),
   `publish.manual` (mark an already-approved/failed/scheduled post published with link + optional screenshot; does not undo cancellation).
   Cancelling is irreversible: do it only when asked.

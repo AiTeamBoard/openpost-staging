@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Op, type Transaction } from "sequelize";
 import { AccountModel } from "../models/Account.js";
 import { AgentTaskModel } from "../models/AgentTask.js";
@@ -10,7 +11,8 @@ import { bindingsOf, matchBindings, pinsOf, type ChunkBindings, type ChunkTarget
 import { VideoNoteModel } from "../models/VideoNote.js";
 import { formatTime, noteLine, toDTOs, type VideoNoteDTO } from "./video/notes.js";
 import { idOf, idOrNull } from "./workflow/dto.js";
-import { notFound, type Actor, type VariantDTO, type TaskDTO, type WorkflowService } from "./workflow/contracts.js";
+import { destination } from "./workflow/destinations.js";
+import { notFound, WorkflowError, type Actor, type VariantDTO, type TaskDTO, type WorkflowService } from "./workflow/contracts.js";
 import { formatFor } from "./formats.js";
 import { adaptInstructions, type Conversion, type Reframe } from "./adapt.js";
 
@@ -26,6 +28,7 @@ import { adaptInstructions, type Conversion, type Reframe } from "./adapt.js";
 
 export interface AdaptSource {
   variantId: string;
+  revisionId: string;
   name: string;
   language: string | null;
   status: string;
@@ -58,6 +61,10 @@ export interface AdaptPlanItem {
 }
 
 export interface AdaptPlan {
+  /** Opaque equality check for the source, route and the edits and chunk versions shown. */
+  version: string;
+  manual: boolean;
+  network: AccountModel["socialNetwork"];
   publicationId: string;
   accountId: string;
   accountName: string;
@@ -67,7 +74,7 @@ export interface AdaptPlan {
   items: AdaptPlanItem[];
 }
 
-const APPROVED = new Set(["approved", "scheduled", "published"]);
+const APPROVED = new Set(["approved", "publishing", "scheduled", "published"]);
 
 const VIVID: Record<string, string> = { comment: "замечание", text: "текст", image: "фото", audio: "аудио", chunk: "чанк" };
 
@@ -120,12 +127,13 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
   const publication = await PublicationModel.findByPk(input.publicationId, { transaction: t });
   if (!publication) throw notFound("Publication");
   const projectId = idOf(publication.projectId);
-  const rows = await PostVariantModel.findAll({ where: { publicationId: input.publicationId }, order: [["id", "ASC"]], transaction: t });
+  const rows = await PostVariantModel.findAll({ where: { publicationId: input.publicationId }, order: [["id", "ASC"]], transaction: t, lock: t?.LOCK.UPDATE });
   const accountIds = [...new Set([input.accountId, ...rows.map((r) => (r.accountId == null ? null : idOf(r.accountId))).filter((x): x is string => x != null)])];
-  const accounts = await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId }, attributes: ["id", "name", "language", "socialNetwork", "audienceId"], transaction: t });
+  const accounts = await AccountModel.findAll({ where: { id: { [Op.in]: accountIds }, projectId }, attributes: { exclude: ["credentials"] }, order: [["id", "ASC"]], transaction: t, lock: t?.LOCK.SHARE });
   const byAccount = new Map(accounts.map((a) => [idOf(a.id), a]));
   const target = byAccount.get(input.accountId);
   if (!target) throw notFound("Account");
+  if (!target.isActive) throw new WorkflowError("VALIDATION", "Площадка отключена. Выберите другую площадку.");
   const format = formatFor(target.socialNetwork, input.format);
   const language = target.language || null;
 
@@ -135,9 +143,19 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
   });
   const byVariant = new Map(variants.map((v) => [v.id, v]));
   const langOfAccount = new Map(accounts.map((a) => [idOf(a.id), a.language ?? null]));
-  const approvedIds = new Set(rows.filter((row) => row.approvedRevisionId != null).map((row) => idOf(row.id)));
-  const candidates = input.approvedOnly ? variants.filter((variant) => approvedIds.has(variant.id)) : variants;
+  const byId = new Map(rows.map(row => [row.id, row]));
+  if (input.sourceVariantId && !byId.has(input.sourceVariantId)) throw notFound("Source variant");
+  const candidates = variants.filter(v => {
+    const row = byId.get(v.id)!;
+    if (!v.accountId || !byAccount.get(v.accountId)?.isActive || !row.currentRevisionId) return false;
+    if (input.sourceVariantId && v.id !== input.sourceVariantId) return false;
+    if (APPROVED.has(v.status)) return row.approvedRevisionId === row.currentRevisionId;
+    return !input.approvedOnly;
+  });
   const source = pickSourceVariant(candidates, language, format, input.sourceVariantId ?? null);
+  if (!source && input.sourceVariantId) {
+    throw new WorkflowError("CONFLICT", "Выбранная основа больше недоступна. Проверьте вариант и его согласование.");
+  }
 
   const audiences = await AudienceModel.findAll({ where: { projectId }, attributes: ["id", "name"], transaction: t });
   const audienceNames = new Map(audiences.map((a) => [idOf(a.id), a.name]));
@@ -174,7 +192,7 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
     : [];
   const notes = (await toDTOs(noteRows, t)).filter((n) => byVariant.has(n.variantId) || n.audience.length);
 
-  const chunkRows = await ChunkModel.findAll({ where: { projectId }, transaction: t });
+  const chunkRows = await ChunkModel.findAll({ where: { projectId }, order: [["id", "ASC"]], transaction: t, lock: t?.LOCK.SHARE });
   const chunks = new Map(chunkRows.map((c) => [idOf(c.id), c]));
   const items: AdaptPlanItem[] = [];
   const seenChunk = new Set<string>();
@@ -251,16 +269,19 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
     });
   }
 
+  const base = source ? {
+    variantId: source.id, revisionId: byId.get(source.id)!.currentRevisionId!, name: source.name,
+    language: source.language, status: source.status, format: source.format, approved: APPROVED.has(source.status),
+  } : null;
+  const version = createHash("sha256").update(JSON.stringify({
+    publicationId: publication.id, destination: destination(target), format, base,
+    source: source?.accountId ? destination(byAccount.get(source.accountId)!) : null,
+    items: items.map(item => [item, item.chunkId ? chunks.get(item.chunkId)?.currentVersionId : null]),
+  })).digest("hex");
   return {
-    publicationId: input.publicationId,
-    accountId: input.accountId,
-    accountName: target.name,
-    format,
-    language,
-    source: source
-      ? { variantId: source.id, name: source.name, language: source.language, status: source.status, format: source.format, approved: APPROVED.has(source.status) }
-      : null,
-    items,
+    version, manual: target.publishMode === "human", network: target.socialNetwork,
+    publicationId: input.publicationId, accountId: input.accountId, accountName: target.name,
+    format, language, source: base, items,
   };
 }
 
@@ -297,6 +318,7 @@ export function carryBrief(plan: AdaptPlan, picked: AdaptPlanItem[]): string {
 }
 
 export interface AdaptRequest {
+  expectedPlanVersion?: string | null;
   publicationId: string;
   accountId: string;
   format?: string | null;
@@ -313,58 +335,41 @@ export interface AdaptRequest {
   assignedWorkerId?: string | null;
 }
 
-/**
- * Add the platform: a new draft variant from the base variant's signed-off version, and a revise task for the
- * agent — language / frame / the person's note, plus the carried-over edits and chunks the person left on.
- * Used by the app, the site and the MCP tool.
- */
-export async function adaptPublication(
-  workflow: WorkflowService,
-  actor: Actor,
-  req: AdaptRequest,
-): Promise<{ variant: VariantDTO; task: TaskDTO; plan: AdaptPlan; carried: string[] }> {
-  const publication = await workflow.getPublication(actor, req.publicationId);
-  const plan = await buildAdaptPlan({ publicationId: req.publicationId, accountId: req.accountId, format: req.format ?? null, sourceVariantId: req.sourceVariantId ?? null });
-  if (!plan.source) throw notFound("Source variant");
-  const row = await PostVariantModel.findByPk(plan.source.variantId, { attributes: ["id", "currentRevisionId", "approvedRevisionId"] });
-  const revisions = await workflow.listRevisions(actor, plan.source.variantId);
-  const wanted = idOrNull(row?.approvedRevisionId) ?? idOrNull(row?.currentRevisionId);
-  const revision = revisions.find((r) => r.id === wanted) ?? revisions[revisions.length - 1];
-  if (!revision) throw notFound("Source revision");
+export interface AdaptResult {
+  variant: VariantDTO;
+  task: TaskDTO;
+  plan: AdaptPlan;
+  carried: string[];
+}
 
+export function defaultAdaptationBrief(plan: AdaptPlan, label: string) {
+  if (!plan.source) throw notFound("Source variant");
+  const picked = selectedItems(plan);
+  const instructions = [
+    `Адаптируй согласованный вариант «${plan.source.name}» для площадки «${plan.accountName}», формат «${label}». Сохрани замысел и подготовь текст и медиа под требования формата.`,
+    plan.language && `Язык площадки: ${plan.language}.`,
+    carryBrief(plan, picked),
+  ].filter(Boolean).join("\n\n");
+  return { picked, instructions };
+}
+
+export function adaptationBrief(plan: AdaptPlan, req: AdaptRequest) {
+  if (!plan.source) throw notFound("Source variant");
+  const keys = new Set(plan.items.map(item => item.key));
+  if ([...(req.include ?? []), ...(req.exclude ?? [])].some(key => !keys.has(key))) {
+    throw new WorkflowError("CONFLICT", "Список правок или чанков изменился. Обновите предпросмотр.");
+  }
   const translate = req.translate ?? (!!plan.language && plan.language !== plan.source.language);
   if (translate && !plan.language) throw notFound("Language of the account");
   const picked = selectedItems(plan, req.include, req.exclude);
   const base = adaptInstructions(plan.source.name, translate ? plan.language : null, req.frame ?? null, req.note ?? null, req.convert ?? null);
   const carry = carryBrief(plan, picked);
-  if (!base && !carry) return Promise.reject(new Error("NOTHING_TO_ADAPT"));
+  if (!base && !carry) throw new Error("NOTHING_TO_ADAPT");
   const instructions = [base ?? `Основа — вариант «${plan.source.name}», его текст и медиа скопированы сюда.`, carry].filter(Boolean).join("\n\n");
 
-  const variant = await workflow.addVariant(
-    actor,
-    publication.id,
-    req.accountId,
-    { content: revision.content, title: revision.title, mediaIds: revision.mediaIds },
-    { submit: false, format: (req.format as never) ?? null },
-  );
-  const chunkPicked = picked.filter((i) => i.kind === "chunk" && i.chunkId);
-  try {
-    const task = await workflow.createTask(actor, {
-      projectId: publication.projectId,
-      type: "revise",
-      title: `Адаптация: ${publication.name} — ${plan.accountName}`,
-      instructions,
-      accountIds: [req.accountId],
-      publicationId: publication.id,
-      variantId: variant.id,
-      assignedWorkerId: req.assignedWorkerId ?? null,
-      chunkIds: chunkPicked.map((i) => i.chunkId!),
-      chunkNotes: Object.fromEntries(chunkPicked.filter((i) => i.note).map((i) => [i.chunkId!, i.note!])),
-      payload: { adaptFromVariantId: plan.source.variantId },
-    });
-    return { variant, task, plan, carried: picked.map((i) => i.key) };
-  } catch (error) {
-    await workflow.cancelVariant(actor, variant.id, "adaptation task could not be created");
-    throw error;
-  }
+  return { instructions, picked };
+}
+
+export function adaptPublication(workflow: WorkflowService, actor: Actor, req: AdaptRequest): Promise<AdaptResult> {
+  return workflow.adaptVariant(actor, req);
 }

@@ -9,10 +9,12 @@ import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
+import { adaptPublication, buildAdaptPlan, type AdaptRequest } from "../adaptPlan.js";
 import { accountAudienceInput, createAudience, updateAudience } from "../audiences.js";
 import { createLocalDiskStorage } from "../media/LocalDiskStorage.js";
 import { createMediaService } from "../media/MediaServiceImpl.js";
 import { createProjectAccess } from "./access.js";
+import { variantReadiness } from "../readiness.js";
 import { claimForSend, dueForSender } from "./sender.js";
 import type { AgentActor, UserActor } from "./contracts.js";
 import { createWorkflowService } from "./WorkflowServiceImpl.js";
@@ -54,6 +56,12 @@ async function fixture() {
     name: "Delivery", projectId, variants: [{ accountId: id, revision: { content: "Lunch" } }],
   })).variants[0];
   return { projectId, restaurants, tg, community, channel, other, vk, disabled, manual, user, agent, svc, generate, pending };
+}
+
+async function confirmTarget(id: string) {
+  const { targetReview } = await variantReadiness(id, { live: false });
+  expect(targetReview).not.toBeNull();
+  return { expectedTargetVersion: targetReview!.version };
 }
 
 describe("post preparation with explicit destinations", () => {
@@ -213,7 +221,8 @@ describe("post preparation with explicit destinations", () => {
       status: "changes_requested", currentRevisionId: v.currentRevisionId, needsHuman: true,
     });
     await expect(w.svc.addRevision(w.agent, v.id, { content: "Old language" }, { taskId: task.openTaskId! })).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
-    const revised = await w.svc.addRevision(w.user, v.id, { content: "Almuerzo" });
+    await expect(w.svc.addRevision(w.user, v.id, { content: "Old client" })).rejects.toMatchObject({ code: "CONFLICT" });
+    const revised = await w.svc.addRevision(w.user, v.id, { content: "Almuerzo" }, await confirmTarget(v.id));
     await w.svc.submitForReview(w.user, v.id);
     expect(await w.svc.approve(w.user, v.id, revised.id)).toMatchObject({ status: "approved", needsHuman: false });
   });
@@ -251,5 +260,131 @@ describe("post preparation with explicit destinations", () => {
     expect(await PostVariantModel.findByPk(v.id)).toMatchObject({ needsHuman: true, status: "failed" });
     expect(await dueForSender(now)).not.toContain(manual.id);
     expect(await w.svc.claimTask(w.agent)).toBeNull();
+  });
+
+  it("uses the exact preview, including the target audience, and creates no stray draft on error", async () => {
+    const w = await fixture();
+    const base = await w.pending(w.tg.id);
+    await w.svc.approve(w.user, base.id, base.currentRevisionId!);
+    const request = { publicationId: base.publicationId, accountId: w.vk.id, note: "Translate" };
+    const plan = await buildAdaptPlan(request);
+    const adapt = (extra: Partial<AdaptRequest> = {}) => adaptPublication(w.svc, w.user, { ...request, ...extra });
+    await expect(adapt({ assignedWorkerId: randomUUID() })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await PostVariantModel.count({ where: { publicationId: base.publicationId } })).toBe(1);
+    await w.vk.update({ audienceId: w.other.audienceId });
+    await expect(adapt({ expectedPlanVersion: plan.version })).rejects.toMatchObject({ code: "CONFLICT" });
+    await w.vk.update({ audienceId: w.tg.audienceId });
+    await w.svc.addRevision(w.user, base.id, { content: "A different menu" });
+    await expect(adapt({ expectedPlanVersion: plan.version })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await PostVariantModel.count({ where: { publicationId: base.publicationId } })).toBe(1);
+    expect(await AgentTaskModel.count({ where: { projectId: w.projectId, type: "revise" } })).toBe(0);
+  });
+
+  it("never substitutes a different post's source, an inactive channel or a manual destination", async () => {
+    const w = await fixture();
+    const base = await w.pending(w.tg.id);
+    const foreign = await w.pending(w.community.id);
+    await w.svc.approve(w.user, base.id, base.currentRevisionId!);
+    const request = { publicationId: base.publicationId, accountId: w.vk.id, note: "Shorten" };
+    await expect(adaptPublication(w.svc, w.user, { ...request, sourceVariantId: foreign.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(adaptPublication(w.svc, w.user, { ...request, accountId: w.manual.id })).rejects.toMatchObject({ code: "VALIDATION" });
+    await w.tg.update({ isActive: false });
+    await expect(adaptPublication(w.svc, w.user, request)).rejects.toThrow();
+    expect((await w.svc.getPublication(w.user, base.publicationId)).variants).toHaveLength(1);
+  });
+
+  it("pins the reviewed source and rejects withdrawn work before claim and after claim", async () => {
+    const w = await fixture();
+    for (const claimed of [false, true]) {
+      const base = await w.pending(w.tg.id);
+      await w.svc.approve(w.user, base.id, base.currentRevisionId!);
+      const req = { publicationId: base.publicationId, accountId: w.vk.id, note: "Adapt" };
+      const preview = await buildAdaptPlan(req);
+      const done = await adaptPublication(w.svc, w.user, { ...req, expectedPlanVersion: preview.version });
+      expect(done.task.payload).toMatchObject({ adaptFromVariantId: base.id, adaptFromRevisionId: base.currentRevisionId });
+      const claim = () => w.svc.claimTask(w.agent, { types: ["revise"] });
+      if (claimed) expect((await claim())?.task.id).toBe(done.task.id);
+      await w.svc.revokeApproval(w.user, base.id);
+      if (claimed) {
+        await expect(w.svc.addRevision(w.agent, done.variant.id, { content: "Obsolete" }, { taskId: done.task.id })).rejects.toThrow();
+      }
+      expect(await claim()).toBeNull();
+      expect(await AgentTaskModel.findByPk(done.task.id)).toMatchObject({ status: "cancelled" });
+      expect(await PostVariantModel.findByPk(done.variant.id)).toMatchObject({ content: "Lunch", status: "draft", needsHuman: true });
+    }
+  });
+
+  it("does not let a late adaptation overwrite the editor's revision", async () => {
+    const w = await fixture();
+    const base = await w.pending(w.tg.id);
+    const result = await adaptPublication(w.svc, w.user, {
+      publicationId: base.publicationId, accountId: w.vk.id, sourceVariantId: base.id, note: "Improve",
+    });
+    const job = await w.svc.claimTask(w.agent, { types: ["revise"] });
+    expect(job?.task.id).toBe(result.task.id);
+    const edit = await w.svc.addRevision(w.user, result.variant.id, { content: "Edited by a person" });
+    await expect(w.svc.addRevision(w.agent, result.variant.id, { content: "Late reply" }, { taskId: result.task.id })).rejects.toThrow();
+    await expect(w.svc.addRevision(w.agent, result.variant.id, { content: "Late reply without id" })).rejects.toThrow();
+    await expect(w.svc.submitForReview(w.agent, result.variant.id)).rejects.toThrow();
+    expect(await PostVariantModel.findByPk(result.variant.id)).toMatchObject({ currentRevisionId: edit.id });
+  });
+
+  it("does not deliver old tasks and approvals with no record of who they were for", async () => {
+    const w = await fixture();
+    const job = await w.generate(w.tg.id);
+    await AgentTaskModel.update({ payload: {} }, { where: { id: job.id } });
+    expect(await w.svc.claimTask(w.agent)).toBeNull();
+    expect(await AgentTaskModel.findByPk(job.id)).toMatchObject({ status: "cancelled" });
+    const v = await w.pending(w.vk.id);
+    const approved = await w.svc.approve(w.user, v.id, v.currentRevisionId!);
+    await PostVariantModel.update({ automationFlags: {} }, { where: { id: v.id } });
+    expect(await w.svc.claimTask(w.agent)).toBeNull();
+    expect(await AgentTaskModel.findByPk(approved.openTaskId!)).toMatchObject({ status: "cancelled" });
+    expect(await PostVariantModel.findByPk(v.id)).toMatchObject({ status: "pending_review", needsHuman: true });
+    await w.tg.update({ publishMode: "openpost" });
+    const local = await w.pending(w.tg.id);
+    await w.svc.approve(w.user, local.id, local.currentRevisionId!);
+    await PostVariantModel.update({ automationFlags: {} }, { where: { id: local.id } });
+    expect(await claimForSend(local.id, new Date(Date.now() + 1000))).toBeNull();
+    expect(await PostVariantModel.findByPk(local.id)).toMatchObject({ status: "pending_review", needsHuman: true });
+    const fresh = await w.svc.addRevision(w.user, local.id, { content: "Checked again" }, await confirmTarget(local.id));
+    expect((await w.svc.approve(w.user, local.id, fresh.id)).status).toBe("scheduled");
+  });
+
+  it("keeps external schedules with their original sender even when a legacy account is now local", async () => {
+    const w = await fixture();
+    const v = await w.pending(w.tg.id);
+    await w.svc.approve(w.user, v.id, v.currentRevisionId!);
+    const publish = await w.svc.claimTask(w.agent, { types: ["publish"] });
+    const scheduledFor = new Date(Date.now() + 10000);
+    await w.svc.markScheduled(w.agent, v.id, { scheduledFor, externalUrl: "https://example.org/1" }, { taskId: publish!.task.id });
+    await PostVariantModel.update({ automationFlags: {} }, { where: { id: v.id } });
+    await w.tg.update({ publishMode: "openpost" });
+    expect(await claimForSend(v.id, scheduledFor)).toBeNull();
+    expect(await PostVariantModel.findByPk(v.id)).toMatchObject({ status: "scheduled" });
+    await expect(w.svc.setVariantSchedule(w.user, v.id, new Date())).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
+    await w.svc.revokeApproval(w.user, v.id);
+    const removal = await w.svc.claimTask(w.agent, { types: ["unschedule"] });
+    expect(removal?.task.payload).toMatchObject({ confirmRemoval: true, externalUrl: "https://example.org/1" });
+    const checked = await w.svc.addRevision(w.user, v.id, { content: "Checked for the new account" }, await confirmTarget(v.id));
+    await expect(w.svc.approve(w.user, v.id, checked.id)).rejects.toMatchObject({ code: "CONFLICT" });
+    await w.svc.completeTask(w.agent, removal!.task.id, { removed: true });
+    expect((await w.svc.approve(w.user, v.id, checked.id)).status).toBe("scheduled");
+  });
+
+  it("refuses a changed source after claim and a superseded result at submit", async () => {
+    const w = await fixture();
+    const base = await w.pending(w.tg.id);
+    const request = { publicationId: base.publicationId, accountId: w.vk.id, note: "Shorten" };
+    const job = await adaptPublication(w.svc, w.user, request);
+    const opts = { taskId: job.task.id };
+    await w.svc.claimTask(w.agent);
+    await w.svc.addRevision(w.agent, job.variant.id, { content: "New text" }, opts);
+    await w.tg.update({ audienceId: w.other.audienceId });
+    await expect(w.svc.getTask(w.agent, job.task.id)).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(w.svc.submitForReview(w.agent, job.variant.id, opts)).rejects.toMatchObject({ code: "CONFLICT" });
+    await w.svc.addRevision(w.user, base.id, { content: "New source" }, await confirmTarget(base.id));
+    expect(await AgentTaskModel.findByPk(job.task.id)).toMatchObject({ status: "cancelled" });
+    expect(await PostVariantModel.findByPk(job.variant.id)).toMatchObject({ content: "New text", status: "draft", needsHuman: true });
   });
 });

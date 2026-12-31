@@ -1,28 +1,15 @@
 import { Op, type Transaction } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
-import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { WorkflowError, notFound } from "./contracts.js";
-import { destination } from "./destinations.js";
+import { destination, queuedExternally } from "./destinations.js";
 import { jsonArray, jsonObject } from "./dto.js";
 import { journal, logStatus, move, returnGeneratingVariant, runTx, sendMarkerOf } from "./WorkflowServiceImpl.js";
 
 const system = { type: "system" } as const;
 const changed = "Изменился адресат. Проверьте аккаунт, текст и чанки, сохраните новую версию и согласуйте её.";
 const disabled = "Площадка отключена. Перед отправкой подключите её и согласуйте вариант заново.";
-
-/** For an older approval, trust the recorded scheduling event, not the current account mode. */
-async function queuedExternally(t: Transaction, variant: PostVariantModel) {
-  if (variant.status !== "scheduled") return false;
-  const snapshot = jsonObject(jsonObject(variant.automationFlags).reviewTarget);
-  if (snapshot.publishMode) return snapshot.publishMode !== "openpost";
-  const last = await ReviewEventModel.findOne({
-    where: { variantId: variant.id, action: "scheduled" }, attributes: ["data"],
-    order: [["createdAt", "DESC"], ["id", "DESC"]], transaction: t,
-  });
-  return jsonObject(last?.data).sender !== "openpost";
-}
 
 /** Stop queued work now, even if the old settings are restored before the next worker poll. */
 async function stopWork(t: Transaction, projectId: string, accountIds: string[], reason: string) {
@@ -50,6 +37,9 @@ async function stopWork(t: Transaction, projectId: string, accountIds: string[],
     await task.update({ status: "cancelled", finishedAt: new Date(), lockedUntil: null, lastError: reason }, { transaction: t });
     await logStatus(t, task, system, "cancelled", reason);
     await returnGeneratingVariant(t, task, reason, true);
+    if (task.variantId && !byId.has(task.variantId) && payload.adaptFromVariantId) {
+      await PostVariantModel.update({ needsHuman: true, errorReason: reason }, { where: { id: task.variantId }, transaction: t });
+    }
   }
   for (const variant of variants) {
     const external = await queuedExternally(t, variant);

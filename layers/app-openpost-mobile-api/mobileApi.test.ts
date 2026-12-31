@@ -134,7 +134,7 @@ describe.skipIf(!ENABLED)("mobile API (/api/mobile)", () => {
     const res = await api("GET", "/about");
     expect(res.status).toBe(200);
     expect(res.headers.get("x-mobile-protocol")).toBe("1");
-    expect(res.body.result).toMatchObject({ name: "OpenPost", protocolVersion: 1, captcha: true, graphql: "/graphql", live: "/graphql/live" });
+    expect(res.body.result).toMatchObject({ name: "OpenPost", protocolVersion: 1, postWorkflow: 1, captcha: true, graphql: "/graphql", live: "/graphql/live" });
     expect(typeof res.body.result.version).toBe("string");
     // Additive field: the assistant is off on this server.
     expect(res.body.result.assistant).toBe(false);

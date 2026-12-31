@@ -211,7 +211,7 @@ export const contentQueries: Record<string, Resolver> = {
   adaptPlan: authed(async (actor, args) => {
     const publicationId = id(args.publicationId, "publicationId");
     await wf().getPublication(actor, publicationId);
-    return buildAdaptPlan({ publicationId, accountId: id(args.accountId, "accountId"), format: formatArg(args.format) ?? null, sourceVariantId: idOrNull(args.variantId) });
+    return buildAdaptPlan({ publicationId, accountId: id(args.accountId, "accountId"), format: formatArg(args.format) ?? null, sourceVariantId: optId(args.variantId, "variantId") });
   }),
 
   publications: authed(async (actor, args) => {
@@ -508,7 +508,8 @@ export const contentMutations: Record<string, Resolver> = {
     if (args.approve === true && !expectedRevisionId) {
       throw invalid("Для сохранения с утверждением нужна проверенная версия. Обновите редактор или сохраните и утвердите отдельно.", { field: "expectedRevisionId" });
     }
-    const revision = await wf().addRevision(actor, variantId, revisionInput(args), { expectedRevisionId, approve: args.approve === true });
+    const expectedTargetVersion = str(args.expectedTargetVersion, "expectedTargetVersion", { nullable: true, max: 128 });
+    const revision = await wf().addRevision(actor, variantId, revisionInput(args), { expectedRevisionId, expectedTargetVersion, approve: args.approve === true });
     let variant: VariantDTO;
     if (args.approve === true) {
       // «Сохранить и утвердить»: a draft / changes_requested variant goes through pending_review first.
@@ -568,7 +569,8 @@ export const contentMutations: Record<string, Resolver> = {
         publicationId: id(args.publicationId, "publicationId"),
         accountId: id(args.accountId, "accountId"),
         format: formatArg(args.format) ?? null,
-        sourceVariantId: idOrNull(args.variantId),
+        sourceVariantId: optId(args.variantId, "variantId"),
+        expectedPlanVersion: str(args.expectedPlanVersion, "expectedPlanVersion", { nullable: true, max: 128 }),
         translate: typeof args.translate === "boolean" ? args.translate : null,
         frame: frame as Reframe | null,
         convert: convert as Conversion | null,

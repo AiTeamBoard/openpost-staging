@@ -209,6 +209,8 @@ export function createMobileApiRouter(deps: MobileRouterDeps = {}): Router {
       captcha: captchaEnabled(),
       graphql: "/graphql",
       live: "/graphql/live",
+      // Per-server capability. The GraphQL mutations still enforce project access and revision checks.
+      postWorkflow: 1,
       // Additive (protocol stays 1): the server has the assistant on. Whether this person may use it is the
       // session's answer (403), since rights are adminizer's groups.
       assistant: assistantAvailable(deps.adminizer?.()),

@@ -618,16 +618,22 @@ describe("review", () => {
 
     // «+ Площадка»: the plan is read-only; adaptVariant makes the variant and the agent's task.
     const x = await AccountModel.create({ projectId: w.projectId, name: "X en", socialNetwork: "twitter", category: "social", credentials: {}, language: "en" });
-    const plan = await ok(w.userId, `query($p: ID!, $a: ID!) { adaptPlan(publicationId: $p, accountId: $a) { language source { name approved } items { key include } } }`, {
+    const plan = await ok(w.userId, `query($p: ID!, $a: ID!) { adaptPlan(publicationId: $p, accountId: $a) { version manual language source { variantId revisionId name approved } items { key include } } }`, {
       p: created.createPublication.id,
       a: String(x.id),
     });
     expect(plan.adaptPlan.language).toBe("en");
     expect(plan.adaptPlan.source.approved).toBe(true);
-    const adapted = await ok(w.userId, `mutation($p: ID!, $a: ID!) { adaptVariant(publicationId: $p, accountId: $a, translate: true) { taskId variant { status account { name } } } }`, {
-      p: created.createPublication.id,
-      a: String(x.id),
-    });
+    expect(plan.adaptPlan.source.revisionId).toBeTruthy();
+    expect(plan.adaptPlan.manual).toBe(false);
+    const adapt = `mutation($p: ID!, $a: ID!, $v: ID!, $version: String!) {
+      adaptVariant(publicationId: $p, accountId: $a, variantId: $v, expectedPlanVersion: $version, translate: true) {
+        taskId variant { status account { name } }
+      }
+    }`;
+    const args = { p: created.createPublication.id, a: String(x.id), v: plan.adaptPlan.source.variantId };
+    expect(await errCode(w.userId, adapt, { ...args, version: "stale" })).toBe("CONFLICT");
+    const adapted = await ok(w.userId, adapt, { ...args, version: plan.adaptPlan.version });
     expect(adapted.adaptVariant.variant).toEqual({ status: "draft", account: { name: "X en" } });
     expect(adapted.adaptVariant.taskId).toBeTruthy();
 
@@ -938,6 +944,39 @@ describe("v3: publish modes, OpenPost's Telegram sender, scheduled variants", ()
 });
 
 describe("variant formats (post / short / story…) and readiness", () => {
+  it("requires a fresh review when the address changes again while the editor is open", async () => {
+    const w = await world();
+    const pub = await ok(w.userId, `mutation($p: ID!, $a: ID!) {
+      createPublication(input: { projectId: $p, name: "Post", submit: true, variants: [{ accountId: $a, content: "Hello" }] }) {
+        variants { id currentRevisionId }
+      }
+    }`, { p: w.projectId, a: w.tgId });
+    const [v] = pub.createPublication.variants;
+    const vars = { v: v.id, r: v.currentRevisionId };
+    const readiness = async () => (await ok(w.userId, `query($v: ID!) {
+      publishReadiness(variantId: $v) { ok targetReview { version label } }
+    }`, { v: v.id })).publishReadiness;
+    const save = `mutation($v: ID!, $r: ID!, $target: String) {
+      saveVariantRevision(variantId: $v, expectedRevisionId: $r, expectedTargetVersion: $target, content: "Hello") {
+        revision { number } variant { status }
+      }
+    }`;
+    expect((await readiness()).targetReview).toBeNull();
+    await AccountModel.update({ url: "https://example.org/first" }, { where: { id: w.tgId } });
+    const first = await readiness();
+    expect(first.ok).toBe(false);
+    expect(first.targetReview.label).toContain("example.org/first");
+    expect(await errCode(w.userId, save, vars)).toBe("CONFLICT");
+    expect(await errCode(w.userId, save, { ...vars, target: null })).toBe("CONFLICT");
+    await AccountModel.update({ url: "https://example.org/second" }, { where: { id: w.tgId } });
+    expect(await errCode(w.userId, save, { ...vars, target: first.targetReview.version })).toBe("CONFLICT");
+    const target = (await readiness()).targetReview.version;
+    expect((await ok(w.userId, save, { ...vars, target })).saveVariantRevision).toEqual({
+      revision: { number: 2 }, variant: { status: "pending_review" },
+    });
+    expect((await readiness()).targetReview).toBeNull();
+  });
+
   it("format on create (default per network), change before approval, readiness for agent mode", async () => {
     const w = await world();
     const yt = String((await AccountModel.create({ projectId: w.projectId, name: "YT", socialNetwork: "youtube", category: "social" } as never)).id);
@@ -1057,6 +1096,12 @@ describe("formats of a post type", () => {
     await ok(w.userId, `mutation($id: ID!, $r: ID!) { approveVariant(variantId: $id, expectedRevisionId: $r) { id } }`, {
       id: prototype.id, r: prototype.currentRevisionId,
     });
+    const tg = (await AccountModel.findByPk(w.tgId))!;
+    const before = tg.url;
+    await tg.update({ url: "https://example.org/new-target" });
+    expect(await errCode(w.userId, fill, { id })).toBe("CONFLICT");
+    expect((await svc.getPublication(w.agent, id)).variants).toHaveLength(2);
+    await tg.update({ url: before });
     const results = await Promise.all([ok(w.userId, fill, { id }), ok(w.userId, fill, { id })]);
     expect(results.map((result) => result.fillPublicationFormats).sort()).toEqual([0, 3]);
 

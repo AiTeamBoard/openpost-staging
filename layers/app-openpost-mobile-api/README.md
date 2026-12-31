@@ -40,7 +40,7 @@
 
 | Маршрут | Токен | Что делает |
 |---|---|---|
-| `GET /about` | нет | `{name, product: "openpost", version, protocolVersion, url, captcha, graphql, live, assistant, push}` — `assistant`: на сервере включён ассистент, `push`: у сервера есть ключ FCM (аддитивные поля, версия протокола прежняя) |
+| `GET /about` | нет | `{name, product: "openpost", version, protocolVersion, url, captcha, graphql, live, assistant, push, postWorkflow}` — `assistant`: на сервере включён ассистент, `push`: у сервера есть ключ FCM (аддитивные поля, версия протокола прежняя) |
 | `GET /auth/challenge` | нет | `{task: number[] \| null}` — PoW-капча adminizer (`crypto-puzzle`); `null`, если выключена |
 | `POST /auth/login` | нет | `{login, password, captchaSolution?, device}` → ответ входа |
 | `POST /auth/pair` | нет | `{code, device}` → ответ входа (код из QR или введённый руками) |
@@ -74,6 +74,14 @@
 
 `GET /me`: `rights = {approve: true, allProjects, administrator}` (администратор видит все проекты сервера),
 `device = {id, name, platform, appVersion, connectedVia: "password" | "pairing", connectedAt, lastSeenAt}`.
+
+### Согласование и адаптация
+
+Проверяйте `GET /api/mobile/about` отдельно для каждого сервера. При `postWorkflow >= 1` доступны проверка адресата в `publishReadiness.targetReview`, сохранение с `expectedRevisionId` и `expectedTargetVersion`, а также адаптация по версии предпросмотра. Версия протокола остаётся равной 1. Признак не даёт дополнительных прав на проект.
+
+Перед утверждением сверьте текущий вариант, его формат, адресата, время и открытые замечания. Если сервер вернул `targetReview`, покажите `label` редактору. После явного подтверждения сохраните правку с `expectedTargetVersion` из `targetReview.version`. Согласование новой версии выполняется отдельно.
+
+Для адаптации верните в `adaptVariant` те же публикацию, аккаунт и формат, `variantId` из `adaptPlan.source.variantId` и `expectedPlanVersion` из `adaptPlan.version`. При конфликте перечитайте данные. Отсутствие признака на старом сервере или ошибка чтения не разрешают повторить запись без проверок.
 
 ## Токен устройства
 

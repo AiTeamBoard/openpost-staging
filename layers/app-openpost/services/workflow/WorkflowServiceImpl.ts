@@ -1,6 +1,6 @@
 import { isId } from "../../models/ids.js";
 import { Op, literal, type Transaction, type WhereOptions } from "sequelize";
-import { buildAdaptPlan, carryBrief, selectedItems } from "../adaptPlan.js";
+import { adaptationBrief, buildAdaptPlan, defaultAdaptationBrief, type AdaptRequest } from "../adaptPlan.js";
 import { findPostType, postFormatPlan, type PostFormatPlan } from "../postTypes.js";
 import { PostTypeModel } from "../../models/PostType.js";
 import { AccountModel } from "../../models/Account.js";
@@ -33,7 +33,11 @@ import {
 import { normalizePublishMode, type VariantFormat } from "../../models/enums.js";
 import { formatFor, formatLabel, formatsOf, normalizeFormat, safeFieldsOf, variantFormatsOf } from "../formats.js";
 import { variantReadiness } from "../readiness.js";
-import { activeAccounts, checkLoadedAccounts, checkReviewTarget, checkSavedAccounts, checkTaskDestinations, checkTaskVariant, destination, reviewTarget } from "./destinations.js";
+import {
+  activeAccounts, checkAdaptation, checkLoadedAccounts, checkReviewTarget, checkSavedAccounts,
+  checkTaskDestinations, checkTaskVariant, destination, needsTargetReview, queuedExternally,
+  reviewTarget, reviewTargetVersion,
+} from "./destinations.js";
 import { createProjectAccess } from "./access.js";
 import { normalizeRevisionVideo } from "../video/revisionVideo.js";
 import { notesOfVariant, openNotesBrief, visibleWhere } from "../video/notes.js";
@@ -469,7 +473,8 @@ export async function returnGeneratingVariant(t: Transaction, task: AgentTaskMod
   const variant = await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
   if (!variant || variant.status !== "generating") return;
   const entered = await ReviewEventModel.findOne({
-    where: { variantId: variant.id, toStatus: "generating" },
+    // Intermediate saves are generating → generating. Only an actual transition tells us where to return.
+    where: { variantId: variant.id, toStatus: "generating", fromStatus: { [Op.ne]: "generating" } },
     order: [["id", "DESC"]],
     transaction: t,
   });
@@ -582,12 +587,12 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     if (actor.type === "agent" && (actor.ownerId == null || numOrNull(worker.ownerId) !== actor.ownerId)) throw notFound("Worker");
   }
 
-  function normalizeRevision(input: RevisionInput): Required<Pick<RevisionInput, "content" | "mediaIds">> & RevisionInput {
+  function normalizeRevision(input: RevisionInput, allowEmpty = false): Required<Pick<RevisionInput, "content" | "mediaIds">> & RevisionInput {
     if (!input || typeof input !== "object") throw validation("revision is required");
     if (typeof input.content !== "string") throw validation("content is required", { field: "content" });
     const mediaIds = Array.isArray(input.mediaIds) ? input.mediaIds.map(String) : [];
     if (mediaIds.some((id) => !isId(id))) throw validation("mediaIds must be ids (uuid)");
-    if (input.content.trim() === "" && mediaIds.length === 0) throw validation("content or media is required", { field: "content" });
+    if (!allowEmpty && input.content.trim() === "" && mediaIds.length === 0) throw validation("content or media is required", { field: "content" });
     return { ...input, mediaIds, video: normalizeRevisionVideo(input.video), exec: execInput(input.exec) };
   }
 
@@ -687,7 +692,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         await checkReviewTarget(t, fields.projectId, variant);
       }
       const later = prototypeOf(payload)?.restAccountIds ?? [];
-      const accounts = await activeAccounts(t, fields.projectId, [...accountIds, ...later]);
+      const planned = Object.keys(jsonObject(jsonObject(payload.formatPlan).formats));
+      const accounts = await activeAccounts(t, fields.projectId, [...accountIds, ...later, ...planned]);
       payload.destinations = Object.fromEntries(accounts.map(a => [a.id, destination(a)]));
     }
     const explicitChunkIds = jsonArray(payload.chunkIds);
@@ -910,12 +916,26 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     await checkReviewTarget(t, task.projectId, source);
   }
 
-  /** Revoking the prototype's approval takes back the next tasks no agent has taken yet. */
-  async function holdPrototype(t: Transaction, actor: Actor, variant: PostVariantModel, publication: PublicationModel) {
-    const { next } = await prototypeTasks(idOf(publication.id), t);
-    for (const task of next) {
-      if (task.status !== "pending" || idOrNull(jsonObject(task.payload).prototypeVariantId) !== idOf(variant.id)) continue;
-      await finishTask(t, actor, task, { status: "cancelled", finishedAt: clock() }, { manage: true });
+  /** Withdraw queued and claimed work that depends on the old source, keeping any draft for the editor. */
+  async function cancelDependentWork(t: Transaction, actor: Actor, variant: PostVariantModel, editedTarget = false) {
+    const tasks = await AgentTaskModel.findAll({
+      where: { publicationId: variant.publicationId, type: { [Op.in]: GENERATION_TASKS }, status: { [Op.in]: OPEN_TASK } },
+      order: [["id", "ASC"]], transaction: t, lock: t.LOCK.UPDATE,
+    });
+    for (const task of tasks) {
+      const p = jsonObject(task.payload);
+      const target = editedTarget && task.variantId === variant.id && !!p.adaptFromVariantId;
+      if (!target && p.prototypeVariantId !== variant.id && p.adaptFromVariantId !== variant.id) continue;
+      const reason = target
+        ? "Черновик изменился после заказа адаптации."
+        : "Основа изменилась или её согласование отозвано. Проверьте материал заново.";
+      await finishTask(t, actor, task, {
+        status: "cancelled", finishedAt: clock(), lockedUntil: null, lastError: reason,
+      }, { manage: true });
+      if (!task.variantId) continue;
+      await returnGeneratingVariant(t, task, reason, true);
+      if (target) await variant.reload({ transaction: t });
+      else await PostVariantModel.update({ needsHuman: true, errorReason: reason }, { where: { id: task.variantId }, transaction: t });
     }
   }
 
@@ -1026,11 +1046,15 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
   async function checkImplicitAssignment(t: Transaction, actor: Actor, variant: PostVariantModel) {
     if (actor.type !== "agent") return;
     const tasks = await openTasksOf(t, variant.id, GENERATION_TASKS);
+    if (!tasks.length && jsonObject(variant.automationFlags).requiresAssignment) {
+      throw new WorkflowError("CONFLICT", "Адаптация завершена или отменена. Для новой правки нужно действующее задание.");
+    }
     if (!tasks.length) return;
     if (tasks.length !== 1) throw validation("У варианта несколько заданий. Укажите taskId.");
     const task = await loadTask(actor, tasks[0].id, t);
     assertHolder(actor, task);
     await checkTaskVariant(t, task, variant);
+    return task;
   }
 
   async function checkMaterial(t: Transaction, variant: PostVariantModel) {
@@ -1204,11 +1228,11 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     originalTarget: unknown = jsonObject(variant.automationFlags).reviewTarget,
   ) {
     if (variant.status !== "scheduled") return { unscheduleTaskId: null as string | null, cancelledTaskIds: [] as string[] };
-    const mode = await publishModeOf(idOrNull(variant.accountId), t);
-    if (mode === "openpost") assertNotSending(variant);
+    const external = await queuedExternally(t, variant, originalTarget);
+    assertNotSending(variant);
     const cancelledTaskIds = await cancelOpenTasks(t, idOf(variant.id), reason, ["verify", "publish"]);
     let unscheduleTaskId: string | null = null;
-    if (mode === "agent") {
+    if (external) {
       const payload = {
         platformScheduledAt: iso(variant.platformScheduledAt),
         externalUrl: variant.externalUrl ?? null,
@@ -1224,6 +1248,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         instructions:
           `Снимите отложенный пост с площадки: он был запланирован на ${payload.platformScheduledAt ?? "—"}` +
           `${payload.externalUrl ? ` (${payload.externalUrl})` : ""}. Причина: ${reason}. ` +
+          (originalTarget ? "" : "Исходный адрес не сохранён. Сверьте ссылку и историю с редактором до снятия. ") +
           "Проверьте исходную площадку и удалите пост из очереди. Только после проверки подтвердите снятие " +
           "через openpost.tasks.complete с result.removed=true. Если пост уже вышел, сообщите об этом через openpost.tasks.fail.",
         publicationId: idOf(publication.id),
@@ -1331,12 +1356,20 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       : [];
     if (actor.type === "agent" && (task.type === "generate" || task.type === "revise" || task.type === "publish")) {
       checkLoadedAccounts(task, accounts, accountIds);
+      if (variant && payload.adaptFromVariantId && OPEN_TASK.includes(task.status)) {
+        const target = variant;
+        await runTx(t => checkAdaptation(t, task, target));
+      }
     }
     // Verify/remove on the platform that actually received the post, even after an account edit.
     if (task.type === "unschedule" || task.type === "verify") {
       const original = jsonObject(payload.originalTarget);
       for (const account of accounts) {
-        if (original.accountId !== account.id || original.projectId !== project.id) continue;
+        if (original.accountId !== account.id || original.projectId !== project.id) {
+          // Legacy jobs may have an external link but no saved route. Do not suggest today's URL.
+          account.url = null;
+          continue;
+        }
         account.url = typeof original.url === "string" ? original.url : null;
         account.socialNetwork = original.network as AccountModel["socialNetwork"];
         account.language = typeof original.language === "string" ? original.language : null;
@@ -1444,9 +1477,9 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     publication: PublicationModel,
     accountId: string,
     revisionInput: RevisionInput,
-    opts: { scheduledAt?: Date | null; submit: boolean; taskId?: string | null; format?: VariantFormat | null },
+    opts: { scheduledAt?: Date | null; submit: boolean; taskId?: string | null; format?: VariantFormat | null; requiresAssignment?: boolean },
   ): Promise<PostVariantModel> {
-    const rev = normalizeRevision(revisionInput);
+    const rev = normalizeRevision(revisionInput, !opts.submit && actor.type === "user");
     const f = actorFields(actor);
     const [account] = await activeAccounts(t, publication.projectId, [accountId]);
     const format = formatFor(account.socialNetwork, opts.format);
@@ -1481,7 +1514,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       { transaction: t },
     );
     variant.currentRevisionId = idOf(revision.id);
-    variant.automationFlags = { reviewTarget: reviewTarget(account, variant) };
+    variant.automationFlags = { reviewTarget: reviewTarget(account, variant), ...(opts.requiresAssignment ? { requiresAssignment: true } : {}) };
     await variant.save({ transaction: t });
     await journal(t, {
       variantId: idOf(variant.id),
@@ -1494,6 +1527,64 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     });
     if (opts.submit) await move(t, variant, "pending_review", actor, "submitted", { taskId: opts.taskId });
     return variant;
+  }
+
+  /** Create both rows under the publication lock. A failed handoff must not leave a half-created draft. */
+  async function prepareAdaptation(
+    t: Transaction, actor: Actor, publication: PublicationModel, request: AdaptRequest, fill = false,
+  ) {
+    const { projectId } = publication;
+    const { accountId, assignedWorkerId } = request;
+    const plan = await buildAdaptPlan({ ...request, approvedOnly: fill || actor.type === "agent" }, t);
+    if (request.expectedPlanVersion != null && plan.version !== request.expectedPlanVersion) {
+      throw new WorkflowError("CONFLICT", "Основа, адресат или правки изменились. Обновите предпросмотр и проверьте выбор.");
+    }
+    if (plan.manual && !fill) throw validation("Эту площадку ведёт человек. Добавьте черновик без задания агенту.");
+    if (!plan.source) throw new WorkflowError("CONFLICT", "Нет доступной основы для адаптации.");
+    const source = await PostVariantModel.findOne({
+      where: { id: plan.source.variantId, publicationId: publication.id }, transaction: t, lock: t.LOCK.UPDATE,
+    });
+    if (!source || source.currentRevisionId !== plan.source.revisionId) throw new WorkflowError("CONFLICT", "Основа изменилась.");
+    await checkReviewTarget(t, projectId, source);
+    const revision = await VariantRevisionModel.findOne({
+      where: { id: plan.source.revisionId, variantId: source.id }, transaction: t,
+    });
+    if (!revision) throw notFound("Source revision");
+    const format = plan.format as VariantFormat;
+    if (assignedWorkerId) await assertAssignable(actor, assignedWorkerId, t);
+    const continuation = await assertAgentMayAdd(actor, publication.id, accountId, t);
+    chosenFormat(actor, continuation?.payload, accountId, format);
+    await assertUnusedFormat(t, publication.id, accountId, format);
+    const mediaIds = jsonArray(revision.mediaIds);
+    if (!plan.manual) await assertMedia(projectId, mediaIds, t);
+    const variant = await createVariantWithRevision(t, actor, publication, accountId, {
+      content: plan.manual ? "" : revision.content,
+      title: plan.manual ? null : revision.title,
+      mediaIds: plan.manual ? [] : mediaIds,
+    }, { submit: false, format, requiresAssignment: !plan.manual });
+    if (plan.manual) return { variant, task: null, plan, carried: [] };
+
+    const label = formatLabel(plan.network, format);
+    const { picked, instructions } = fill ? defaultAdaptationBrief(plan, label) : adaptationBrief(plan, request);
+    const chunks = picked.filter(item => item.chunkId);
+    const task = await insertTask(t, actor, {
+      projectId, type: "revise", publicationId: publication.id, variantId: variant.id, accountIds: [accountId],
+      title: `Адаптация: ${publication.name} — ${plan.accountName} · ${label}`,
+      instructions, assignedWorkerId,
+      payload: {
+        adaptFromVariantId: source.id,
+        adaptFromRevisionId: revision.id,
+        adaptFromApproved: plan.source.approved,
+        adaptTargetRevisionId: variant.currentRevisionId,
+        adaptPlanVersion: plan.version,
+        chunkIds: chunks.map(item => item.chunkId),
+        chunkNotes: Object.fromEntries(chunks.filter(item => item.note).map(item => [item.chunkId!, item.note])),
+      },
+    });
+    if (pinsOf(jsonObject(task.payload).chunks).length !== chunks.length) {
+      throw new WorkflowError("CONFLICT", "Не удалось закрепить выбранные чанки. Обновите предпросмотр.");
+    }
+    return { variant, task, plan, carried: picked.map(item => item.key) };
   }
 
   // -- the service ---------------------------------------------------------------------------
@@ -1533,6 +1624,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.formats) payload.formats = input.formats;
       delete payload.confirmRemoval;
       delete payload.originalTarget;
+      for (const key of ["adaptFromVariantId", "adaptFromRevisionId", "adaptFromApproved", "adaptTargetRevisionId", "adaptResultRevisionId", "adaptPlanVersion"]) delete payload[key];
       delete payload.prototype; // only prototypeAccountId sets it
       delete payload.selection; // only the validated input sets it
       if (input.selection) {
@@ -2161,6 +2253,23 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       return { ...(await publicationDTO(publication)), prototype: found?.state ?? null, formatPlan };
     },
 
+    async adaptVariant(actor, request) {
+      const row = await PublicationModel.findByPk(request.publicationId, { attributes: ["projectId"] });
+      if (!row) throw notFound("Publication");
+      const { projectId } = row;
+      await assertProject(actor, projectId);
+      const result = await runTx(async t => {
+        const publication = await PublicationModel.findOne({
+          where: { id: request.publicationId, projectId }, transaction: t, lock: t.LOCK.UPDATE,
+        });
+        if (!publication) throw notFound("Publication");
+        const prepared = await prepareAdaptation(t, actor, publication, request);
+        if (!prepared.task) throw validation("Для этой площадки задание агенту недоступно.");
+        return { ...prepared, task: toTaskDTO(prepared.task) };
+      });
+      return { ...result, variant: await variantDTO(result.variant) };
+    },
+
     async fillPublicationFormats(actor, publicationId) {
       assertHuman(actor);
       const publication = await PublicationModel.findByPk(publicationId);
@@ -2174,43 +2283,13 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         if (!plan) throw validation("This publication has no post type");
         if (!plan.canFill) throw new WorkflowError("CONFLICT", "Approve a variant before filling the remaining formats");
 
-        for (const target of plan.missing) {
-          const account = plan.byId.get(target.accountId)!;
-          const human = normalizePublishMode(account.publishMode) === "human";
-          const adaptation = await buildAdaptPlan({ publicationId, ...target, approvedOnly: true }, t);
-          if (!adaptation.source) throw new WorkflowError("CONFLICT", "No approved source variant");
-          const source = await PostVariantModel.findByPk(adaptation.source.variantId, { transaction: t, lock: t.LOCK.UPDATE });
-          const revision = source?.approvedRevisionId && await VariantRevisionModel.findByPk(source.approvedRevisionId, { transaction: t });
-          if (!source || !revision || ["cancelled", "rejected"].includes(source.status)) throw new WorkflowError("CONFLICT", "The source approval has changed");
-
-          const variant = await createVariantWithRevision(t, actor, row, target.accountId, {
-            content: human ? "" : revision.content,
-            title: human ? null : revision.title,
-            mediaIds: human ? [] : jsonArray(revision.mediaIds).map(String),
-          }, { submit: false, format: target.format });
-          if (human) continue;
-
-          const picked = selectedItems(adaptation);
-          const chunks = picked.filter((item) => item.chunkId != null);
-          const label = formatLabel(account.socialNetwork, target.format);
-          const instructions = [
-            `Адаптируй согласованный вариант «${adaptation.source.name}» для площадки «${account.name}», формат «${label}». Сохрани замысел и подготовь текст и медиа под требования формата.`,
-            adaptation.language && `Язык площадки: ${adaptation.language}.`,
-            carryBrief(adaptation, picked),
-          ].filter(Boolean).join("\n\n");
-          await insertTask(t, actor, {
-            projectId, type: "revise", publicationId, variantId: idOf(variant.id), accountIds: [target.accountId],
-            title: `Адаптация: ${row.name} — ${account.name} · ${label}`,
-            instructions,
-            payload: {
-              adaptFromVariantId: adaptation.source.variantId,
-              adaptFromRevisionId: idOf(revision.id),
-              variantFormats: { [target.accountId]: target.format },
-              chunkIds: chunks.map((item) => item.chunkId),
-              chunkNotes: Object.fromEntries(chunks.filter((item) => item.note).map((item) => [item.chunkId!, item.note])),
-            },
-          });
+        // Check deferred destinations against the original run, not only today's account list.
+        if (row.originTaskId && plan.missing.length) {
+          const origin = await AgentTaskModel.findByPk(row.originTaskId, { transaction: t });
+          if (!origin || origin.projectId !== projectId) throw notFound("Source task");
+          await checkSavedAccounts(t, origin, [...new Set(plan.missing.map(item => item.accountId))]);
         }
+        for (const target of plan.missing) await prepareAdaptation(t, actor, row, { publicationId, ...target }, true);
         return plan.missing.length;
       });
     },
@@ -2265,7 +2344,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const pubDto = await service.getPublication(actor, publicationId);
       await assertAccounts(pubDto.projectId, [accountId]);
       await assertAgentMayWrite(actor, [accountId]);
-      await assertMedia(pubDto.projectId, normalizeRevision(revision).mediaIds);
+      await assertMedia(pubDto.projectId, normalizeRevision(revision, opts.submit === false && actor.type === "user").mediaIds);
       const variant = await runTx(async (t) => {
         const publication = (await PublicationModel.findByPk(publicationId, { transaction: t, lock: t.LOCK.UPDATE }))!;
         const continuation = await assertAgentMayAdd(actor, idOf(publication.id), String(accountId), t);
@@ -2306,6 +2385,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         if (!editable.includes(variant.status)) throw invalidTransition(variant.status, variant.status, actorFields(actor).actorType);
         if (variant.status === "approved" || variant.status === "scheduled") assertCan(variant, "pending_review", actorFields(actor).actorType);
 
+        let assignment: AgentTaskModel | undefined;
         if (opts.taskId != null) {
           const task = await loadTask(actor, opts.taskId, t);
           if (task.variantId != null && idOf(task.variantId) !== idOf(variant.id)) throw validation("Task is for another variant");
@@ -2319,10 +2399,16 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           if (actor.type === "agent") {
             assertHolder(actor, task);
             await checkTaskVariant(t, task, variant);
+            assignment = task;
           }
         } else {
-          await checkImplicitAssignment(t, actor, variant);
+          assignment = await checkImplicitAssignment(t, actor, variant);
         }
+
+        if (opts.approve && (await openTasksOf(t, variantId, GENERATION_TASKS)).length) {
+          throw new WorkflowError("CONFLICT", "Замена материала ещё не завершена. Дождитесь результата или отмените задание.");
+        }
+        await cancelDependentWork(t, actor, variant, actor.type === "user");
 
         // No edit data given and the same media (a text-only edit): keep the previous scenes/subtitles.
         let video = rev.video ?? null;
@@ -2348,16 +2434,24 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           },
           { transaction: t },
         );
+        if (assignment && jsonObject(assignment.payload).adaptFromVariantId) {
+          await assignment.update({ payload: { ...jsonObject(assignment.payload), adaptResultRevisionId: revision.id } }, { transaction: t });
+        }
         variant.content = rev.content;
         variant.mediaIds = rev.mediaIds;
-        variant.currentRevisionId = idOf(revision.id);
         const originalTarget = jsonObject(variant.automationFlags).reviewTarget;
         if (variant.accountId) {
           const account = actor.type === "agent" || opts.approve
             ? await checkReviewTarget(t, publication.projectId, variant)
             : (await activeAccounts(t, publication.projectId, [variant.accountId]))[0];
+          // Omitting a new argument on an older client must never acknowledge a different destination.
+          if ((opts.expectedTargetVersion != null || needsTargetReview(account, variant))
+              && opts.expectedTargetVersion !== reviewTargetVersion(account, variant)) {
+            throw new WorkflowError("CONFLICT", "Проверьте адресата в разделе готовности к отправке и сохраните версию оттуда.");
+          }
           variant.automationFlags = { ...jsonObject(variant.automationFlags), reviewTarget: reviewTarget(account, variant) };
         }
+        variant.currentRevisionId = idOf(revision.id);
         const data = { number: num(revision.number) };
 
         if (variant.status === "approved" || variant.status === "scheduled") {
@@ -2441,7 +2535,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         if (["published", "cancelled", "rejected", "publishing"].includes(variant.status)) {
           throw new WorkflowError("INVALID_TRANSITION", `Cannot reschedule a ${variant.status} variant`);
         }
-        const queuedBySender = variant.status === "scheduled" && (await publishModeOf(idOrNull(variant.accountId), t)) === "openpost";
+        const queuedBySender = variant.status === "scheduled" && !(await queuedExternally(t, variant));
         if (variant.status === "scheduled" && !queuedBySender) {
           throw new WorkflowError("INVALID_TRANSITION", "The post is queued on the platform; revoke the approval to change its time");
         }
@@ -2495,6 +2589,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           content: previous.content, title: previous.title, mediaIds: previous.mediaIds, video: previous.video,
           authorType: f.actorType, authorUserId: f.userId, authorWorkerId: f.workerId, note,
         }, { transaction: t });
+        await cancelDependentWork(t, actor, variant, true);
         variant.format = next;
         variant.currentRevisionId = revision.id;
         variant.automationFlags = { ...jsonObject(variant.automationFlags), reviewTarget: reviewTarget(target, variant) };
@@ -2690,6 +2785,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const variant = await runTx(async (t) => {
         const { variant, publication } = await loadVariant(actor, variantId, t);
         assertCan(variant, "rejected", "user");
+        await cancelDependentWork(t, actor, variant);
         await cancelOpenTasks(t, idOf(variant.id), "variant rejected");
         await move(t, variant, "rejected", actor, "rejected", { comment });
         if (opts.redo) {
@@ -2717,7 +2813,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         if (variant.status !== "approved" && variant.status !== "scheduled") throw invalidTransition(variant.status, "pending_review", "user");
         const left = await leaveScheduled(t, actor, variant, publication, "approval revoked");
         const cancelled = await cancelOpenTasks(t, idOf(variant.id), "approval revoked", ["publish"]);
-        await holdPrototype(t, actor, variant, publication);
+        await cancelDependentWork(t, actor, variant);
         variant.approvedRevisionId = null;
         variant.approvedAt = null;
         variant.approvedByUserId = null;
@@ -2972,6 +3068,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         const { variant, publication } = await loadVariant(actor, variantId, t);
         assertCan(variant, "cancelled", actorFields(actor).actorType);
         const left = await leaveScheduled(t, actor, variant, publication, "variant cancelled");
+        await cancelDependentWork(t, actor, variant);
         const cancelled = await cancelOpenTasks(t, idOf(variant.id), "variant cancelled");
         await move(t, variant, "cancelled", actor, "cancelled", {
           comment: comment ?? null,

@@ -23,6 +23,7 @@
  *  - Every status change writes a ReviewEvent (journal) in the same DB transaction.
  */
 
+import type { AdaptRequest, AdaptResult } from "../adaptPlan.js";
 import type {
   AccountPublishMode,
   ActorType,
@@ -597,6 +598,7 @@ export interface WorkflowService {
   // content
   createPublication(actor: Actor, input: CreatePublicationInput): Promise<PublicationDTO>;
   getPublication(actor: Actor, publicationId: string): Promise<PublicationDTO>;
+  adaptVariant(actor: Actor, request: AdaptRequest): Promise<AdaptResult>;
   fillPublicationFormats(actor: Actor, publicationId: string): Promise<number>;
   /** After the prototype is approved: a task for some of the waiting platforms. */
   continuePrototype(actor: Actor, publicationId: string, accountIds: string[]): Promise<TaskDTO>;
@@ -608,7 +610,7 @@ export interface WorkflowService {
     opts?: { submit?: boolean; format?: VariantFormat | null },
   ): Promise<VariantDTO>;
   /** New immutable revision. Resets approval. Agent: variant must be generating/changes_requested/pending_review/draft. */
-  addRevision(actor: Actor, variantId: string, input: RevisionInput, opts?: { taskId?: string; expectedRevisionId?: string; approve?: boolean }): Promise<RevisionDTO>;
+  addRevision(actor: Actor, variantId: string, input: RevisionInput, opts?: { taskId?: string; expectedRevisionId?: string; expectedTargetVersion?: string | null; approve?: boolean }): Promise<RevisionDTO>;
   listRevisions(actor: Actor, variantId: string): Promise<RevisionDTO[]>;
   listEvents(actor: Actor, variantId: string): Promise<ReviewEventDTO[]>;
   listVariants(actor: Actor, filter: VariantFilter): Promise<{ items: VariantDTO[]; total: number }>;

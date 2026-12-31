@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
+import { ReviewEventModel } from "../../models/ReviewEvent.js";
 import { Op, type Transaction } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
 import type { AgentTaskModel } from "../../models/AgentTask.js";
 import { PublicationModel } from "../../models/Publication.js";
-import type { PostVariantModel } from "../../models/PostVariant.js";
+import { PostVariantModel } from "../../models/PostVariant.js";
 import { normalizePublishMode } from "../../models/enums.js";
 import { normalizeFormat, variantFormatsOf } from "../formats.js";
 import { WorkflowError } from "./contracts.js";
@@ -32,11 +34,36 @@ export function reviewTarget(account: AccountModel, variant: PostVariantModel) {
   };
 }
 
-function compare(expected: unknown, actual: Record<string, unknown>) {
-  // Existing jobs and approvals created before snapshots still get live project, activity and content checks.
-  if (expected == null) return;
+/** For an older approval, trust the recorded scheduling event, not the current account mode. */
+export async function queuedExternally(t: Transaction, variant: PostVariantModel, originalTarget: unknown = jsonObject(variant.automationFlags).reviewTarget) {
+  if (variant.status !== "scheduled") return false;
+  const snapshot = jsonObject(originalTarget);
+  if (snapshot.publishMode) return snapshot.publishMode !== "openpost";
+  const last = await ReviewEventModel.findOne({
+    where: { variantId: variant.id, action: "scheduled" }, attributes: ["data"],
+    order: [["createdAt", "DESC"], ["id", "DESC"]], transaction: t,
+  });
+  return jsonObject(last?.data).sender !== "openpost";
+}
+
+export function reviewTargetVersion(account: AccountModel, variant: PostVariantModel) {
+  return createHash("sha256").update(JSON.stringify([variant.id, variant.currentRevisionId, reviewTarget(account, variant)])).digest("hex");
+}
+
+function differences(expected: unknown, actual: Record<string, unknown>) {
   const saved = jsonObject(expected);
-  const changes = Object.keys(actual).filter((key) => saved[key] !== actual[key]);
+  return Object.keys(actual).filter((key) => saved[key] !== actual[key]);
+}
+
+export function needsTargetReview(account: AccountModel, variant: PostVariantModel) {
+  return differences(jsonObject(variant.automationFlags).reviewTarget, reviewTarget(account, variant)).length > 0;
+}
+
+function compare(expected: unknown, actual: Record<string, unknown>) {
+  if (expected == null) {
+    throw new WorkflowError("CONFLICT", "Прежний адресат не зафиксирован. Проверьте площадку и материал, сохраните новую версию.");
+  }
+  const changes = differences(expected, actual);
   if (changes.length) {
     throw new WorkflowError("CONFLICT", "Изменились настройки площадки или формат. Проверьте адресата и материал заново.", {
       accountId: actual.accountId, changes,
@@ -84,7 +111,26 @@ export function checkLoadedAccounts(task: AgentTaskModel, accounts: AccountModel
   }
   const saved = jsonObject(task.payload).destinations;
   for (const account of accounts) {
-    if (saved != null) compare(jsonObject(saved)[account.id] ?? {}, destination(account));
+    if (["generate", "revise", "publish"].includes(task.type)) compare(jsonObject(saved)[account.id], destination(account));
+  }
+}
+
+/** An agent may save more than one revision before submitting. Only its own result may advance the target. */
+export async function checkAdaptation(t: Transaction, task: AgentTaskModel, variant: PostVariantModel) {
+  const p = jsonObject(task.payload);
+  if (!p.adaptFromVariantId) return;
+  const source = await PostVariantModel.findOne({
+    where: { id: String(p.adaptFromVariantId), publicationId: variant.publicationId }, transaction: t, lock: t.LOCK.SHARE,
+  });
+  if (!source || !p.adaptFromRevisionId || source.currentRevisionId !== p.adaptFromRevisionId
+      || ["cancelled", "rejected"].includes(source.status)
+      || (p.adaptFromApproved !== false && (source.approvedRevisionId !== p.adaptFromRevisionId
+          || !["approved", "publishing", "scheduled", "published"].includes(source.status)))) {
+    throw new WorkflowError("CONFLICT", "Основа адаптации изменилась или её согласование отозвано. Проверьте материал заново.");
+  }
+  await checkReviewTarget(t, task.projectId, source);
+  if (!p.adaptTargetRevisionId || (p.adaptResultRevisionId ?? p.adaptTargetRevisionId) !== variant.currentRevisionId) {
+    throw new WorkflowError("CONFLICT", "Черновик изменился после заказа адаптации. Обновите карточку.");
   }
 }
 
@@ -95,7 +141,12 @@ export async function checkTaskVariant(t: Transaction, task: AgentTaskModel, var
   if (!publication || (task.publicationId && task.publicationId !== publication.id) || (task.variantId && task.variantId !== variant.id)) {
     throw new WorkflowError("VALIDATION", "Вариант не относится к заданию.");
   }
+  if (jsonObject(variant.automationFlags).requiresAssignment && task.type !== "publish"
+      && (task.variantId !== variant.id || !["revise", "generate"].includes(task.type))) {
+    throw new WorkflowError("CONFLICT", "Для правки адаптации нужно задание на этот вариант.");
+  }
   await checkTaskDestinations(t, task, variant.accountId);
+  await checkAdaptation(t, task, variant);
   const formats = variantFormatsOf(jsonObject(task.payload).variantFormats);
   const format = variant.accountId && formats[variant.accountId];
   if (format && format !== normalizeFormat(variant.format)) {

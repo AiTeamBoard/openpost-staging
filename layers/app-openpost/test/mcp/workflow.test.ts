@@ -493,8 +493,15 @@ describe("OpenPost MCP workflow tools: the agent flow", () => {
     });
     // An agent adapts only what a human has approved.
     await workflow.approve(user, source.variants[0].id, source.variants[0].currentRevisionId!);
+    const input = { publicationId: source.id, variantId: source.variants[0].id, accountId: tgId };
+    const preview = await call(server, agent, "openpost.content.variants.adaptPreview", input) as { version: string };
+    expect(preview.version).toBeTruthy();
+    expect((await callError(server, agent, "openpost.content.variants.adapt", {
+      ...input, expectedPlanVersion: "stale", note: "короче",
+    })).status).toBe(409);
     const adapted = (await call(server, agent, "openpost.content.variants.adapt", {
       variantId: source.variants[0].id,
+      expectedPlanVersion: preview.version,
       accountId: tgId,
       translate: false,
       frame: "9:16",

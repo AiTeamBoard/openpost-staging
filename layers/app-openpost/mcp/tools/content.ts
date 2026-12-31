@@ -554,7 +554,7 @@ export const contentTools: IMcpTool[] = [
       "What `openpost.content.variants.adapt` would carry into a new platform: the base variant (the closest approved one by language and " +
       "format) and a list of items — closed edits and chunks from ALL the publication's other platforms and the project's auto chunks. " +
       "Each item: key (`chunk:<id>` | `edit:<id>`), title, detail, from (platforms), include (default), reason (why skipped, or a remark), " +
-      "translate (written for another language: its text goes into the target's language). Nothing is created.",
+      "translate (written for another language: its text goes into the target's language). Return version as expectedPlanVersion on adapt. Nothing is created.",
     inputSchema: {
       type: "object",
       properties: {
@@ -569,7 +569,7 @@ export const contentTools: IMcpTool[] = [
     async handler(p, actor) {
       const publicationId = uuid(p, "publicationId", { required: true });
       await service("workflow").getPublication(actor, publicationId);
-      return buildAdaptPlan({ publicationId, accountId: uuid(p, "accountId", { required: true }), format: oneOf(p, "format", VARIANT_FORMATS) ?? null, sourceVariantId: uuid(p, "variantId") ?? null });
+      return buildAdaptPlan({ publicationId, accountId: uuid(p, "accountId", { required: true }), format: oneOf(p, "format", VARIANT_FORMATS) ?? null, sourceVariantId: uuid(p, "variantId") ?? null, approvedOnly: actor.type === "agent" });
     },
   }),
 
@@ -589,6 +589,7 @@ export const contentTools: IMcpTool[] = [
         variantId: { ...idSchema("Variant"), description: "Base variant (default: the closest approved one)." },
         accountId: idSchema("Account"),
         format: { type: "string", enum: [...VARIANT_FORMATS], description: "Format on the target platform (default: its first)." },
+        expectedPlanVersion: { type: "string", maxLength: 128, description: "Pass adaptPreview.version with its source.variantId. On conflict, preview again." },
         translate: { type: "boolean", description: "Adapt into the account's language. Default: true when it differs from the source's." },
         frame: { type: "string", enum: Object.keys(REFRAMES), description: "Remake video and pictures into this aspect ratio." },
         convert: { type: "string", enum: Object.keys(CONVERSIONS), description: "Change the media kind: video = make a video out of the pictures (e.g. for a short / clip), photo = pictures out of the video." },
@@ -617,6 +618,7 @@ export const contentTools: IMcpTool[] = [
           accountId,
           format: oneOf(p, "format", VARIANT_FORMATS) ?? null,
           sourceVariantId: variantId ?? null,
+          expectedPlanVersion: str(p, "expectedPlanVersion", { max: 128 }) ?? null,
           translate: bool(p, "translate") ?? null,
           frame: oneOf(p, "frame", Object.keys(REFRAMES) as Reframe[]) ?? null,
           convert: oneOf(p, "convert", Object.keys(CONVERSIONS) as Conversion[]) ?? null,

@@ -10,7 +10,7 @@ import { PostVariantModel } from "../../models/PostVariant.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { VariantRevisionModel } from "../../models/VariantRevision.js";
 import { WorkflowError, type Actor, type PlatformPostResult } from "./contracts.js";
-import { checkReviewTarget } from "./destinations.js";
+import { checkReviewTarget, queuedExternally } from "./destinations.js";
 import { variantReadiness } from "../readiness.js";
 import { jsonArray, jsonObject, idOf, idOrNull } from "./dto.js";
 import { journal, move, runTx, sendMarkerOf, setSendMarker } from "./WorkflowServiceImpl.js";
@@ -104,6 +104,9 @@ export async function claimForSend(variantId: string, now: Date, leaseMs = SEND_
       return null;
     }
 
+    // A mode change must never transfer an existing external schedule to the local sender.
+    if (await queuedExternally(t, variant)) return null;
+
     // Guard: exactly what the human approved.
     if (variant.approvedRevisionId == null || idOrNull(variant.approvedRevisionId) !== idOrNull(variant.currentRevisionId)) {
       await failLocked(t, variant, "Утверждённая ревизия не совпадает с текущей — нужно утвердить пост заново.");
@@ -123,7 +126,17 @@ export async function claimForSend(variantId: string, now: Date, leaseMs = SEND_
       await checkReviewTarget(t, publication.projectId, variant);
     } catch (e) {
       if (!(e instanceof WorkflowError)) throw e;
-      await failLocked(t, variant, e.message);
+      if (variant.status === "scheduled" && !jsonObject(variant.automationFlags).reviewTarget) {
+        variant.needsHuman = true;
+        variant.errorReason = e.message;
+        variant.approvedRevisionId = null;
+        variant.approvedAt = null;
+        variant.approvedByUserId = null;
+        variant.platformScheduledAt = null;
+        await move(t, variant, "pending_review", SYSTEM, "approval_revoked", { comment: e.message });
+      } else {
+        await failLocked(t, variant, e.message);
+      }
       return null;
     }
     const mediaIds = jsonArray(revision.mediaIds);

@@ -1,5 +1,7 @@
 import { Op, type Transaction } from "sequelize";
 import { AgentTaskModel } from "../models/AgentTask.js";
+import { AudienceModel } from "../models/Audience.js";
+import { needsTargetReview, reviewTargetVersion } from "./workflow/destinations.js";
 import { AccountModel } from "../models/Account.js";
 import { normalizePublishMode, type AccountPublishMode, type VariantFormat } from "../models/enums.js";
 import { MediaFileModel } from "../models/MediaFile.js";
@@ -38,6 +40,7 @@ export interface ReadinessDTO {
   ok: boolean;
   /** Who sends it: «@bot → Канал», «Агент», «Человек вручную». */
   sender: string | null;
+  targetReview: { version: string; label: string } | null;
   checks: ReadinessItem[];
 }
 
@@ -65,6 +68,18 @@ export async function variantReadiness(variantId: string, opts: { senders?: Plat
   const checks: ReadinessItem[] = [];
 
   const connected = account?.isActive && account.projectId === publication?.projectId;
+  let targetReview: ReadinessDTO["targetReview"] = null;
+  if (connected && account && needsTargetReview(account, variant)) {
+    const audience = account.audienceId ? await AudienceModel.findOne({
+      where: { id: account.audienceId, projectId: account.projectId }, attributes: ["name"], transaction,
+    }) : null;
+    targetReview = {
+      version: reviewTargetVersion(account, variant),
+      label: [account.name, network, account.url, audience?.name ?? "без аудитории", account.language, label].filter(Boolean).join(" · "),
+    };
+    checks.push({ group: "delivery", ok: false, level: "error", conflict: true,
+      text: "Адресат изменился или раньше не сохранялся. Сверьте площадку, текст, язык и чанки перед новым согласованием." });
+  }
   if (!connected) {
     checks.push({ group: "delivery", ok: false, level: "error", text: "Площадка отключена, удалена или не принадлежит проекту." });
   }
@@ -167,6 +182,7 @@ export async function variantReadiness(variantId: string, opts: { senders?: Plat
     publishMode,
     ok: !checks.some((c) => !c.ok && c.level === "error"),
     sender,
+    targetReview,
     checks,
   };
 }

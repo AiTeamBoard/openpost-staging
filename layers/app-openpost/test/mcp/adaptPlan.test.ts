@@ -3,10 +3,9 @@ import { createTestDb } from "../db.js";
 import { AccountModel } from "../../models/Account.js";
 import { AudienceModel } from "../../models/Audience.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
-import { PostVariantModel } from "../../models/PostVariant.js";
 import { VideoNoteModel } from "../../models/VideoNote.js";
 import { adaptPublication, buildAdaptPlan, pickSourceVariant, selectedItems } from "../../services/adaptPlan.js";
-import { createChunk } from "../../services/chunks.js";
+import { addChunkVersion, createChunk } from "../../services/chunks.js";
 import { createLocalDiskStorage } from "../../services/media/LocalDiskStorage.js";
 import { createMediaService } from "../../services/media/MediaServiceImpl.js";
 import { resetServices, setServices } from "../../services/registry.js";
@@ -53,7 +52,7 @@ describe("adding a platform: what is carried over", () => {
       { accountId: ids.vkRu, format: "short", revision: { content: "Привет", mediaIds: [ids.video] } },
     ] } as never);
     const tg = pub.variants.find((v) => v.accountId === ids.tgRu)!;
-    await PostVariantModel.update({ status: "approved" }, { where: { publicationId: pub.id } });
+    for (const variant of pub.variants) await workflow().approve(user, variant.id, variant.currentRevisionId!);
 
     const greeting = await createChunk(projectId, { name: "Знакомство", kind: "prompt", text: "Приветствие", bindings: { audienceIds: [ids.ru] } }, user);
     const logo = await createChunk(projectId, { name: "Логотип", kind: "prompt", text: "Логотип в конце", auto: true }, user);
@@ -82,7 +81,12 @@ describe("adding a platform: what is carried over", () => {
     expect(picked).toContain(`chunk:${greeting.id}`);
     expect(picked).not.toContain(`edit:${comment.id}`);
 
-    const done = await adaptPublication(workflow(), user, { publicationId: pub.id, accountId: ids.fbEn, format: "short", include: [`chunk:${greeting.id}`], exclude: [`edit:${comment.id}`] });
+    const request = { publicationId: pub.id, accountId: ids.fbEn, format: "short", sourceVariantId: plan.source!.variantId };
+    await addChunkVersion(logo, { text: "Обновлённый логотип" }, user);
+    await expect(adaptPublication(workflow(), user, { ...request, expectedPlanVersion: plan.version })).rejects.toMatchObject({ code: "CONFLICT" });
+    const current = await buildAdaptPlan(request);
+    expect(current.version).not.toBe(plan.version);
+    const done = await adaptPublication(workflow(), user, { ...request, expectedPlanVersion: current.version, include: [`chunk:${greeting.id}`], exclude: [`edit:${comment.id}`] });
     expect(done.task.instructions).toContain("Знакомство");
     expect(done.task.instructions).toContain("Адаптируй под аудиторию");
     expect(done.task.instructions).not.toContain("Больше галочек\" [перевести]");

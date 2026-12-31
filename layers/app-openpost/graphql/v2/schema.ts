@@ -144,8 +144,14 @@ type ReadinessCheck {
   text: String!
 }
 
+type TargetReview {
+  version: String!
+  label: String!
+}
+
 "Can this variant go out as its format: content checks + the sender (Telegram: bot rights, business connection)."
 type PublishReadiness {
+  targetReview: TargetReview
   variantId: ID!
   format: String!
   "Russian name of the format on this platform: Пост, Shorts, Reels, Клип, Сторис, Кружок…"
@@ -1203,6 +1209,7 @@ type Notification {
 
 "The variant a new platform is made from."
 type AdaptSource {
+  revisionId: ID!
   variantId: ID!
   name: String!
   language: String
@@ -1231,6 +1238,8 @@ type AdaptItem {
 }
 
 type AdaptPlan {
+  version: String!
+  manual: Boolean!
   publicationId: ID!
   accountId: ID!
   accountName: String!
@@ -1377,13 +1386,13 @@ extend type Mutation {
   "«Отправить на согласование» (draft/changes_requested → pending_review)."
   submitVariant(variantId: ID!, comment: String): Variant!
   "«Сохранить» (approve=false) / «Сохранить и утвердить» (approve=true): a new revision by the user, then approval of exactly that revision."
-  saveVariantRevision(variantId: ID!, expectedRevisionId: ID, content: String!, title: String, mediaIds: [ID!], note: String, approve: Boolean): SaveRevisionResult!
+  saveVariantRevision(variantId: ID!, expectedRevisionId: ID, expectedTargetVersion: String, content: String!, title: String, mediaIds: [ID!], note: String, approve: Boolean): SaveRevisionResult!
   addVariantComment(variantId: ID!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
   fillPublicationFormats(publicationId: ID!): Int!
   addVariant(publicationId: ID!, accountId: ID!, content: String!, title: String, mediaIds: [ID!], submit: Boolean, format: String): Variant!
   "Add a platform from the closest approved variant and give the agent the rework: language, frame, note, and the edits and chunks left on (exclude turns off, include turns on by key)."
-  adaptVariant(publicationId: ID!, accountId: ID!, format: String, variantId: ID, translate: Boolean, frame: String, convert: String, note: String, include: [String!], exclude: [String!]): AdaptResult!
+  adaptVariant(publicationId: ID!, accountId: ID!, format: String, variantId: ID, expectedPlanVersion: String, translate: Boolean, frame: String, convert: String, note: String, include: [String!], exclude: [String!]): AdaptResult!
   "post | short | video | story | video_note. Only before approval (draft, generating, pending_review, changes_requested); else CONFLICT."
   setVariantFormat(variantId: ID!, format: String!): Variant!
   setVariantSchedule(variantId: ID!, scheduledAt: String): Variant!
