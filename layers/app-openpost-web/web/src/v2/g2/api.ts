@@ -367,6 +367,11 @@ const V = `variant { id status currentRevisionId }`;
 export const mutations = {
   collectStats: (variantId: string) =>
     graphqlRequest(`mutation G2CollectStats($variantId: ID!) { collectVariantStats(variantId: $variantId) { id } }`, { variantId }),
+  updatePublicationTopic: (id: string, topicId: string | null) =>
+    graphqlRequest<{ updatePublication: { id: string; topicId: string | null } }>(
+      `mutation G2UpdatePublicationTopic($id: ID!, $input: UpdatePublicationInput!) { updatePublication(id: $id, input: $input) { id topicId } }`,
+      { id, input: { topicId } },
+    ),
   approve: (variantId: string, expectedRevisionId: string) =>
     graphqlRequest(`mutation G2Approve($variantId: ID!, $rev: ID!) { approveVariant(variantId: $variantId, expectedRevisionId: $rev) { id status } }`, {
       variantId,

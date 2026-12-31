@@ -71,7 +71,7 @@ export function postStatDTO(row: PostStatModel): PostStatDTO {
 
 // ---- input ---------------------------------------------------------------------------------
 
-function countOf(value: unknown, field: string): number | null {
+export function countOf(value: unknown, field: string): number | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > STAT_LIMITS.count) {
     throw invalid(`${field} must be a whole number ≥ 0 (leave it out when the platform does not show it)`, { field });
@@ -79,7 +79,7 @@ function countOf(value: unknown, field: string): number | null {
   return value;
 }
 
-function extraOf(value: unknown): Record<string, number | string> | null {
+export function extraOf(value: unknown): Record<string, number | string> | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "object" || Array.isArray(value)) throw invalid("extra must be an object: name → number or text", { field: "extra" });
   const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== null && v !== "");
@@ -92,7 +92,7 @@ function extraOf(value: unknown): Record<string, number | string> | null {
   return entries.length ? (Object.fromEntries(entries) as Record<string, number | string>) : null;
 }
 
-function measuredAtOf(value: unknown, now: Date): Date {
+export function measuredAtOf(value: unknown, now: Date): Date {
   if (value === undefined || value === null) return now;
   const date = value instanceof Date ? value : typeof value === "string" ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) throw invalid("measuredAt must be an ISO date and time", { field: "measuredAt" });
@@ -137,7 +137,7 @@ async function visibleVariant(actor: Actor, variantId: string) {
 }
 
 /** The collect_stats task a report answers. An agent must hold it, as with every other task report. */
-async function reportableTask(actor: Actor, taskId: string) {
+export async function reportableTask(actor: Actor, taskId: string) {
   const task = await AgentTaskModel.findByPk(taskId);
   if (!task) throw notFound("Task");
   try {
@@ -153,7 +153,7 @@ async function reportableTask(actor: Actor, taskId: string) {
   return task;
 }
 
-async function authorOf(actor: Actor) {
+export async function authorOf(actor: Actor) {
   if (actor.type === "agent") {
     const worker = await AgentWorkerModel.findByPk(actor.workerId, { attributes: ["id", "name"] });
     return { createdByUserId: null, createdByWorkerId: actor.workerId, authorName: worker?.name ?? null };
@@ -172,7 +172,7 @@ export async function reportPostStats(
   actor: Actor,
   input: PostStatInput,
   now: Date = new Date(),
-): Promise<PostStatDTO & { postsLeft?: number }> {
+): Promise<PostStatDTO & { postsLeft?: number; accountLeft?: boolean }> {
   const task = input.taskId ? await reportableTask(actor, input.taskId) : null;
   /** The posts of a scheduled task; empty for a task about one post. */
   const posts = task && task.variantId == null ? scheduledPostsOf(task.payload) : [];
@@ -207,12 +207,12 @@ export async function reportPostStats(
   }
   const stat = postStatDTO(row);
   if (task && posts.length) {
-    // done with the last post of the list
+    // done with the last post of the list (and the account report, if requested)
     const progress = await scheduledProgress(String(task.id), task.payload);
-    if (!progress.left.length && (task.status === "claimed" || task.status === "pending")) {
+    if (!progress.left.length && !progress.accountLeft && (task.status === "claimed" || task.status === "pending")) {
       await getServices().workflow.completeTask(actor, String(task.id), { posts: progress.reported });
     }
-    return { ...stat, postsLeft: progress.left.length };
+    return { ...stat, postsLeft: progress.left.length, ...(progress.collectAccount ? { accountLeft: progress.accountLeft } : {}) };
   }
   if (task && (task.status === "claimed" || task.status === "pending")) {
     const numbers = Object.fromEntries(STAT_COUNTS.filter((k) => stat[k] !== null).map((k) => [k, stat[k]]));

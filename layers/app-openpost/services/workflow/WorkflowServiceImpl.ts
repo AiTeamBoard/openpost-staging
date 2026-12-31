@@ -14,7 +14,7 @@ import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostStatModel } from "../../models/PostStat.js";
-import { scheduledPostsOf, scheduledProgress } from "../statsBatch.js";
+import { collectAccountOf, scheduledPostsOf, scheduledProgress } from "../statsBatch.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { ProjectModel } from "../../models/Project.js";
 import { PublicationModel } from "../../models/Publication.js";
@@ -70,6 +70,7 @@ import {
   type PublishResultInput,
   type ReviewEventDTO,
   type RevisionInput,
+  type UpdatePublicationInput,
   type ScheduledInput,
   type TaskContext,
   type UserActor,
@@ -579,13 +580,21 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     return tasks.map((x) => idOf(x.id));
   }
 
-  /** A statistics task is only good while its post is still out: cancels it otherwise (true = dropped). */
+  /** A statistics task is only good while its post is still out (or its account exists): cancels it otherwise (true = dropped). */
   async function dropStaleStats(t: Transaction, task: AgentTaskModel): Promise<boolean> {
     if (task.type !== "collect_stats") return false;
     let reason: string;
     if (task.variantId == null) {
-      if ((await scheduledProgress(idOf(task.id), task.payload, t)).published > 0) return false;
-      reason = "none of its posts is published any more";
+      const progress = await scheduledProgress(idOf(task.id), task.payload, t);
+      if (progress.published > 0) return false;
+      const target = collectAccountOf(task.payload);
+      if (target) {
+        const account = await AccountModel.findByPk(target.accountId, { attributes: ["id"], transaction: t });
+        if (account) return false;
+        reason = "account is gone";
+      } else {
+        reason = "none of its posts is published any more";
+      }
     } else {
       const variant = await PostVariantModel.findByPk(task.variantId, { attributes: ["id", "status"], transaction: t });
       if (variant?.status === "published") return false;
@@ -1440,11 +1449,21 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.type === "publish") throw validation("Publish tasks are created by approval, not directly", { type: input.type });
       // Verify tasks come only from markScheduled (a post queued on the platform).
       if (input.type === "verify") throw validation("Verify tasks are created when a post is scheduled, not directly", { type: input.type });
-      // a statistics task gets its title and instructions from the post it is about
+      // a statistics task gets its title and instructions from the post (or account) it is about
       const collectStats = input.type === "collect_stats";
-      // only the schedule makes a task about several posts (services/statsSchedule.ts)
-      const scheduledStats = collectStats && actor.type === "system" && input.variantId == null && scheduledPostsOf(input.payload).length > 0;
-      if (collectStats && input.variantId == null && !scheduledStats) {
+      const targetAccount = collectStats && input.variantId == null ? collectAccountOf(input.payload) : null;
+      const scheduledStats =
+        collectStats &&
+        actor.type === "system" &&
+        input.variantId == null &&
+        (scheduledPostsOf(input.payload).length > 0 || targetAccount !== null);
+      const accountStatsHuman =
+        collectStats &&
+        actor.type === "user" &&
+        input.variantId == null &&
+        targetAccount !== null &&
+        scheduledPostsOf(input.payload).length === 0;
+      if (collectStats && input.variantId == null && !scheduledStats && !accountStatsHuman) {
         throw validation("Statistics are collected for one published post: variantId is required", { field: "variantId" });
       }
       let title = collectStats ? (input.title ?? "").trim() : nonEmpty(input.title, "title");
@@ -1543,7 +1562,27 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         }
       }
 
+      let accountStatsOf: { accountId: string; name: string; url: string | null } | null = null;
+      if (accountStatsHuman && targetAccount) {
+        const account = await AccountModel.findOne({ where: { id: targetAccount.accountId, projectId } });
+        if (!account) throw notFound("Account");
+        accountStatsOf = { accountId: idOf(account.id), name: account.name, url: account.url?.trim() || null };
+      }
+
       let instructions = input.instructions ?? null;
+      if (accountStatsOf) {
+        taskAccountIds = [accountStatsOf.accountId];
+        payload.trigger = "human";
+        payload.collectAccount = true;
+        payload.accountId = accountStatsOf.accountId;
+        if (accountStatsOf.url) payload.url = accountStatsOf.url;
+        title ||= `Статистика канала: ${accountStatsOf.name}`.slice(0, 255);
+        instructions ||=
+          `Откройте страницу площадки «${accountStatsOf.name}»${accountStatsOf.url ? ` (${accountStatsOf.url})` : ""} и снимите текущие показатели ` +
+          "(подписчики/участники, всего публикаций, суммарные просмотры канала и доп. счётчики в extra). " +
+          `Отправьте их через openpost.stats.reportAccount с taskId этого задания и accountId ${accountStatsOf.accountId}. ` +
+          "Чего площадка не показывает, не заполняйте: пусто — это не ноль; если цифр нет, укажите причину в note. На площадке ничего не меняйте и не отвечайте.";
+      }
       if (statsOf) {
         taskAccountIds = statsOf.accountId == null ? [] : [statsOf.accountId];
         payload.url = statsOf.url;
@@ -1555,6 +1594,16 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       }
 
       const task = await runTx(async (t) => {
+        if (accountStatsOf) {
+          await AccountModel.findByPk(accountStatsOf.accountId, { transaction: t, lock: t.LOCK.UPDATE });
+          const open = await AgentTaskModel.findAll({
+            attributes: ["id", "payload"],
+            where: { projectId, type: "collect_stats", variantId: null, status: ["pending", "claimed"] },
+            transaction: t,
+          });
+          const dup = open.find((row) => collectAccountOf(row.payload)?.accountId === accountStatsOf!.accountId);
+          if (dup) throw new WorkflowError("CONFLICT", "Statistics of this account are already being collected", { taskId: idOf(dup.id) });
+        }
         if (statsOf) {
           // the variant lock makes two clicks at once create one task
           await PostVariantModel.findByPk(statsOf.variantId, { transaction: t, lock: t.LOCK.UPDATE });
@@ -1838,11 +1887,16 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         // «done» without a single number would look like the post was measured
         if (actor.type === "agent" && task.type === "collect_stats") {
           if (task.variantId == null) {
-            const { left } = await scheduledProgress(idOf(task.id), task.payload, t);
+            const { left, accountLeft } = await scheduledProgress(idOf(task.id), task.payload, t);
             if (left.length) {
               throw validation("Report every post with openpost.stats.report (a note if there are no numbers), or fail the task", {
                 taskId: idOf(task.id),
                 left: left.map((p) => p.variantId),
+              });
+            }
+            if (accountLeft) {
+              throw validation("Report account metrics with openpost.stats.reportAccount (a note if there are no numbers), or fail the task", {
+                taskId: idOf(task.id),
               });
             }
           } else if ((await PostStatModel.count({ where: { taskId: task.id }, transaction: t })) === 0) {
@@ -2089,6 +2143,28 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         }
         return publication;
       });
+      return publicationDTO(publication);
+    },
+
+    async updatePublication(actor, publicationId, input: UpdatePublicationInput) {
+      const publication = await PublicationModel.findByPk(publicationId);
+      if (!publication) throw notFound("Publication");
+      const projectId = idOf(publication.projectId);
+      try {
+        await assertProject(actor, projectId);
+      } catch (e) {
+        if (e instanceof WorkflowError && e.code === "NOT_FOUND") throw notFound("Publication");
+        throw e;
+      }
+      const patch: Record<string, unknown> = {};
+      if (input.name !== undefined) {
+        patch.name = nonEmpty(input.name, "name").slice(0, 255);
+      }
+      if ("topicId" in input && input.topicId !== undefined) {
+        if (input.topicId !== null) await assertTopic(projectId, String(input.topicId));
+        patch.rubricId = input.topicId ?? null;
+      }
+      if (Object.keys(patch).length) await publication.update(patch);
       return publicationDTO(publication);
     },
 

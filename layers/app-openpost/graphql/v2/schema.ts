@@ -946,6 +946,12 @@ input PublicationVariantInput {
 }
 
 "Manual post. submit=true → variants go to pending_review, else draft."
+input UpdatePublicationInput {
+  name: String
+  "Pass null to clear the topic (rubric); omit to leave unchanged."
+  topicId: ID
+}
+
 input CreatePublicationInput {
   projectId: ID!
   name: String!
@@ -1383,6 +1389,8 @@ extend type Mutation {
   saveVariantRevision(variantId: ID!, content: String!, title: String, mediaIds: [ID!], note: String, approve: Boolean): SaveRevisionResult!
   addVariantComment(variantId: ID!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
+  "Update a publication's name and/or topic (rubric) without resetting variant approvals."
+  updatePublication(id: ID!, input: UpdatePublicationInput!): Publication!
   fillPublicationFormats(publicationId: ID!): Int!
   addVariant(publicationId: ID!, accountId: ID!, content: String!, title: String, mediaIds: [ID!], submit: Boolean, format: String): Variant!
   "Add a platform from the closest approved variant and give the agent the rework: language, frame, note, and the edits and chunks left on (exclude turns off, include turns on by key)."

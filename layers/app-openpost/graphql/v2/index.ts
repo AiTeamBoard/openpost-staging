@@ -4,7 +4,7 @@ import { contentMutations, contentQueries, contentTypes } from "./content.js";
 import { CONSULT_SDL, consultMutations, consultQueries } from "./consult.js";
 import type { Resolver } from "./context.js";
 import { noteMutations, noteQueries, NOTES_SDL } from "./notes.js";
-import { statsMutations, statsQueries, statsVariantTypes, STATS_SDL } from "./stats.js";
+import { statsAccountTypes, statsMutations, statsQueries, statsVariantTypes, STATS_SDL } from "./stats.js";
 import { OPENPOST_V2_GRAPHQL_TYPES as CORE_TYPES } from "./schema.js";
 import { videoMutations, videoQueries, videoTypes } from "./video.js";
 
@@ -30,6 +30,7 @@ export function buildV2Resolvers(): Record<string, Record<string, Resolver>> {
     ...configTypes,
     ...contentTypes,
     // field resolvers of the same type are merged, not replaced
+    Account: { ...configTypes.Account, ...statsAccountTypes },
     Variant: { ...contentTypes.Variant, ...videoTypes.Variant, ...statsVariantTypes },
     Media: videoTypes.Media,
     Chunk: chunkTypes.Chunk,

@@ -9,7 +9,7 @@ import { PostVariantModel } from "../../models/PostVariant.js";
 import { ProjectModel } from "../../models/Project.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { RubricModel } from "../../models/Rubric.js";
-import { isScheduleTime, statsScheduleOf } from "../../services/statsSchedule.js";
+import { isAccountFrequency, isScheduleTime, statsScheduleOf } from "../../services/statsSchedule.js";
 import {
   ACCOUNT_CATEGORIES,
   ACCOUNT_PUBLISH_MODES,
@@ -134,10 +134,24 @@ function chatIdsInput(value: unknown): string[] | undefined {
 /** settings.stats from the input; the day already collected (lastRun) stays. */
 function statsScheduleInput(value: unknown, settings: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return undefined;
-  const { enabled, time } = value as { enabled?: unknown; time?: unknown };
+  const { enabled, time, includeAccounts, accountFrequency } = value as {
+    enabled?: unknown;
+    time?: unknown;
+    includeAccounts?: unknown;
+    accountFrequency?: unknown;
+  };
   const current = statsScheduleOf(settings);
   if (time != null && !isScheduleTime(time)) throw invalid("Time must be HH:MM", { field: "statsSchedule" });
-  return { ...current, enabled: Boolean(enabled), time: time ?? current.time };
+  if (accountFrequency != null && !isAccountFrequency(accountFrequency)) {
+    throw invalid("accountFrequency must be daily or weekly", { field: "statsSchedule" });
+  }
+  return {
+    ...current,
+    enabled: Boolean(enabled),
+    time: time ?? current.time,
+    includeAccounts: includeAccounts === undefined ? current.includeAccounts : Boolean(includeAccounts),
+    accountFrequency: accountFrequency ?? current.accountFrequency,
+  };
 }
 
 function projectFields(input: Record<string, unknown> = {}) {

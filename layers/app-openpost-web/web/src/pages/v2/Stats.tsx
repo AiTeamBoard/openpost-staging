@@ -1,164 +1,477 @@
-/* «Статистика»: опубликованные посты рядом — какие сработали лучше и хуже. Route /project/:projectId/stats */
+/* «Статистика»: дашборд, каналы, рубрики, аудитории и посты. Route /project/:projectId/stats */
 import * as React from "react";
-import { ExternalLink } from "lucide-react";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { NetworkBadge } from "@/components/v2";
+import { BarChart3, FolderKanban, Globe2, LayoutDashboard, ListOrdered } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/sonner";
 import { V2Page, type V2ServerProps } from "@/v2/V2Page";
-import { routes } from "@/v2/routes";
-import { cn } from "@/lib/utils";
-import { formatShortDateTime } from "@/v2/format";
-import type { SocialNetwork } from "@/v2/types";
 import { qStr, syncQuery, useGql } from "@/v2/g3/api";
-import { EmptyBlock, ErrorBlock, FilterBar, FilterSelect, LoadingBlock } from "@/v2/g3/ui";
-import { compareRows, defaultAge, MIN_GROUP, sortRows, STATS_AGES, verdictOf, type StatsAge, type StatsOrder } from "@/v2/statsCompare";
+import { EmptyBlock, ErrorBlock, LoadingBlock } from "@/v2/g3/ui";
+import { defaultAge, STATS_AGES, type StatsAge } from "@/v2/statsCompare";
+import {
+  compareAllRows,
+  computeKpis,
+  filterAccounts,
+  filterComparedRows,
+  NONE_KEY,
+  periodBounds,
+  rowsToCsv,
+  summarizeAudiences,
+  summarizeChannels,
+  summarizeRubrics,
+  type ChannelSummaryRow,
+  type ComparedStatsRow,
+  type StatsFilterState,
+  type StatsOverviewData,
+  type StatsPeriod,
+  type StatsPostMode,
+  type StatsPostSort,
+  type StatsTab,
+  type StatsVerdictFilter,
+} from "@/v2/statsAnalytics";
+import { StatsFilters, type StatsScheduleInfo } from "@/v2/g3/stats/StatsFilters";
+import { StatsKpiRow } from "@/v2/g3/stats/StatsKpiRow";
+import { StatsOverviewTab } from "@/v2/g3/stats/StatsOverviewTab";
+import { StatsPostsTab } from "@/v2/g3/stats/StatsPostsTab";
+import { StatsChannelsTab } from "@/v2/g3/stats/StatsChannelsTab";
+import { StatsRubricsTab } from "@/v2/g3/stats/StatsRubricsTab";
+import { StatsAudiencesTab } from "@/v2/g3/stats/StatsAudiencesTab";
+import { PostStatsSheet } from "@/v2/g3/stats/PostStatsSheet";
+import { ChannelStatsSheet } from "@/v2/g3/stats/ChannelStatsSheet";
+import { formatLabelRu } from "@/v2/g3/stats/shared";
 
-const POINT = "{ day reach engagement }";
-const QUERY = `query G3Stats($projectId: ID!) {
-  project(id: $projectId) { statsSchedule { enabled time } }
-  statsBoard(projectId: $projectId) {
-    variantId publicationId title accountId accountName socialNetwork url publishedAt ageDays
-    now ${POINT} day1 ${POINT} day7 ${POINT} day30 ${POINT} day90 ${POINT}
+const POINT_FIELDS = "{ day measuredAt reach views viewers likes comments shares saves clicks follows avgWatchSec engagement source note }";
+const ACCOUNT_STAT_FIELDS = "{ id accountId taskId measuredAt source url subscribers postsCount viewsTotal reachPeriod extra note authorName }";
+
+const OVERVIEW_QUERY = `query G3StatsOverview($projectId: ID!) {
+  project(id: $projectId) {
+    statsSchedule { enabled time includeAccounts accountFrequency }
+  }
+  statsOverview(projectId: $projectId) {
+    total truncated
+    rows {
+      variantId publicationId title
+      rubricId rubricName rubricColor
+      postTypeName planId planName
+      accountId accountName accountCategory accountIsActive socialNetwork
+      audienceId audienceName language
+      format url publishedAt ageDays
+      now ${POINT_FIELDS}
+      day1 ${POINT_FIELDS}
+      day7 ${POINT_FIELDS}
+      day30 ${POINT_FIELDS}
+      day90 ${POINT_FIELDS}
+      sparkline { day reach }
+    }
+    accounts {
+      id name socialNetwork category url isActive
+      audienceId audienceName language
+      statsTaskId
+      latestStat ${ACCOUNT_STAT_FIELDS}
+    }
+    accountStats ${ACCOUNT_STAT_FIELDS}
+    topics { id name color }
+    audiences { id name description language accountCount }
+    plans { id name topicId }
   }
 }`;
 
-type Point = { day: number; reach: number | null; engagement: number | null };
-type Row = {
-  variantId: string;
-  publicationId: string;
-  title: string;
-  accountId: string | null;
-  accountName: string | null;
-  socialNetwork: SocialNetwork | null;
-  url: string | null;
-  publishedAt: string;
-  ageDays: number;
-} & Record<StatsAge, Point | null>;
+const TABS: StatsTab[] = ["overview", "posts", "channels", "rubrics", "audiences"];
+const PERIODS: StatsPeriod[] = ["7d", "30d", "90d", "all", "custom"];
+const VERDICTS: StatsVerdictFilter[] = ["all", "better", "usual", "worse", "empty"];
+const SORTS: StatsPostSort[] = ["best", "worst", "reach", "engagement", "new"];
 
-const ORDERS: Array<{ value: StatsOrder; label: string }> = [
-  { value: "best", label: "Сначала лучшие" },
-  { value: "worst", label: "Сначала худшие" },
-  { value: "new", label: "Сначала новые" },
-];
+function downloadCsv(filename: string, content: string) {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
 
-const VERDICTS = {
-  better: { label: "лучше обычного", className: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200" },
-  usual: { label: "как обычно", className: "bg-muted text-muted-foreground" },
-  worse: { label: "хуже обычного", className: "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200" },
-};
-
-const number = (value: number | null | undefined) => (value == null ? "—" : value.toLocaleString("ru-RU"));
+function initialFilter(query: Record<string, unknown>): StatsFilterState {
+  const period = PERIODS.find((p) => p === qStr(query, "period")) ?? "all";
+  const verdict = VERDICTS.find((v) => v === qStr(query, "verdict")) ?? "all";
+  const order = SORTS.find((s) => s === qStr(query, "order")) ?? "best";
+  const age = STATS_AGES.find((a) => a.value === qStr(query, "age"))?.value ?? null;
+  return {
+    period,
+    from: qStr(query, "from"),
+    to: qStr(query, "to"),
+    audience: qStr(query, "audience"),
+    network: qStr(query, "network"),
+    account: qStr(query, "account"),
+    topic: qStr(query, "topic"),
+    postType: qStr(query, "postType"),
+    format: qStr(query, "format"),
+    age,
+    verdict,
+    order,
+    q: qStr(query, "q"),
+  };
+}
 
 export default function StatsPage(props: V2ServerProps) {
   const projectId = String(props.projectId ?? props.params.projectId);
-  const [account, setAccount] = React.useState(qStr(props.query, "account"));
-  const [chosenAge, setAge] = React.useState(STATS_AGES.find((a) => a.value === qStr(props.query, "age"))?.value ?? null);
-  const [order, setOrder] = React.useState<StatsOrder>(ORDERS.find((o) => o.value === qStr(props.query, "order"))?.value ?? "best");
-  const state = useGql<{ project: { statsSchedule: { enabled: boolean; time: string } }; statsBoard: Row[] }>(QUERY, { projectId });
+  const [tab, setTab] = React.useState<StatsTab>(TABS.find((t) => t === qStr(props.query, "tab")) ?? "overview");
+  const [postMode, setPostMode] = React.useState<StatsPostMode>(qStr(props.query, "mode") === "publications" ? "publications" : "variants");
+  const [filter, setFilter] = React.useState<StatsFilterState>(() => initialFilter(props.query));
+  const [selectedPost, setSelectedPost] = React.useState<ComparedStatsRow | null>(null);
+  const [selectedChannel, setSelectedChannel] = React.useState<ChannelSummaryRow | null>(null);
 
-  React.useEffect(() => syncQuery({ account, age: chosenAge, order: order === "best" ? null : order }), [account, chosenAge, order]);
+  const state = useGql<{ project: { statsSchedule: StatsScheduleInfo }; statsOverview: StatsOverviewData }>(
+    OVERVIEW_QUERY,
+    { projectId },
+    [projectId],
+  );
 
-  const all = state.data?.statsBoard;
-  const age = chosenAge ?? defaultAge(all ?? []);
-  // the usual result of a platform comes from all its posts, whatever is filtered
-  const rows = React.useMemo(() => sortRows(compareRows(all ?? [], age).filter((r) => !account || r.accountId === account), order), [all, age, account, order]);
-  const accounts = [...new Map((all ?? []).flatMap((r) => (r.accountId ? [[r.accountId, r.accountName ?? r.accountId] as const] : []))).entries()];
+  React.useEffect(() => {
+    syncQuery({
+      tab: tab === "overview" ? null : tab,
+      mode: tab === "posts" && postMode === "publications" ? "publications" : null,
+      period: filter.period === "all" ? null : filter.period,
+      from: filter.period === "custom" ? filter.from || null : null,
+      to: filter.period === "custom" ? filter.to || null : null,
+      audience: filter.audience || null,
+      network: filter.network || null,
+      account: filter.account || null,
+      topic: filter.topic || null,
+      postType: filter.postType || null,
+      format: filter.format || null,
+      age: filter.age,
+      verdict: filter.verdict === "all" ? null : filter.verdict,
+      order: filter.order === "best" ? null : filter.order,
+      q: filter.q.trim() || null,
+    });
+  }, [tab, postMode, filter]);
+
+  const overview = state.data?.statsOverview;
+  const allRows = overview?.rows ?? [];
+  const allAccounts = overview?.accounts ?? [];
+  const allAccountStats = overview?.accountStats ?? [];
+  const topics = overview?.topics ?? [];
+  const audiences = overview?.audiences ?? [];
   const schedule = state.data?.project.statsSchedule;
-  const chosen = (key: StatsAge) => (key === age ? "bg-muted/60 font-semibold" : undefined);
+
+  const age = filter.age ?? defaultAge(allRows);
+  const bounds = React.useMemo(() => periodBounds(filter), [filter.period, filter.from, filter.to]);
+
+  // Platform baseline medians always use ALL rows of the project (never narrowed by rubric/verdict/search).
+  const comparedAll = React.useMemo(() => compareAllRows(allRows, age), [allRows, age]);
+  const filteredRowsNoVerdict = React.useMemo(() => filterComparedRows(comparedAll, filter, bounds), [comparedAll, filter, bounds]);
+  const filteredRowsWithVerdict = React.useMemo(
+    () => filterComparedRows(comparedAll, filter, bounds, { applyVerdict: true }),
+    [comparedAll, filter, bounds],
+  );
+  const prevPeriodRows = React.useMemo(
+    () => (bounds.prevFromMs !== null ? filterComparedRows(comparedAll, filter, bounds, { usePrevPeriod: true }) : []),
+    [comparedAll, filter, bounds],
+  );
+  const filteredAccounts = React.useMemo(() => filterAccounts(allAccounts, filter), [allAccounts, filter.audience, filter.network, filter.account]);
+
+  const kpis = React.useMemo(
+    () => computeKpis(filteredRowsNoVerdict, prevPeriodRows, filteredAccounts, allAccountStats, age, bounds),
+    [filteredRowsNoVerdict, prevPeriodRows, filteredAccounts, allAccountStats, age, bounds],
+  );
+
+  // Keep open sheets fresh after silent live reloads.
+  const activePost = React.useMemo(
+    () => (selectedPost ? comparedAll.find((r) => r.variantId === selectedPost.variantId) ?? selectedPost : null),
+    [selectedPost, comparedAll],
+  );
+  const activeChannel = React.useMemo(() => {
+    if (!selectedChannel) return null;
+    const updated = summarizeChannels(allAccounts, filteredRowsNoVerdict, allAccountStats, age, bounds).find(
+      (c) => c.account.id === selectedChannel.account.id,
+    );
+    return updated ?? selectedChannel;
+  }, [selectedChannel, allAccounts, filteredRowsNoVerdict, allAccountStats, age, bounds]);
+
+  const patchFilter = React.useCallback((patch: Partial<StatsFilterState>) => {
+    setFilter((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const resetFilters = React.useCallback(() => {
+    setFilter({
+      period: "all",
+      from: "",
+      to: "",
+      audience: "",
+      network: "",
+      account: "",
+      topic: "",
+      postType: "",
+      format: "",
+      age: null,
+      verdict: "all",
+      order: "best",
+      q: "",
+    });
+  }, []);
+
+  const handleExportCsv = React.useCallback(() => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (tab === "channels") {
+      const chs = summarizeChannels(filteredAccounts, filteredRowsNoVerdict, allAccountStats, age, bounds);
+      downloadCsv(
+        `openpost-channels-${stamp}.csv`,
+        rowsToCsv(
+          ["Канал", "Соцсеть", "Аудитория", "Язык", "Подписчики", "Δ подписчиков", "Постов", "С цифрами", "Общий охват", "Доля %", "Медиана", "ERR %", "Реакции", "ER %", "Клики", "Подписки с постов"],
+          chs.map((c) => [
+            c.account.name,
+            c.account.socialNetwork,
+            c.account.audienceName ?? "",
+            c.account.language ?? "",
+            c.subscribers,
+            c.subscribersDelta,
+            c.postsTotal,
+            c.postsMeasured,
+            c.reachTotal,
+            c.reachSharePct?.toFixed(1) ?? "",
+            c.medianReach,
+            c.errPct?.toFixed(1) ?? "",
+            c.engagementTotal,
+            c.erPct?.toFixed(1) ?? "",
+            c.clicksTotal,
+            c.followsTotal,
+          ]),
+        ),
+      );
+    } else if (tab === "rubrics") {
+      const groups = summarizeRubrics(filteredRowsNoVerdict, age, "topic");
+      downloadCsv(
+        `openpost-rubrics-${stamp}.csv`,
+        rowsToCsv(
+          ["Рубрика", "Публикаций", "Вариантов", "С цифрами", "Общий охват", "Доля %", "Медиана", "Индекс vs площадка", "Лучше обычного", "Сравнено", "Реакции", "ER %"],
+          groups.map((g) => [
+            g.label,
+            g.publicationsCount,
+            g.variantsCount,
+            g.measuredCount,
+            g.reachTotal,
+            g.reachSharePct?.toFixed(1) ?? "",
+            g.medianReach,
+            g.indexRatio?.toFixed(2) ?? "",
+            g.betterCount,
+            g.comparedCount,
+            g.engagementTotal,
+            g.erPct?.toFixed(1) ?? "",
+          ]),
+        ),
+      );
+    } else if (tab === "audiences") {
+      const auds = summarizeAudiences(filteredAccounts, filteredRowsNoVerdict, allAccountStats, age, bounds);
+      downloadCsv(
+        `openpost-audiences-${stamp}.csv`,
+        rowsToCsv(
+          ["Аудитория", "Язык", "Активных каналов", "Подписчики", "Δ подписчиков", "Постов", "С цифрами", "Общий охват", "Доля %", "Медиана", "Реакции", "ER %", "Топ-канал", "Топ-рубрика"],
+          auds.map((a) => [
+            a.name,
+            a.language ?? "",
+            a.activeChannelsCount,
+            a.subscribersTotal,
+            a.subscribersDelta,
+            a.postsTotal,
+            a.postsMeasured,
+            a.reachTotal,
+            a.reachSharePct?.toFixed(1) ?? "",
+            a.medianReach,
+            a.engagementTotal,
+            a.erPct?.toFixed(1) ?? "",
+            a.topChannel?.name ?? "",
+            a.topRubric?.name ?? "",
+          ]),
+        ),
+      );
+    } else {
+      const list = tab === "posts" ? filteredRowsWithVerdict : filteredRowsNoVerdict;
+      downloadCsv(
+        `openpost-posts-${stamp}.csv`,
+        rowsToCsv(
+          ["Пост", "Дата выхода", "Площадка", "Соцсеть", "Аудитория", "Язык", "Рубрика", "Тип поста", "Формат", "×ratio", "Вердикт", "1д", "7д", "30д", "90д", "Сейчас", "Просмотры (срез)", "Уник. (срез)", "Лайки", "Комм.", "Репосты", "Сохр.", "ER %", "Клики", "Подписки", "Ср. просмотр с", "Ссылка"],
+          list.map((r) => {
+            const pt = r[age];
+            return [
+              r.title,
+              r.publishedAt,
+              r.accountName ?? "",
+              r.socialNetwork ?? "",
+              r.audienceName ?? "",
+              r.language ?? "",
+              r.rubricName ?? "",
+              r.postTypeName ?? "",
+              formatLabelRu(r.format),
+              r.ratio?.toFixed(2) ?? "",
+              r.verdict ?? "",
+              r.day1?.reach,
+              r.day7?.reach,
+              r.day30?.reach,
+              r.day90?.reach,
+              r.now?.reach,
+              pt?.views,
+              pt?.viewers,
+              pt?.likes,
+              pt?.comments,
+              pt?.shares,
+              pt?.saves,
+              r.erPct?.toFixed(1) ?? "",
+              pt?.clicks,
+              pt?.follows,
+              pt?.avgWatchSec,
+              r.url ?? "",
+            ];
+          }),
+        ),
+      );
+    }
+    toast.success("CSV выгружен");
+  }, [tab, filteredAccounts, filteredRowsNoVerdict, filteredRowsWithVerdict, allAccountStats, age, bounds]);
 
   return (
     <V2Page server={props} section="stats" title="Статистика">
-      <FilterBar>
-        <FilterSelect label="Площадка" value={account} onChange={setAccount} options={accounts.map(([value, label]) => ({ value, label }))} />
-        <FilterSelect label="Сравнивать за" value={age} onChange={(v) => setAge(v as StatsAge)} options={STATS_AGES} allLabel={null} />
-        <FilterSelect label="Порядок" value={order} onChange={(v) => setOrder(v as StatsOrder)} options={ORDERS} allLabel={null} />
-      </FilterBar>
-      <div className="mb-3 space-y-1 text-sm text-muted-foreground">
-        <p>
-          Просмотры поста (где площадка их не показывает — охват) против обычного результата той же площадки за такой же срок. Для
-          сравнения нужно не меньше {MIN_GROUP} постов с цифрами.
-          {age === "now" && " «Сейчас» сравнивает посты разного возраста: у старых было больше времени."}
-        </p>
-        {schedule && (
-          <p>
-            {schedule.enabled
-              ? `Сбор по расписанию в ${schedule.time}: первую неделю после выхода каждый день, потом на 30-й и 90-й день.`
-              : "Сбор по расписанию выключен. "}
-            {!schedule.enabled && (
-              <a href={routes.settings(projectId)} className="text-primary hover:underline">
-                Включить в настройках проекта
-              </a>
-            )}
-          </p>
-        )}
-      </div>
       {state.error && <ErrorBlock message={state.error} onRetry={state.reload} className="mb-3" />}
-      {!all ? (
+      {!overview ? (
         !state.error && <LoadingBlock rows={8} />
-      ) : rows.length === 0 ? (
-        <EmptyBlock title="Сравнивать пока нечего">
-          <p>Здесь появятся опубликованные посты и их цифры.</p>
-        </EmptyBlock>
       ) : (
-        <div className="overflow-x-auto rounded-lg border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Пост</TableHead>
-                <TableHead>Площадка</TableHead>
-                <TableHead>Результат</TableHead>
-                {STATS_AGES.map((a) => (
-                  <TableHead key={a.value} className={cn("text-right", chosen(a.value))}>
-                    {a.label}
-                  </TableHead>
-                ))}
-                <TableHead className="text-right" title="Лайки, комментарии, репосты и сохранения за выбранный срок">
-                  Реакции
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((r) => {
-                const verdict = verdictOf(r.ratio);
-                return (
-                  <TableRow key={r.variantId}>
-                    <TableCell className="min-w-48 max-w-72">
-                      <a href={routes.publication(projectId, r.publicationId, r.variantId)} className="line-clamp-2 font-medium hover:underline">
-                        {r.title}
-                      </a>
-                      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        {formatShortDateTime(r.publishedAt)}
-                        {r.url && (
-                          <a href={r.url} target="_blank" rel="noreferrer" aria-label="Открыть пост на площадке" className="hover:text-foreground">
-                            <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                          </a>
-                        )}
-                      </span>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {r.socialNetwork && <NetworkBadge network={r.socialNetwork} />}
-                      <div className="text-xs text-muted-foreground">{r.accountName}</div>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {verdict ? (
-                        <span className={cn("inline-block rounded-full px-2 py-0.5 text-xs font-medium", VERDICTS[verdict].className)}>
-                          ×{r.ratio!.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} {VERDICTS[verdict].label}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">{r.value === null ? "нет цифр" : "мало постов"}</span>
-                      )}
-                    </TableCell>
-                    {STATS_AGES.map((a) => (
-                      <TableCell key={a.value} className={cn("text-right tabular-nums", chosen(a.value))}>
-                        {number(r[a.value]?.reach)}
-                      </TableCell>
-                    ))}
-                    <TableCell className="text-right tabular-nums">{number(r[age]?.engagement)}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+        <>
+          <StatsFilters
+            projectId={projectId}
+            filter={filter}
+            age={age}
+            allRows={allRows}
+            accounts={allAccounts}
+            audiences={audiences}
+            topics={topics}
+            measuredPosts={kpis.measuredPosts}
+            totalPosts={kpis.totalPosts}
+            truncated={overview.truncated}
+            schedule={schedule}
+            onChange={patchFilter}
+            onReset={resetFilters}
+            onExportCsv={handleExportCsv}
+          />
+
+          <StatsKpiRow kpis={kpis} />
+
+          {allRows.length === 0 && allAccountStats.length === 0 ? (
+            <EmptyBlock title="Статистики пока нет">
+              <p>Здесь появятся графики, сводки по каналам, рубрикам и аудиториям после выхода первых постов и замеров.</p>
+            </EmptyBlock>
+          ) : (
+            <Tabs value={tab} onValueChange={(v) => setTab(v as StatsTab)} className="space-y-3">
+              <div className="overflow-x-auto pb-1">
+                <TabsList className="h-auto flex-nowrap">
+                  <TabsTrigger value="overview" className="gap-1.5">
+                    <LayoutDashboard className="h-4 w-4" aria-hidden /> Обзор
+                  </TabsTrigger>
+                  <TabsTrigger value="posts" className="gap-1.5">
+                    <ListOrdered className="h-4 w-4" aria-hidden /> По постам ({filteredRowsWithVerdict.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="channels" className="gap-1.5">
+                    <BarChart3 className="h-4 w-4" aria-hidden /> По каналам ({filteredAccounts.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="rubrics" className="gap-1.5">
+                    <FolderKanban className="h-4 w-4" aria-hidden /> По рубрикам
+                  </TabsTrigger>
+                  <TabsTrigger value="audiences" className="gap-1.5">
+                    <Globe2 className="h-4 w-4" aria-hidden /> По аудиториям
+                  </TabsTrigger>
+                </TabsList>
+              </div>
+
+              <TabsContent value="overview">
+                <StatsOverviewTab
+                  rows={filteredRowsNoVerdict}
+                  accounts={filteredAccounts}
+                  accountStats={allAccountStats}
+                  age={age}
+                  bounds={bounds}
+                  filter={filter}
+                  onFilterChange={patchFilter}
+                  onSelectPost={setSelectedPost}
+                />
+              </TabsContent>
+
+              <TabsContent value="posts">
+                <StatsPostsTab
+                  rows={filteredRowsWithVerdict}
+                  age={age}
+                  mode={postMode}
+                  filter={filter}
+                  onModeChange={setPostMode}
+                  onFilterChange={patchFilter}
+                  onSelectPost={setSelectedPost}
+                />
+              </TabsContent>
+
+              <TabsContent value="channels">
+                <StatsChannelsTab
+                  accounts={filteredAccounts}
+                  rows={filteredRowsNoVerdict}
+                  accountStats={allAccountStats}
+                  age={age}
+                  bounds={bounds}
+                  onSelectChannel={setSelectedChannel}
+                />
+              </TabsContent>
+
+              <TabsContent value="rubrics">
+                <StatsRubricsTab
+                  rows={filteredRowsNoVerdict}
+                  age={age}
+                  onFilterChange={patchFilter}
+                  onSelectPost={setSelectedPost}
+                  onShowUnlabelledPosts={() => {
+                    patchFilter({ topic: NONE_KEY, verdict: "all" });
+                    setTab("posts");
+                  }}
+                />
+              </TabsContent>
+
+              <TabsContent value="audiences">
+                <StatsAudiencesTab
+                  accounts={filteredAccounts}
+                  rows={filteredRowsNoVerdict}
+                  accountStats={allAccountStats}
+                  age={age}
+                  bounds={bounds}
+                  onFilterAudience={(key) => patchFilter({ audience: filter.audience === key ? "" : key, account: "" })}
+                  onSelectChannel={setSelectedChannel}
+                />
+              </TabsContent>
+            </Tabs>
+          )}
+
+          <PostStatsSheet
+            projectId={projectId}
+            row={activePost}
+            allRows={comparedAll}
+            age={age}
+            topics={topics}
+            open={activePost !== null}
+            onOpenChange={(open) => !open && setSelectedPost(null)}
+            onMutated={() => void state.reload()}
+          />
+
+          <ChannelStatsSheet
+            projectId={projectId}
+            channel={activeChannel}
+            rows={filteredRowsNoVerdict}
+            accountStats={allAccountStats}
+            age={age}
+            open={activeChannel !== null}
+            onOpenChange={(open) => !open && setSelectedChannel(null)}
+            onFilterChannel={(accountId) => {
+              patchFilter({ account: accountId });
+              setTab("posts");
+            }}
+            onSelectPost={setSelectedPost}
+            onMutated={() => void state.reload()}
+          />
+        </>
       )}
     </V2Page>
   );
