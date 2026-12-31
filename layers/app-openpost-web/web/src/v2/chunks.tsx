@@ -175,34 +175,127 @@ export function ChunkPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  const [search, setSearch] = React.useState("");
+  const [kindFilter, setKindFilter] = React.useState("");
+  const [scopeFilter, setScopeFilter] = React.useState<"" | "auto" | "manual">("");
+  const [requiredOnly, setRequiredOnly] = React.useState(false);
+  const [inspectedId, setInspectedId] = React.useState<string | null>(null);
+
   const chunks = list.data?.chunks ?? [];
+  const filtered = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return chunks.filter((c) => {
+      if (q && !c.name.toLowerCase().includes(q) && !chunkKind(c.kind).label.toLowerCase().includes(q)) return false;
+      if (kindFilter && c.kind !== kindFilter) return false;
+      if (scopeFilter === "auto" && !c.auto) return false;
+      if (scopeFilter === "manual" && c.auto) return false;
+      if (requiredOnly && !c.required) return false;
+      return true;
+    });
+  }, [chunks, search, kindFilter, scopeFilter, requiredOnly]);
+
   if (list.data && chunks.length === 0) {
     return <p className="text-xs text-muted-foreground">В проекте нет чанков. Заготовки (логотипы, ссылки, шаблоны, промпты) заводятся в разделе «Чанки».</p>;
   }
+  const hiddenSelectedCount = value.filter((id) => !filtered.some((c) => c.id === id)).length;
+  const inspected = chunks.find((c) => c.id === inspectedId) ?? null;
+  const inspectedPreview = inspected ? preview?.find((p) => p.chunkId === inspected.id) ?? null : null;
   const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Добавить чанки">
-        {chunks.map((c) => {
-          const on = value.includes(c.id);
-          return (
-            <button
-              key={c.id}
-              type="button"
-              aria-pressed={on}
-              onClick={() => toggle(c.id)}
-              title={c.auto ? `Подключается сам (${chunkScopeLabel(c)}). Отметить — для всех площадок задания.` : "Подключается только если выбран"}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors",
-                on ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted",
-              )}
-            >
-              <KindIcon kind={c.kind} />
-              {c.name}
-              {c.auto && !on && <span className="text-[10px] opacity-60">авто</span>}
-            </button>
-          );
-        })}
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
+        <input
+          type="search"
+          aria-label="Поиск чанков"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Поиск чанка по названию или виду…"
+          className="h-8 rounded-md border bg-background px-2.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <select
+          aria-label="Вид чанка"
+          value={kindFilter}
+          onChange={(e) => setKindFilter(e.target.value)}
+          className="h-8 rounded-md border bg-background px-2 text-xs"
+        >
+          <option value="">Все виды</option>
+          {CHUNK_KINDS.map((k) => (
+            <option key={k.value} value={k.value}>{k.label}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Способ подключения чанка"
+          value={scopeFilter}
+          onChange={(e) => setScopeFilter(e.target.value as "" | "auto" | "manual")}
+          className="h-8 rounded-md border bg-background px-2 text-xs"
+        >
+          <option value="">Все</option>
+          <option value="auto">Авто</option>
+          <option value="manual">Вручную</option>
+        </select>
+        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs">
+          <input type="checkbox" checked={requiredOnly} onChange={(e) => setRequiredOnly(e.target.checked)} />
+          Обяз.
+        </label>
+      </div>
+      {hiddenSelectedCount > 0 && (
+        <p className="text-[11px] text-amber-800 dark:text-amber-200">
+          Скрыто фильтром выбранных: {hiddenSelectedCount} (отметки сохраняются).
+        </p>
+      )}
+      <div className={cn("grid gap-2", inspected ? "md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" : "")}>
+        <div className="flex flex-wrap content-start gap-1.5" role="group" aria-label="Добавить чанки">
+          {filtered.map((c) => {
+            const on = value.includes(c.id);
+            return (
+              <div key={c.id} className="inline-flex items-center overflow-hidden rounded-full border text-xs">
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggle(c.id)}
+                  title={c.auto ? `Подключается сам (${chunkScopeLabel(c)}). Отметить — для всех площадок задания.` : "Подключается только если выбран"}
+                  className={cn(
+                    "inline-flex items-center gap-1 px-2.5 py-1 transition-colors",
+                    on ? "bg-primary text-primary-foreground" : "bg-background hover:bg-muted",
+                  )}
+                >
+                  <KindIcon kind={c.kind} />
+                  {c.name}
+                  {c.auto && !on && <span className="text-[10px] opacity-60">авто</span>}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Подробнее о чанке ${c.name}`}
+                  title="Просмотр без изменения выбора"
+                  onClick={() => setInspectedId((cur) => (cur === c.id ? null : c.id))}
+                  className={cn(
+                    "border-l px-1.5 py-1 text-[10px] text-muted-foreground hover:bg-muted",
+                    inspectedId === c.id && "bg-muted text-foreground",
+                  )}
+                >
+                  ?
+                </button>
+              </div>
+            );
+          })}
+          {filtered.length === 0 && <span className="text-xs text-muted-foreground">По фильтрам чанки не найдены.</span>}
+        </div>
+        {inspected && (
+          <div className="space-y-1 rounded-md border bg-card p-2.5 text-xs">
+            <div className="flex items-center gap-1.5 font-medium">
+              <KindIcon kind={inspected.kind} className="text-muted-foreground" />
+              <span>{inspected.name}</span>
+              <span className="ml-auto text-muted-foreground">{chunkKind(inspected.kind).label}</span>
+            </div>
+            <p className="text-muted-foreground">
+              {inspected.required ? "Обязательный" : "По желанию"} · {chunkScopeLabel(inspected)}
+              {inspectedPreview ? ` · v${inspectedPreview.version}` : ""}
+            </p>
+            {inspectedPreview?.usage && <p className="whitespace-pre-wrap">{inspectedPreview.usage}</p>}
+            {inspectedPreview?.text && <p className="line-clamp-4 whitespace-pre-wrap text-muted-foreground">{inspectedPreview.text}</p>}
+            {!inspectedPreview && <p className="text-muted-foreground">Просмотр не меняет галочку выбора.</p>}
+          </div>
+        )}
       </div>
       {preview && (
         <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs">

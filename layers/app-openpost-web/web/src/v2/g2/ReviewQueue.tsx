@@ -63,6 +63,12 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   const reloadShell = useReloadShell();
   const [accountId, setAccountId] = React.useState<string | null>(idParam(server.query.account));
   const [topicId, setTopicId] = React.useState<string | null>(idParam(server.query.topic));
+  const [mediaFilter, setMediaFilter] = React.useState<"" | "text" | "image" | "video">(() => {
+    const m = server.query.media;
+    return m === "text" || m === "image" || m === "video" ? m : "";
+  });
+  const [langFilter, setLangFilter] = React.useState<string>(() => (typeof server.query.lang === "string" ? server.query.lang : ""));
+  const [overdueOnly, setOverdueOnly] = React.useState<boolean>(() => server.query.overdue === "1");
   const [groups, setGroups] = React.useState<GQueueGroup[] | null>(null);
   const [total, setTotal] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
@@ -81,7 +87,48 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   const [mode, setMode] = React.useState<PreviewMode>("mobile");
   const listRef = React.useRef<HTMLOListElement>(null);
 
-  const rows: Row[] = React.useMemo(() => (groups ?? []).flatMap((group) => group.variants.map((variant) => ({ variant, group }))), [groups]);
+  const allRows: Row[] = React.useMemo(() => (groups ?? []).flatMap((group) => group.variants.map((variant) => ({ variant, group }))), [groups]);
+  const languages = React.useMemo(
+    () => [...new Set(accounts.map((a) => a.language).filter((l): l is string => !!l))].sort(),
+    [accounts],
+  );
+  const rows: Row[] = React.useMemo(() => {
+    const nowMs = Date.parse(server.now) || Date.now();
+    return allRows.filter(({ variant }) => {
+      if (langFilter && variant.account?.language !== langFilter) return false;
+      if (mediaFilter) {
+        const media = variant.currentRevision?.media ?? variant.media;
+        const hasV = media.some((m) => m.kind === "video");
+        const hasI = media.some((m) => m.kind === "image");
+        if (mediaFilter === "video" && !hasV) return false;
+        if (mediaFilter === "image" && (!hasI || hasV)) return false;
+        if (mediaFilter === "text" && (hasV || hasI)) return false;
+      }
+      if (overdueOnly) {
+        const at = variant.effectiveScheduledAt ? Date.parse(variant.effectiveScheduledAt) : NaN;
+        if (!Number.isFinite(at) || at >= nowMs) return false;
+      }
+      return true;
+    });
+  }, [allRows, langFilter, mediaFilter, overdueOnly, server.now]);
+  const visibleGroups: GQueueGroup[] = React.useMemo(() => {
+    if (!groups) return [];
+    const ids = new Set(rows.map((r) => r.variant.id));
+    return groups.map((g) => ({ ...g, variants: g.variants.filter((v) => ids.has(v.id)) })).filter((g) => g.variants.length > 0);
+  }, [groups, rows]);
+  const queueStats = React.useMemo(() => {
+    const nowMs = Date.parse(server.now) || Date.now();
+    let overdue = 0;
+    let blocked = 0;
+    for (const { variant } of rows) {
+      const at = variant.effectiveScheduledAt ? Date.parse(variant.effectiveScheduledAt) : NaN;
+      if (Number.isFinite(at) && at < nowMs) overdue++;
+      const rev = variant.currentRevision;
+      const issues = checkLimits(networkOf(variant), { content: plainText(rev?.content ?? variant.content), title: rev?.title, media: (rev?.media ?? variant.media).map(toPreviewMedia) }, variant.format);
+      if (issues.some((i) => i.level === "error") || variant.needsHuman) blocked++;
+    }
+    return { posts: visibleGroups.length, variants: rows.length, overdue, blocked };
+  }, [rows, visibleGroups.length, server.now]);
 
   const load = React.useCallback(
     async (keepIndex?: number) => {
@@ -132,14 +179,21 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
   const outdated = shown && shown.id === linked.variant && linked.revision !== null && linked.revision !== shown.currentRevisionId ? linked.revision : null;
   React.useEffect(() => {
     if (!groups) return;
-    setUrlParams({ account: accountId, topic: topicId, panel: null });
+    setUrlParams({
+      account: accountId,
+      topic: topicId,
+      media: mediaFilter || null,
+      lang: langFilter || null,
+      overdue: overdueOnly ? "1" : null,
+      panel: null,
+    });
     setUrlModels({
       publication: shown?.publicationId,
       account: shown?.accountId,
       variant: shown?.id,
       revision: outdated ?? shown?.currentRevisionId,
     });
-  }, [groups, accountId, topicId, shown?.id, shown?.currentRevisionId, outdated]);
+  }, [groups, accountId, topicId, mediaFilter, langFilter, overdueOnly, shown?.id, shown?.currentRevisionId, outdated]);
 
   // New submissions / decisions from elsewhere: refresh the queue (selection is kept if it's still there).
   useLiveRefresh(() => void load());
@@ -242,8 +296,30 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
           </option>
         ))}
       </NativeSelect>
+      {languages.length > 0 && (
+        <NativeSelect aria-label="Язык" value={langFilter} onChange={(e) => setLangFilter(e.target.value)}>
+          <option value="">Все языки</option>
+          {languages.map((l) => (
+            <option key={l} value={l}>{l}</option>
+          ))}
+        </NativeSelect>
+      )}
+      <NativeSelect aria-label="Медиа" value={mediaFilter} onChange={(e) => setMediaFilter(e.target.value as "" | "text" | "image" | "video")}>
+        <option value="">Любой формат</option>
+        <option value="text">Только текст</option>
+        <option value="image">С картинками</option>
+        <option value="video">С видео</option>
+      </NativeSelect>
+      <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs">
+        <input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} />
+        Просроченные
+      </label>
       <span className="text-sm text-muted-foreground">
-        {groups ? `Показано ${rows.length} из ${total}` : ""}
+        {groups
+          ? `Постов: ${queueStats.posts} · Вариантов: ${queueStats.variants} из ${total}` +
+            (queueStats.overdue ? ` · Просрочено: ${queueStats.overdue}` : "") +
+            (queueStats.blocked ? ` · Заблокировано: ${queueStats.blocked}` : "")
+          : ""}
       </span>
       <span className="ml-auto hidden text-xs text-muted-foreground md:inline">
         <kbd className="rounded border px-1">A</kbd> утвердить · <kbd className="rounded border px-1">R</kbd> на доработку ·{" "}
@@ -260,13 +336,13 @@ function ReviewQueue({ server, projectId }: { server: V2ServerProps; projectId: 
       <ProjectQuestions projectId={projectId} />
       {filters}
       {rows.length === 0 ? (
-        <EmptyState title={accountId || topicId ? "По этим фильтрам ничего не ждёт решения" : "Всё согласовано"}>
-          {accountId || topicId ? "Сбросьте фильтры, чтобы увидеть всю очередь." : "Новые варианты появятся здесь, когда агент отправит их на согласование."}
+        <EmptyState title={accountId || topicId || mediaFilter || langFilter || overdueOnly ? "По этим фильтрам ничего не ждёт решения" : "Всё согласовано"}>
+          {accountId || topicId || mediaFilter || langFilter || overdueOnly ? "Сбросьте фильтры, чтобы увидеть всю очередь." : "Новые варианты появятся здесь, когда агент отправит их на согласование."}
         </EmptyState>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <ol ref={listRef} aria-label="Ждут согласования" className="space-y-4">
-            {groups.map((g) => (
+            {visibleGroups.map((g) => (
               <li key={g.publication.id} className="overflow-hidden rounded-xl border bg-card">
                 <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
                   <a href={g.variants[0] ? editorHref(projectId, g.variants[0]) : routes.publication(projectId, g.publication.id)} className="font-medium hover:underline">
