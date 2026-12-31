@@ -27,17 +27,32 @@ import { ConfirmDialog, Field, FormError } from "@/v2/g1/ui";
 
 // ---- data --------------------------------------------------------------------------------
 
+export interface AudienceRuleInput {
+  audienceIds?: string[];
+  categories?: string[];
+  networks?: string[];
+}
+
 export interface PostTypeRow {
   id: string;
   projectId: string;
   name: string;
+  color?: string | null;
+  prompt?: string | null;
   description: string | null;
+  expectedOutput?: string | null;
+  formats?: string[];
   accountIds: string[];
+  excludedAccountIds?: string[];
+  selectionMode?: "accounts" | "rules";
+  audienceRules?: AudienceRuleInput[];
+  networkFormats?: Record<string, VariantFormat[]>;
   variantFormats: Record<string, VariantFormat[]>;
+  mediaPresets?: string[];
   isDefault: boolean;
 }
 
-export const POST_TYPE_FIELDS = `id projectId name description accountIds variantFormats isDefault`;
+export const POST_TYPE_FIELDS = `id projectId name color prompt description expectedOutput formats accountIds excludedAccountIds selectionMode audienceRules networkFormats variantFormats mediaPresets isDefault`;
 
 /** The minimum a platform chip needs (GAccount, AccountRow and friends all fit). */
 export interface ChoiceAccount {
@@ -53,16 +68,16 @@ export interface ChoiceAccount {
   audience?: { id: string; name: string; language: string | null } | null;
 }
 
-const CHOICES_QUERY = `query PostTypeChoices($projectId: ID!) {
-  postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
+const CHOICES_QUERY = `query TopicPlatformChoices($projectId: ID!) {
+  topics(projectId: $projectId) { ${POST_TYPE_FIELDS} }
   accounts(projectId: $projectId) { id name socialNetwork category url isActive language publishMode formats audience { id name language } }
 }`;
 
-/** Post types + the project's accounts for PlatformChooser. */
+/** Unified topics + the project's accounts for PlatformChooser. */
 export function usePlatformChoices(projectId: string) {
-  const q = useGql<{ postTypes: PostTypeRow[]; accounts: ChoiceAccount[] }>(CHOICES_QUERY, { projectId }, [projectId]);
+  const q = useGql<{ topics: PostTypeRow[]; accounts: ChoiceAccount[] }>(CHOICES_QUERY, { projectId }, [projectId]);
   return {
-    postTypes: q.data?.postTypes ?? [],
+    postTypes: q.data?.topics ?? [],
     accounts: q.data?.accounts ?? [],
     loading: q.loading && !q.data,
     error: q.error,
@@ -118,7 +133,7 @@ function PlatformChip({ account, on, onClick, muted }: { account: ChoiceAccount;
   );
 }
 
-function GroupedChips({ accounts, value, onToggle }: { accounts: ChoiceAccount[]; value: string[]; onToggle: (id: string) => void }) {
+export function GroupedChips({ accounts, value, onToggle }: { accounts: ChoiceAccount[]; value: string[]; onToggle: (id: string) => void }) {
   const byAudience = audienceGroups(accounts);
   if (byAudience) {
     return (
@@ -288,8 +303,9 @@ export function PlatformChooser({
   const everyAccount = includeInactive ? allAccounts : allAccounts.filter((a) => a.isActive !== false || value.includes(a.id));
   const accounts = inAudience(everyAccount, audienceId);
   const type = postTypeId != null ? postTypes.find((t) => t.id === postTypeId) ?? null : null;
-  const inType = type ? typeAccountIds(type, accounts) : [];
-  const others = accounts.filter((a) => !inType.includes(a.id));
+  const typeDefinesAccounts = type != null && (type.accountIds.length > 0 || type.selectionMode === "rules");
+  const inType = typeDefinesAccounts ? typeAccountIds(type, accounts) : [];
+  const others = typeDefinesAccounts ? accounts.filter((a) => !inType.includes(a.id)) : [];
   const extraSelected = others.filter((a) => value.includes(a.id)).length;
   const [showOthers, setShowOthers] = React.useState(false);
   const toggle = (id: string) =>
@@ -297,14 +313,20 @@ export function PlatformChooser({
 
   const pickType = (t: PostTypeRow | null) => {
     if (!t) return onChange({ postTypeId: null, accountIds: value });
-    onChange({ postTypeId: t.id, accountIds: typeAccountIds(t, accounts, { activeOnly: !includeInactive }) });
+    if (t.accountIds.length > 0) {
+      return onChange({ postTypeId: t.id, accountIds: typeAccountIds(t, accounts, { activeOnly: !includeInactive }) });
+    }
+    // Prompt-only topic (no preset accounts): keep current platform selection.
+    return onChange({ postTypeId: t.id, accountIds: value });
   };
 
-  // An audience leaves selected only its platforms (of the type, if one is chosen).
+  // An audience leaves selected only its platforms (of the topic, if it defines platforms).
   const pickAudience = (next: string | null) => {
     setAudienceId(next);
     const scope = inAudience(everyAccount, next);
-    if (type) return onChange({ postTypeId, accountIds: typeAccountIds(type, scope, { activeOnly: !includeInactive }) });
+    if (typeDefinesAccounts && type) {
+      return onChange({ postTypeId, accountIds: typeAccountIds(type, scope, { activeOnly: !includeInactive }) });
+    }
     if (next == null) return;
     onChange({ postTypeId, accountIds: scope.filter((a) => includeInactive || a.isActive !== false).map((a) => a.id) });
   };
@@ -325,7 +347,7 @@ export function PlatformChooser({
 
   return (
     <div className={cn("space-y-3", compact && "space-y-2")}>
-      <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Тип поста">
+      <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="Тема">
         {postTypes.map((t) => {
           const on = t.id === postTypeId;
           return (
@@ -335,13 +357,17 @@ export function PlatformChooser({
               role="radio"
               aria-checked={on}
               onClick={() => pickType(t)}
-              title={t.description ?? undefined}
+              title={t.prompt ?? t.description ?? undefined}
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 on ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-accent",
               )}
             >
-              <Layers className="h-3.5 w-3.5" aria-hidden />
+              {t.color ? (
+                <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15" style={{ backgroundColor: t.color }} />
+              ) : (
+                <Layers className="h-3.5 w-3.5" aria-hidden />
+              )}
               {t.name}
             </button>
           );
@@ -357,17 +383,17 @@ export function PlatformChooser({
               postTypeId == null ? "border-primary bg-primary/5 font-medium" : "text-muted-foreground hover:bg-accent",
             )}
           >
-            Свой набор
+            Без темы
           </button>
         )}
-        <a href={routes.accounts(projectId)} className="ml-1 text-xs text-muted-foreground underline-offset-2 hover:underline">
-          {postTypes.length ? "Настроить типы" : "Создать тип поста, чтобы не выбирать площадки каждый раз"}
+        <a href={routes.topics(projectId)} className="ml-1 text-xs text-muted-foreground underline-offset-2 hover:underline">
+          {postTypes.length ? "Настроить темы" : "Создать тему, чтобы не выбирать площадки каждый раз"}
         </a>
       </div>
 
       <AudienceFilter accounts={everyAccount} value={audienceId} onChange={pickAudience} />
 
-      {type ? (
+      {type && typeDefinesAccounts ? (
         <div className="space-y-2">
           {inType.length ? (
             <>
@@ -378,14 +404,16 @@ export function PlatformChooser({
               </div>
               <p className="text-xs text-muted-foreground">
                 {chosenInType === inType.length
-                  ? "Все площадки типа. Нажмите на площадку, чтобы не публиковать на ней этот пост."
-                  : `${chosenInType} из ${inType.length}: снятые площадки пропускаются только здесь, тип не меняется.`}
+                  ? "Все площадки темы. Нажмите на площадку, чтобы не публиковать на ней этот пост."
+                  : `${chosenInType} из ${inType.length}: снятые площадки пропускаются только здесь, тема не меняется.`}
               </p>
             </>
           ) : (
             <p className="text-sm text-muted-foreground">
-              В типе «{type.name}» нет площадок{audienceId != null ? " этой аудитории" : ""}.{" "}
-              <a className="underline underline-offset-2" href={routes.accounts(projectId)}>
+              {type.selectionMode === "rules"
+                ? `В теме «${type.name}» площадки подбираются по правилам аудиторий.`
+                : `В теме «${type.name}» нет площадок${audienceId != null ? " этой аудитории" : ""}.`}{" "}
+              <a className="underline underline-offset-2" href={routes.topics(projectId)}>
                 Настроить
               </a>
             </p>
@@ -410,7 +438,7 @@ export function PlatformChooser({
           )}
         </div>
       ) : requirePostType ? (
-        postTypes.length > 0 && <p className="text-sm text-muted-foreground">Выберите тип поста для контент-плана.</p>
+        postTypes.length > 0 && <p className="text-sm text-muted-foreground">Выберите тему для контент-плана.</p>
       ) : (
         <GroupedChips accounts={accounts} value={value} onToggle={toggle} />
       )}

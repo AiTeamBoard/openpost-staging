@@ -27,8 +27,8 @@ import { formatAgo, formatShortDateTime } from "@/v2/format";
 import { ACCOUNT_FIELDS, blankToNull, errorText, gql, readError, useGql, type AccountGroupRow, type AccountRow } from "@/v2/g1/api";
 import { ConfirmDialog, EmptyState, ErrorState, Field, FormError, LoadingState } from "@/v2/g1/ui";
 import { PublishModeSection } from "@/v2/g1/sender";
-import { PostTypesSection } from "@/v2/postTypes";
 import { AudienceSelect, AudiencesSection, audienceLabel, useAudiences } from "@/v2/audiences";
+import { routes } from "@/v2/routes";
 
 const QUERY = `query G1Accounts($projectId: ID!) { accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } } }`;
 
@@ -527,7 +527,15 @@ export default function AccountsPage(props: V2ServerProps) {
             />
           )}
           {total > 0 && <AudiencesSection projectId={projectId} accounts={groups.flatMap((g) => g.accounts)} onChanged={() => void reload()} />}
-          {total > 0 && <PostTypesSection projectId={projectId} version={data} />}
+          {total > 0 && (
+            <p className="rounded-lg border border-dashed px-4 py-2.5 text-sm text-muted-foreground">
+              Наборы площадок, форматы по умолчанию и правила по аудиториям теперь настраиваются в разделе{" "}
+              <a href={routes.topics(projectId)} className="font-medium text-foreground underline underline-offset-2">
+                Темы
+              </a>
+              .
+            </p>
+          )}
           {total > 0 &&
             ACCOUNT_CATEGORIES.map((category) => {
               const accounts = groups.find((g) => g.category === category)?.accounts ?? [];

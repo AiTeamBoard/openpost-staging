@@ -88,14 +88,6 @@ export function StatsFilters({
     return list;
   }, [topics, allRows]);
 
-  const postTypeOptions = React.useMemo(() => {
-    const names = [...new Set(allRows.map((r) => r.postTypeName).filter((x): x is string => Boolean(x)))].sort();
-    if (!names.length) return [];
-    const list = names.map((n) => ({ value: n, label: n }));
-    if (allRows.some((r) => !r.postTypeName)) list.push({ value: NONE_KEY, label: "Без типа" });
-    return list;
-  }, [allRows]);
-
   const formatOptions = React.useMemo(() => {
     const formats = [...new Set(allRows.map((r) => r.format || "post"))].sort();
     return formats.map((f) => ({ value: f, label: formatLabelRu(f) }));
@@ -168,10 +160,7 @@ export function StatsFilters({
         <FilterSelect label="Аудитория" value={filter.audience} onChange={(v) => onChange({ audience: v, account: "" })} options={audienceOptions} className="min-w-40" />
         <FilterSelect label="Соцсеть" value={filter.network} onChange={(v) => onChange({ network: v, account: "" })} options={networkOptions} className="min-w-32" />
         <FilterSelect label="Канал" value={filter.account} onChange={(v) => onChange({ account: v })} options={accountOptions} className="min-w-40" />
-        <FilterSelect label="Рубрика" value={filter.topic} onChange={(v) => onChange({ topic: v })} options={topicOptions} className="min-w-36" />
-        {postTypeOptions.length > 0 && (
-          <FilterSelect label="Тип поста" value={filter.postType} onChange={(v) => onChange({ postType: v })} options={postTypeOptions} className="min-w-32" />
-        )}
+        <FilterSelect label="Тема" value={filter.topic} onChange={(v) => onChange({ topic: v })} options={topicOptions} className="min-w-36" />
         <FilterSelect label="Формат" value={filter.format} onChange={(v) => onChange({ format: v })} options={formatOptions} className="min-w-32" />
         <FilterSelect
           label="Срез возраста"

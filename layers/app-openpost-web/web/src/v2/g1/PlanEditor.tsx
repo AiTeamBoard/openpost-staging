@@ -82,6 +82,7 @@ interface PlanDraft {
 function draftFrom(plan: PlanRow | null): PlanDraft {
   const s = plan?.schedule ?? null;
   const offers = plan ? isIdeasMode(plan.ideas, plan.picks) : null;
+  const linkedTopicId = plan?.topicId ?? plan?.postTypeId ?? null;
   return {
     ideasMode: offers,
     ideas: offers ? plan!.ideas : DEFAULT_IDEAS,
@@ -97,27 +98,28 @@ function draftFrom(plan: PlanRow | null): PlanDraft {
     monthDay: s?.monthDay ?? 1,
     cron: plan?.cron ?? "0 10 * * 1",
     brief: plan?.brief ?? "",
-    topicId: plan?.topicId ?? null,
-    postTypeId: plan?.postTypeId ?? null,
-    accountIds: plan ? (plan.postTypeId != null ? plan.accounts.map((a) => a.id) : plan.accountIds) : [],
+    topicId: linkedTopicId,
+    postTypeId: linkedTopicId,
+    accountIds: plan ? (plan.postTypeId != null ? plan.accounts.map((a) => a.id) : plan.accountIds.length ? plan.accountIds : plan.accounts.map((a) => a.id)) : [],
     prototypeAccountId: plan?.prototypeAccountId ?? null,
     chunkIds: plan?.chunkIds ?? [],
     // A new plan has no topic yet: nothing is marked until one is chosen.
     formats: plan?.formats ?? [],
     // A saved plan keeps exactly what was marked.
     formatPicks: plan ? {
-      ...Object.fromEntries(plan.postTypeId == null ? plan.accounts.map((a) => [a.id, null]) : []),
+      ...Object.fromEntries(linkedTopicId == null ? plan.accounts.map((a) => [a.id, null]) : []),
       ...plan.variantFormats as FormatPicks,
     } : {},
   };
 }
 
-/** Bound to a post type → the skipped platforms; else the explicit list. */
+/** Bound to a topic with preset platforms/rules → skipped platforms; else the explicit list. */
 function platformInput(d: PlanDraft, postTypes: PostTypeRow[], accounts: ChoiceAccount[]) {
-  const type = d.postTypeId != null ? postTypes.find((t) => t.id === d.postTypeId) : null;
-  if (!type) return { postTypeId: null, excludedAccountIds: [], accountIds: d.accountIds };
-  const typeIds = typeAccountIds(type, accounts);
-  return { postTypeId: type.id, excludedAccountIds: typeIds.filter((id) => !d.accountIds.includes(id)), accountIds: d.accountIds };
+  const topic = d.topicId != null ? postTypes.find((t) => t.id === d.topicId) : null;
+  const inherits = topic != null && (topic.accountIds.length > 0 || topic.selectionMode === "rules");
+  if (!inherits) return { topicId: d.topicId, postTypeId: null, excludedAccountIds: [], accountIds: d.accountIds };
+  const typeIds = typeAccountIds(topic, accounts);
+  return { topicId: topic.id, postTypeId: null, excludedAccountIds: typeIds.filter((id) => !d.accountIds.includes(id)), accountIds: d.accountIds };
 }
 
 function scheduleInput(d: PlanDraft): { frequency: string; time: string; weekdays?: number[]; monthDay?: number } | null {
@@ -291,13 +293,21 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
     setTab("runs");
   }, [started]);
 
-  // A new plan starts with the project's default post type.
+  // A new plan starts with the project's default topic.
   const typesApplied = React.useRef(!!plan);
   React.useEffect(() => {
     if (typesApplied.current || choices.loading) return;
     typesApplied.current = true;
     const def = defaultPostType(choices.postTypes);
-    if (def) setDraft((d) => (d.accountIds.length ? d : { ...d, postTypeId: def.id, accountIds: typeAccountIds(def, choices.accounts) }));
+    if (def) {
+      setDraft((d) => (d.accountIds.length ? d : {
+        ...d,
+        topicId: def.id,
+        postTypeId: def.id,
+        formats: def.formats ?? d.formats,
+        accountIds: def.accountIds.length ? typeAccountIds(def, choices.accounts) : d.accountIds,
+      }));
+    }
   }, [choices.loading, choices.postTypes, choices.accounts]);
 
   // A live refetch hands in a new `plan` object: take the server values only when this is another
@@ -323,13 +333,6 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       return { ...d, mode };
     });
 
-  const setTopic = (value: string) => {
-    const topicId = value === "none" ? null : value;
-    const topic = topics.find((t) => t.id === topicId);
-    // A new topic brings its formats; no topic, nothing marked.
-    setDraft((d) => ({ ...d, topicId, formats: topic?.formats ?? [], formatPicks: {} }));
-  };
-
   const toggleDay = (day: number, on: boolean) =>
     setDraft((d) => ({ ...d, weekdays: on ? [...d.weekdays.filter((x) => x !== day), day] : d.weekdays.filter((x) => x !== day) }));
 
@@ -344,11 +347,10 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
       : ideaNumbersError(draft.ideas, draft.picks)
     : null;
 
-  const postType = choices.postTypes.find((type) => type.id === draft.postTypeId);
-  const requirePostType = !plan || plan.postTypeId != null;
+  const postType = choices.postTypes.find((type) => type.id === draft.topicId);
+  const requirePostType = false;
   const valid =
     !ideasError &&
-    (!requirePostType || !!postType) &&
     draft.name.trim() &&
     draft.brief.trim() &&
     (draft.mode === "custom" ? draft.cron.trim() : /^\d{1,2}:\d{2}$/.test(draft.time)) &&
@@ -544,24 +546,6 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
 
             <fieldset className="space-y-4">
               <legend className="mb-2 text-sm font-semibold">Что делать агенту</legend>
-              <Field label="Тема" htmlFor="plan-topic" hint={topics.length === 0 ? "В проекте нет тем: их можно завести в разделе «Темы»." : undefined}>
-                <Select value={draft.topicId === null ? "none" : String(draft.topicId)} onValueChange={setTopic}>
-                  <SelectTrigger id="plan-topic" className="sm:max-w-sm" aria-invalid={badField === "topicId" || undefined}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Без темы</SelectItem>
-                    {topics.map((t) => (
-                      <SelectItem key={t.id} value={String(t.id)}>
-                        <span className="flex items-center gap-2">
-                          <span aria-hidden className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: t.color ?? "#94A3B8" }} />
-                          {t.name}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
               <Field label="Задание агенту" htmlFor="plan-brief" hint="Это текст задания, которое план будет создавать при каждом запуске.">
                 <Textarea
                   id="plan-brief"
@@ -573,28 +557,35 @@ export function PlanEditor({ projectId, timezone, plan, groups, topics, initialT
                   aria-invalid={badField === "brief" || undefined}
                 />
               </Field>
-              <Field label="Тип поста и площадки">
+              <Field label="Тема и площадки">
                 <div className={cn(badField === "accountIds" && "rounded-md ring-1 ring-red-500")}>
                   {choices.loading ? (
-                    requirePostType
-                      ? <p className="text-sm text-muted-foreground">Загружаем типы постов…</p>
-                      : <AccountMultiSelect groups={groups} value={draft.accountIds} onChange={(v) => set("accountIds", v)} />
+                    <AccountMultiSelect groups={groups} value={draft.accountIds} onChange={(v) => set("accountIds", v)} />
                   ) : (
                     <PlatformChooser
                       projectId={projectId}
                       postTypes={choices.postTypes}
                       accounts={choices.accounts}
-                      postTypeId={draft.postTypeId}
+                      postTypeId={draft.topicId}
                       value={draft.accountIds}
-                      onChange={(next) => setDraft((d) => ({ ...d, postTypeId: next.postTypeId, accountIds: next.accountIds }))}
+                      onChange={(next) => {
+                        const topic = topics.find((t) => t.id === next.postTypeId);
+                        setDraft((d) => ({
+                          ...d,
+                          topicId: next.postTypeId,
+                          postTypeId: next.postTypeId,
+                          accountIds: next.accountIds,
+                          ...(next.postTypeId !== d.topicId ? { formats: topic?.formats ?? [], formatPicks: {} } : {}),
+                        }));
+                      }}
                       typeOnly
                       requirePostType={requirePostType}
                       includeInactive
                     />
                   )}
-                  {draft.postTypeId != null && (
+                  {draft.topicId != null && postType && (postType.accountIds.length > 0 || postType.selectionMode === "rules") && (
                     <p className="mt-1.5 text-xs text-muted-foreground">
-                      Площадки, добавленные в тип позже, будут доступны при следующих запусках плана.
+                      Изменения площадок и правил в теме автоматически применяются к следующим запускам плана.
                     </p>
                   )}
                   <div className="mt-2">

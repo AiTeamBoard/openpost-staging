@@ -134,10 +134,9 @@ export function StatsRubricsTab({
   onShowUnlabelledPosts: () => void;
 }) {
   const hasTopics = rows.some((r) => r.rubricId !== null);
-  const hasPostTypes = rows.some((r) => r.postTypeName !== null);
   const hasPlans = rows.some((r) => r.planId !== null);
 
-  const [groupBy, setGroupBy] = React.useState<StatsRubricGroup>(hasTopics || !hasPostTypes ? "topic" : "postType");
+  const [groupBy, setGroupBy] = React.useState<StatsRubricGroup>("topic");
   const groups = React.useMemo(() => summarizeRubrics(rows, age, groupBy), [rows, age, groupBy]);
   const formats = React.useMemo(() => summarizeFormats(rows, age, formatLabelRu), [rows, age]);
   const unlabelledCount = rows.filter((r) => r.rubricId === null).length;
@@ -147,19 +146,18 @@ export function StatsRubricsTab({
       <section className="rounded-xl border bg-card">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
           <div>
-            <h3 className="text-sm font-semibold">Эффективность по рубрикам</h3>
+            <h3 className="text-sm font-semibold">Эффективность по темам</h3>
             <p className="text-xs text-muted-foreground">
               Индекс ×ratio сравнивает посты внутри своей площадки, чтобы крупные и малые каналы не искажали рейтинг.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {(hasPostTypes || hasPlans) && (
+            {hasPlans && (
               <div className="inline-flex rounded-md border bg-muted/50 p-0.5 text-xs">
                 {(
                   [
                     ["topic", "Темы"],
-                    ...(hasPostTypes ? ([["postType", "Типы постов"]] as const) : []),
-                    ...(hasPlans ? ([["plan", "Контент-планы"]] as const) : []),
+                    ["plan", "Контент-планы"],
                   ] as Array<readonly [StatsRubricGroup, string]>
                 ).map(([key, label]) => (
                   <button

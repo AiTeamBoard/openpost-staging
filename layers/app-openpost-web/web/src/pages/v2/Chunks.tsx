@@ -34,7 +34,6 @@ import { FORMAT_META } from "@/v2/formats";
 const QUERY = `query Chunks($projectId: ID!) {
   chunks(projectId: $projectId, includeInactive: true) { ${CHUNK_FIELDS} }
   topics(projectId: $projectId) { id name }
-  postTypes(projectId: $projectId) { id name }
   audiences(projectId: $projectId) { id name }
   accountGroups(projectId: $projectId) { accounts { id name socialNetwork } }
 }`;
@@ -43,7 +42,6 @@ const VERSIONS = `query ChunkVersions($id: ID!) { chunk(id: $id) { id currentVer
 
 interface Refs {
   topics: Array<{ id: string; name: string }>;
-  postTypes: Array<{ id: string; name: string }>;
   audiences: Array<{ id: string; name: string }>;
   accounts: Array<{ id: string; name: string; socialNetwork: string }>;
 }
@@ -309,7 +307,7 @@ function ChunkDialog({
       required: draft.required,
       auto: draft.auto,
       isActive: draft.isActive,
-      bindings: draft.bindings,
+      bindings: { ...draft.bindings, postTypeIds: [] },
       text: draft.text.trim() ? draft.text : null,
       usage: draft.usage.trim() || null,
       mediaIds: draft.media.map((m) => m.id),
@@ -420,11 +418,10 @@ function ChunkDialog({
             <div className="space-y-2 rounded-md border p-3">
               <div className="text-sm font-medium">Куда подключать</div>
               <p className="text-xs text-muted-foreground">
-                Ничего не выбрано — во все задания проекта. Выбранные условия должны совпасть все. Темы и типы постов — для задания целиком;
+                Ничего не выбрано — во все задания проекта. Выбранные условия должны совпасть все. Темы — для задания целиком;
                 аудитории, площадки, сети и форматы — только для этих площадок задания. В каждой строке можно выбрать несколько.
               </p>
               <Chips label="Темы" items={refs.topics} value={draft.bindings.topicIds} onChange={(v) => setBinding("topicIds", v)} />
-              <Chips label="Типы постов" items={refs.postTypes} value={draft.bindings.postTypeIds} onChange={(v) => setBinding("postTypeIds", v)} />
               <Chips label="Аудитории" items={refs.audiences} value={draft.bindings.audienceIds} onChange={(v) => setBinding("audienceIds", v)} />
               <Chips
                 label="Сети"
@@ -491,7 +488,6 @@ function scopeText(c: ChunkRow, refs: Refs): string {
   const name = (list: Array<{ id: string; name: string }>, ids: string[]) => ids.map((id) => list.find((x) => x.id === id)?.name ?? `#${shortId(id)}`);
   const parts = [
     ...name(refs.topics, b.topicIds).map((n) => `тема «${n}»`),
-    ...name(refs.postTypes, b.postTypeIds).map((n) => `тип «${n}»`),
     ...name(refs.audiences, b.audienceIds).map((n) => `аудитория «${n}»`),
     ...b.networks.map((n) => networkMeta(n).label),
     ...(b.formats ?? []).map((f) => CHUNK_FORMAT_LABELS[f] ?? f),
@@ -509,7 +505,6 @@ export default function ChunksPage(props: V2ServerProps) {
   const refs: Refs = React.useMemo(
     () => ({
       topics: data?.topics ?? [],
-      postTypes: data?.postTypes ?? [],
       audiences: data?.audiences ?? [],
       accounts: (data?.accountGroups ?? []).flatMap((g) => g.accounts),
     }),

@@ -193,17 +193,32 @@ export interface AccountGroupRow {
   accounts: AccountRow[];
 }
 
+export interface AudienceRuleRow {
+  audienceIds?: string[];
+  categories?: string[];
+  networks?: string[];
+}
+
 export interface TopicRow {
   id: string;
   projectId: string;
   name: string;
   color: string | null;
   prompt: string | null;
+  description: string | null;
   expectedOutput: string | null;
   formats: string[];
+  accountIds: string[];
+  excludedAccountIds: string[];
+  selectionMode: "accounts" | "rules";
+  audienceRules: AudienceRuleRow[];
+  networkFormats: Record<string, string[]>;
+  variantFormats: Record<string, string[]>;
+  mediaPresets: string[];
+  isDefault: boolean;
 }
 
-export const TOPIC_FIELDS = `id projectId name color prompt expectedOutput formats`;
+export const TOPIC_FIELDS = `id projectId name color prompt description expectedOutput formats accountIds excludedAccountIds selectionMode audienceRules networkFormats variantFormats mediaPresets isDefault`;
 
 export interface PlanSchedule {
   frequency: "daily" | "weekly" | "monthly";

@@ -49,8 +49,7 @@ const QUERY = `query G3Home($projectId: ID!) {
   working: tasks(filter: { projectId: $projectId, status: ["claimed"], limit: 10 }) { total items { ${TASK_FIELDS} } }
   contentPlans(projectId: $projectId) { id name isActive nextRunAt accounts { id name socialNetwork } }
   accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } }
-  topics(projectId: $projectId) { id name color prompt expectedOutput formats }
-  postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
+  topics(projectId: $projectId) { ${POST_TYPE_FIELDS} }
   notifications(projectId: $projectId, limit: 10) { ${NOTIFICATION_FIELDS} }
   questions: taskQuestions(projectId: $projectId) { ${QUESTION_FIELDS} task { id title projectId } }
   workers { ${WORKER_FIELDS} }
@@ -78,8 +77,7 @@ interface HomeData {
   working: { total: number; items: GTask[] };
   contentPlans: Array<{ id: string; name: string; isActive: boolean; nextRunAt: string | null; accounts: GAccount[] }>;
   accountGroups: AccountGroupData[];
-  topics: GTopic[];
-  postTypes: PostTypeRow[];
+  topics: Array<GTopic & PostTypeRow>;
   notifications: GNotification[];
   workers: GWorker[];
 }
@@ -161,7 +159,7 @@ function Home({ d, projectId, now, onReload, error }: { d: HomeData; projectId: 
         <Counter label="Опубликовано за 7 дней" value={c.publishedLast7d} href={routes.published(projectId) + "?status=published"} />
       </div>
 
-      <QuickTask projectId={projectId} groups={d.accountGroups} topics={d.topics} postTypes={d.postTypes} />
+      <QuickTask projectId={projectId} groups={d.accountGroups} topics={d.topics} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
@@ -402,22 +400,19 @@ function QuickTask({
   projectId,
   groups,
   topics,
-  postTypes,
 }: {
   projectId: string;
   groups: AccountGroupData[];
-  topics: GTopic[];
-  postTypes: PostTypeRow[];
+  topics: Array<GTopic & PostTypeRow>;
 }) {
   const accounts = React.useMemo(() => groups.flatMap((g) => g.accounts), [groups]);
   const [text, setText] = React.useState("");
-  const [postTypeId, setPostTypeId] = React.useState<string | null>(() => defaultPostType(postTypes)?.id ?? null);
+  const [topicId, setTopicId] = React.useState<string | null>(() => defaultPostType(topics)?.id ?? null);
   const [accountIds, setAccountIds] = React.useState<string[]>(() => {
-    const def = defaultPostType(postTypes);
-    return def ? typeAccountIds(def, accounts, { activeOnly: true }) : [];
+    const def = defaultPostType(topics);
+    return def && def.accountIds.length > 0 ? typeAccountIds(def, accounts, { activeOnly: true }) : [];
   });
   const [prototypeId, setPrototypeId] = React.useState<string | null>(null);
-  const [topicId, setTopicId] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -427,18 +422,18 @@ function QuickTask({
     setBusy(true);
     setError(null);
     try {
-      const topic = topics.find((t) => String(t.id) === topicId);
+      const topic = topics.find((t) => String(t.id) === String(topicId));
       const r = await gql<{ createTask: GTask }>(CREATE_TASK, {
         input: {
           projectId,
           type: "generate",
           instructions: text.trim(),
           accountIds,
-          postTypeId,
+          postTypeId: null,
           prototypeAccountId: prototypeInput(prototypeId, accountIds, accounts),
           topicId: topic ? topic.id : null,
           formats: topic?.formats.length ? topic.formats : null,
-          variantFormats: channelFormats(accounts, accountIds, topic?.formats ?? [], {}, postTypes.find((type) => type.id === postTypeId)?.variantFormats),
+          variantFormats: channelFormats(accounts, accountIds, topic?.formats ?? [], {}, topic?.variantFormats),
         },
       });
       navigate(routes.task(projectId, r.createTask.id));
@@ -473,12 +468,12 @@ function QuickTask({
         <div className="min-w-0 flex-1">
           <PlatformChooser
             projectId={projectId}
-            postTypes={postTypes}
+            postTypes={topics}
             accounts={accounts}
-            postTypeId={postTypeId}
+            postTypeId={topicId}
             value={accountIds}
             onChange={(next) => {
-              setPostTypeId(next.postTypeId);
+              setTopicId(next.postTypeId);
               setAccountIds(next.accountIds);
             }}
             compact
@@ -487,22 +482,9 @@ function QuickTask({
             <PrototypeSelect accounts={accounts} selected={accountIds} value={prototypeId} onChange={setPrototypeId} />
           </div>
         </div>
-        <div className="flex items-center gap-2 text-sm">
-          <label htmlFor="g3-quick-topic" className="text-muted-foreground">
-            Тема
-          </label>
-          <select id="g3-quick-topic" value={topicId} onChange={(e) => setTopicId(e.target.value)} className="h-8 rounded-md border border-input bg-background px-2 text-sm">
-            <option value="">Без темы</option>
-            {topics.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-          <a href={routes.newTask(projectId)} className="whitespace-nowrap text-xs text-sky-700 dark:text-sky-300 hover:underline">
-            Подробная форма
-          </a>
-        </div>
+        <a href={routes.newTask(projectId)} className="whitespace-nowrap pt-1.5 text-xs text-sky-700 dark:text-sky-300 hover:underline">
+          Подробная форма
+        </a>
       </div>
       {error && <ErrorBlock message={error} className="mt-3" />}
     </form>

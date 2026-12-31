@@ -125,7 +125,7 @@ export default function StatsPage(props: V2ServerProps) {
   const state = useGql<{ project: { statsSchedule: StatsScheduleInfo }; statsOverview: StatsOverviewData }>(
     OVERVIEW_QUERY,
     { projectId },
-    [projectId],
+    projectId,
   );
 
   React.useEffect(() => {

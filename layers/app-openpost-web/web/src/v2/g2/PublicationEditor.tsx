@@ -527,8 +527,8 @@ function FillFormats({ plan, accounts, onFill }: {
   const [error, setError] = React.useState<string | null>(null);
   const byAccount = new Map(accounts.map((account) => [account.id, account]));
   return (
-    <section className="mt-auto space-y-2 border-t bg-card px-4 py-3" aria-label="Форматы типа поста">
-      <p className="text-sm font-medium">Тип поста «{plan.name}»</p>
+    <section className="mt-auto space-y-2 border-t bg-card px-4 py-3" aria-label="Форматы темы">
+      <p className="text-sm font-medium">Тема «{plan.name}»</p>
       <ul className="flex flex-wrap gap-1.5">
         {plan.missing.map(({ accountId, format }) => {
           const account = byAccount.get(accountId);

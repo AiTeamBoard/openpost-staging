@@ -35,16 +35,14 @@ import { CONNECTION_LABELS, ErrorBlock, LoadingBlock, Spinner } from "@/v2/g3/ui
 
 const DATA = `query G3TaskNew($projectId: ID!) {
   accountGroups(projectId: $projectId) { category accounts { ${ACCOUNT_FIELDS} } }
-  topics(projectId: $projectId) { id name color prompt expectedOutput formats }
-  postTypes(projectId: $projectId) { ${POST_TYPE_FIELDS} }
+  topics(projectId: $projectId) { ${POST_TYPE_FIELDS} }
   workers { ${WORKER_FIELDS} }
   mediaUploadInfo(projectId: $projectId) { url method maxImageBytes maxVideoBytes allowedMimeTypes }
 }`;
 
 interface Data {
   accountGroups: AccountGroupData[];
-  topics: GTopic[];
-  postTypes: PostTypeRow[];
+  topics: Array<GTopic & PostTypeRow>;
   workers: GWorker[];
   mediaUploadInfo: GMediaUploadInfo;
 }
@@ -63,14 +61,13 @@ export default function TaskNewPage(props: V2ServerProps) {
   const [type, setType] = React.useState<string>(qStr(q, "type") === "update_listing" ? "update_listing" : "generate");
   const [title, setTitle] = React.useState(qStr(q, "title"));
   const [brief, setBrief] = React.useState(qStr(q, "instructions"));
-  const [topicId, setTopicId] = React.useState<string | null>(qId(q, "topicId"));
+  const [topicId, setTopicId] = React.useState<string | null>(qId(q, "topicId") ?? qId(q, "postTypeId"));
   const [accountIds, setAccountIds] = React.useState<string[]>(qList(q, "accountIds").map(String).filter(Boolean));
-  const [postTypeId, setPostTypeId] = React.useState<string | null>(qId(q, "postTypeId"));
   const [prototypeId, setPrototypeId] = React.useState<string | null>(null);
   const [formats, setFormats] = React.useState<string[]>(qList(q, "formats"));
   const [chunkIds, setChunkIds] = React.useState<string[]>([]);
-  // Without a prefill the project's default post type picks the platforms.
-  const typesApplied = React.useRef(qList(q, "accountIds").length > 0 || qId(q, "postTypeId") != null);
+  // Without a prefill the project's default topic picks the platforms.
+  const typesApplied = React.useRef(qList(q, "accountIds").length > 0 || qId(q, "topicId") != null || qId(q, "postTypeId") != null);
   const [when, setWhen] = React.useState<"asap" | "at">("asap");
   const [publishAt, setPublishAt] = React.useState("");
   const [links, setLinks] = React.useState<string[]>([]);
@@ -94,10 +91,10 @@ export default function TaskNewPage(props: V2ServerProps) {
   React.useEffect(() => {
     if (typesApplied.current || !state.data) return;
     typesApplied.current = true;
-    const def = defaultPostType(state.data.postTypes);
+    const def = defaultPostType(state.data.topics);
     if (def) {
-      setPostTypeId(def.id);
-      setAccountIds(typeAccountIds(def, allAccounts, { activeOnly: true }));
+      setTopicId(def.id);
+      if (def.accountIds.length > 0) setAccountIds(typeAccountIds(def, allAccounts, { activeOnly: true }));
     }
   }, [state.data, allAccounts]);
 
@@ -128,7 +125,7 @@ export default function TaskNewPage(props: V2ServerProps) {
   if (when === "at" && !publishAt) problems.push("Укажите дату и время публикации");
   if (when === "at" && publishAt && isPast(new Date(publishAt))) problems.push("Время публикации уже прошло");
 
-  const typeFormats = state.data?.postTypes.find((item) => item.id === postTypeId)?.variantFormats;
+  const typeFormats = topic?.variantFormats;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,7 +144,7 @@ export default function TaskNewPage(props: V2ServerProps) {
           instructions: brief.trim() || null,
           topicId,
           accountIds,
-          postTypeId: type === "generate" ? postTypeId : null,
+          postTypeId: null,
           prototypeAccountId: type === "generate" ? prototypeInput(prototypeId, accountIds, allAccounts) : null,
           formats: formats.length ? formats : null,
           chunkIds: chunkIds.length ? chunkIds : null,
@@ -219,21 +216,38 @@ export default function TaskNewPage(props: V2ServerProps) {
               <Input id={ids.title} value={title} maxLength={255} onChange={(e) => setTitle(e.target.value)} placeholder="По умолчанию — первая строка задания" />
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor={ids.topic}>Тема</Label>
-              <select
-                id={ids.topic}
-                value={topicId ?? ""}
-                onChange={(e) => setTopicId(e.target.value ? e.target.value : null)}
-                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm sm:w-80"
-              >
-                <option value="">Без темы</option>
-                {state.data.topics.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">{type === "generate" ? "Тема и площадки" : "Тема и карточки"}</legend>
+              {type === "generate" ? (
+                <PlatformChooser
+                  projectId={projectId}
+                  postTypes={state.data?.topics ?? []}
+                  accounts={allAccounts}
+                  postTypeId={topicId}
+                  value={accountIds}
+                  onChange={(next) => {
+                    setTopicId(next.postTypeId);
+                    setAccountIds(next.accountIds);
+                  }}
+                />
+              ) : (
+                <>
+                  <select
+                    id={ids.topic}
+                    value={topicId ?? ""}
+                    onChange={(e) => setTopicId(e.target.value ? e.target.value : null)}
+                    className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm sm:w-80"
+                  >
+                    <option value="">Без темы</option>
+                    {state.data.topics.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                  <AccountPicker groups={groups} value={accountIds} onChange={setAccountIds} />
+                </>
+              )}
               {topic && (topic.prompt || topic.expectedOutput) && (
                 <div className="rounded-md bg-muted/60 p-3 text-xs">
                   {topic.prompt && (
@@ -248,25 +262,6 @@ export default function TaskNewPage(props: V2ServerProps) {
                   )}
                 </div>
               )}
-            </div>
-
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">Площадки</legend>
-              {type === "generate" ? (
-                <PlatformChooser
-                  projectId={projectId}
-                  postTypes={state.data?.postTypes ?? []}
-                  accounts={allAccounts}
-                  postTypeId={postTypeId}
-                  value={accountIds}
-                  onChange={(next) => {
-                    setPostTypeId(next.postTypeId);
-                    setAccountIds(next.accountIds);
-                  }}
-                />
-              ) : (
-                <AccountPicker groups={groups} value={accountIds} onChange={setAccountIds} />
-              )}
               {type === "generate" && <PrototypeSelect accounts={allAccounts} selected={accountIds} value={prototypeId} onChange={setPrototypeId} />}
               {type === "generate" && accountIds.length === 0 && (
                 <p className="text-xs text-muted-foreground">Не выбрано: агент сам выберет одну площадку по описаниям.</p>
@@ -280,7 +275,7 @@ export default function TaskNewPage(props: V2ServerProps) {
                   accounts={allAccounts}
                   selected={accountIds}
                   value={channelFormats(allAccounts, accountIds, topic?.formats ?? [], formatPicks, typeFormats)}
-                  hint={postTypeId ? "Остальные форматы можно заполнить после согласования." : undefined}
+                  hint={topicId ? "Остальные форматы можно заполнить после согласования." : undefined}
                   onPick={(id, format) => setFormatPicks((p) => ({ ...p, [id]: format }))}
                 />
               </fieldset>
@@ -298,7 +293,7 @@ export default function TaskNewPage(props: V2ServerProps) {
                       ? [prototypeId != null && accountIds.includes(prototypeId) ? prototypeId : accountIds[0]]
                       : accountIds,
                   topicId,
-                  postTypeId: type === "generate" ? postTypeId : null,
+                  postTypeId: null,
                 }}
                 accountNames={Object.fromEntries(allAccounts.map((a) => [a.id, a.name]))}
                 note={type === "generate" && accountIds.length > 1 ? "Для прототипа; следующие площадки получат и свои чанки." : undefined}

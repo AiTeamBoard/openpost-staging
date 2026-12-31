@@ -34,10 +34,9 @@ function NewPublication({ projectId }: { projectId: string }) {
   const [topics, setTopics] = React.useState<GTopic[]>([]);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [name, setName] = React.useState("");
-  const [topicId, setTopicId] = React.useState<string | null>(null);
   const [scheduledAt, setScheduledAt] = React.useState("");
   const [selected, setSelected] = React.useState<string[]>([]);
-  const [postTypeId, setPostTypeId] = React.useState<string | null>(null);
+  const [topicId, setTopicId] = React.useState<string | null>(null);
   const choices = usePlatformChoices(projectId);
   const typesApplied = React.useRef(false);
   const [draft, setDraft] = React.useState<DraftContent>({ title: "", content: "", mediaIds: [] });
@@ -62,14 +61,14 @@ function NewPublication({ projectId }: { projectId: string }) {
   }, [projectId]);
   React.useEffect(load, [load]);
 
-  // The project's default post type preselects its platforms once both lists are in.
+  // The project's default topic preselects its platforms once both lists are in.
   React.useEffect(() => {
     if (typesApplied.current || !accounts || choices.loading) return;
     typesApplied.current = true;
     const def = defaultPostType(choices.postTypes);
     if (def) {
-      setPostTypeId(def.id);
-      setSelected(typeAccountIds(def, accounts, { activeOnly: true }));
+      setTopicId(def.id);
+      if (def.accountIds.length > 0) setSelected(typeAccountIds(def, accounts, { activeOnly: true }));
     }
   }, [accounts, choices.loading, choices.postTypes]);
 
@@ -89,10 +88,10 @@ function NewPublication({ projectId }: { projectId: string }) {
   const chosen = accounts.filter((a) => selected.includes(a.id));
   const previewAcc = chosen.find((a) => a.id === previewId) ?? chosen[0] ?? null;
   const media = previewMediaList(draft.mediaIds, mediaById);
-  const postType = choices.postTypes.find((type) => type.id === postTypeId);
+  const chosenTopic = choices.postTypes.find((type) => type.id === topicId);
   const formatOf = (a: GAccount): VariantFormat => {
     const list = formatsOfNetwork(a.socialNetwork, a.formats);
-    const preferred = formatPicks[a.id] ?? kind ?? postType?.variantFormats[a.id]?.[0] ?? "post";
+    const preferred = formatPicks[a.id] ?? kind ?? chosenTopic?.variantFormats[a.id]?.[0] ?? "post";
     return list.includes(preferred) ? preferred : list[0];
   };
   const previewFormat = previewAcc ? formatOf(previewAcc) : kind ?? "post";
@@ -111,7 +110,7 @@ function NewPublication({ projectId }: { projectId: string }) {
         projectId,
         name: name.trim(),
         topicId,
-        postTypeId,
+        postTypeId: null,
         scheduledAt: fromLocalInput(scheduledAt),
         submit,
         variants: chosen.map((a) => ({
@@ -150,23 +149,10 @@ function NewPublication({ projectId }: { projectId: string }) {
           {touched && nameMissing && <p className="text-xs text-red-700 dark:text-red-300">Укажите название — так публикацию будет проще найти.</p>}
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <Label htmlFor="new-pub-topic">Тема (необязательно)</Label>
-            <NativeSelect id="new-pub-topic" value={topicId ?? ""} onChange={(e) => setTopicId(e.target.value ? e.target.value : null)}>
-              <option value="">Без темы</option>
-              {topics.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </NativeSelect>
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="new-pub-when">Когда опубликовать</Label>
-            <Input id="new-pub-when" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
-            <p className="text-xs text-muted-foreground">Пусто — сразу после утверждения.</p>
-          </div>
+        <div className="grid gap-1.5 sm:max-w-xs">
+          <Label htmlFor="new-pub-when">Когда опубликовать</Label>
+          <Input id="new-pub-when" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
+          <p className="text-xs text-muted-foreground">Пусто — сразу после утверждения.</p>
         </div>
 
         <fieldset className="space-y-2">
@@ -213,15 +199,15 @@ function NewPublication({ projectId }: { projectId: string }) {
         </fieldset>
 
         <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">Площадки</legend>
+          <legend className="text-sm font-medium">Тема и площадки</legend>
           <PlatformChooser
             projectId={projectId}
             postTypes={choices.postTypes}
             accounts={accounts}
-            postTypeId={postTypeId}
+            postTypeId={topicId}
             value={selected}
             onChange={(next) => {
-              setPostTypeId(next.postTypeId);
+              setTopicId(next.postTypeId);
               setSelected(next.accountIds);
             }}
           />

@@ -230,7 +230,7 @@ function BindingsView({ projectId }: { projectId: string }) {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
         <StatCard label="Площадки" value={`${s.accountsActive} / ${s.accountsTotal}`} note={s.accountsWithoutAudience ? `${s.accountsWithoutAudience} без аудитории` : undefined} />
         <StatCard label="Аудитории" value={String(s.audiencesTotal)} />
-        <StatCard label="Типы постов" value={String(s.postTypesTotal)} />
+        <StatCard label="Темы" value={String(s.postTypesTotal)} />
         <StatCard label="Планы" value={`${s.plansActive} / ${s.plansTotal}`} />
         <StatCard label="Чанки" value={String(s.chunksActive)} />
         <StatCard label="Замечания" value={`${s.errors} / ${s.warnings}`} note="ошибки / пред." tone={s.errors ? "error" : s.warnings ? "warning" : "ok"} />
@@ -482,7 +482,7 @@ function UsageAndCompare({ projectId, report }: { projectId: string; report: Bin
         <NativeSelect value={kind} onChange={(e) => { setKind(e.target.value as typeof kind); setUsage(null); setCompare(null); }}>
           <option value="account">Площадка</option>
           <option value="audience">Аудитория</option>
-          <option value="postType">Тип поста</option>
+          <option value="postType">Тема</option>
           <option value="chunk">Чанк</option>
         </NativeSelect>
         <NativeSelect value={activeId} onChange={(e) => setSelectedId(e.target.value)}>

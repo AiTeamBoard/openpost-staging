@@ -152,15 +152,15 @@
 
 **Этапы УН:**
 - [x] **УН-1. Бэкенд и совместимость.** Слияние с `origin/main` (`v26`/`v27`), миграция `1767300000000_v28_unify_topics_post_types.ts`, перенос полей `audience_routing` на `rubrics` (`1767400000000`), обновление `RubricModel` и снятие legacy `@ForeignKey` с `content_plans.post_type_id`, единый `services/topics.ts` (и тонкий алиас `services/postTypes.ts`), обновление `WorkflowServiceImpl.ts`, `PlanSchedulerImpl.ts`, `chunks.ts`, `adaptPlan.ts`, `contentIdeas.ts`, `bindings.ts`, GraphQL/MCP (с совместимым слоем `postTypes`/`postTypeId`, включая безопасную запись `postTypeId` → `topicId` с `postTypeId: null`) и тесты (`v28_unify_topics_post_types.test.ts`).
-- [ ] **УН-2. Веб-интерфейс.** Единый экран рубрик/тем (`Topics.tsx` с площадками по аудиториям и `variant_formats`), удаление дублирующего блока «Типы постов» из `Accounts.tsx`, один выбор вместо двух в `NewPublication.tsx`, `PlanEditor.tsx`/`Plans.tsx`, `TaskNew.tsx`, `ProjectHome.tsx`, `Chunks.tsx`/`chunks.tsx` и фильтрах статистики (`Stats.tsx`, `StatsFilters.tsx`, `StatsRubricsTab.tsx`).
+- [x] **УН-2. Веб-интерфейс.** Сохранено название **«Темы»** (`/topics`), legacy-чекбокс `formats` скрыт из формы (поле остаётся в API). Объединены настройки площадок, `variant_formats` и правил по аудиториям (A2) в [Topics.tsx](file:///prj/worktrees/openpost-post-workflow/layers/app-openpost-web/web/src/pages/v2/Topics.tsx), убран дублирующий блок «Типы постов» из `Accounts.tsx`, один выбор темы вместо двух в `NewPublication.tsx`, `PlanEditor.tsx`/`Plans.tsx`, `TaskNew.tsx`, `ProjectHome.tsx`, `Chunks.tsx`, убраны дублирующие фильтры «Тип поста» в `StatsFilters.tsx` / `StatsRubricsTab.tsx`, обновлены подписи в `Bindings.tsx` и `PublicationEditor.tsx`. Проверено: `tsc` (web), `npm run build:frontend` (client + SSR), `vitest run layers/app-openpost-web/` (5/5, 121/121).
 - [ ] **УН-3. Прод и разметка RestoApp.** Бэкап боевой БД, тег `pre-unify-topics`, репетиция `v28` на копии дампа (все 9 проектов: `34 + 8 = 42` рубрики, 2 плана RestoApp, 37 чанков), выкатка, проверка `/health`, `SequelizeMeta`, GraphQL и MCP. При согласовании — создать 9-ю рубрику «Как это работает внутри» и разметить 23 публикации RestoApp; обновить `AGENT-GUIDE.md` и скилл.
 - [ ] **УН-4. Мобильное приложение (`openpost-app`) и чистка `v29`.** Обновить модель `Topic` в `op-data`, убрать отдельный экран `postTypes` из `More.kt`, оставить один ряд чипов в `Tasks.kt`/`Plans.kt`. После выхода обновлённого приложения — отдельная миграция `v29` для удаления legacy-таблицы `post_types` и `content_plans.post_type_id`.
 
-**Открытые решения перед стартом УН:**
-1. **Название в интерфейсе:** оставить **«Темы»** (как в меню и URL `/topics`) или переименовать в **«Рубрики»**?
-2. **Старые форматы `rubrics.formats` (`text`/`image`/`video`):** скрыть из формы, оставив только площадочные `variant_formats` (`post`/`short`/`story`…), сохранив поле в API для старого `openpost-app`?
-3. **Мобильное приложение `openpost-app`:** выкатывать сначала бэкенд + веб + прод (со слоем совместимости), а `openpost-app` обновлять следующим шагом, или делать всё в одном заходе?
-4. **RestoApp после выкатки:** сразу создавать 9-ю рубрику «Как это работает внутри» и размечать 23 существующие публикации?
+**Решения по УН (подтверждены 31.12.2026):**
+1. **Название в интерфейсе:** оставить **«Темы»** (меню и URL `/topics`).
+2. **Старые форматы `rubrics.formats`:** скрыть из формы, оставить `variant_formats` по площадкам (поле `formats` сохранено в API для старого `openpost-app`).
+3. **Порядок работ:** сначала веб-интерфейс УН-2 (бэкенд совместим со старым `openpost-app`), затем `openpost-app` (УН-4 + М2–М8).
+4. **RestoApp после выкатки (УН-3):** требует отдельного подтверждения перед прод-выкатом, бэкапом и разметкой.
 
 <a id="audience-routing"></a>
 ### А2. Считать состав по одному правилу на сервере
