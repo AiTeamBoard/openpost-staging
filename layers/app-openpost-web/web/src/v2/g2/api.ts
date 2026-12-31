@@ -466,6 +466,32 @@ export const mutations = {
       `mutation G2SetFormat($variantId: ID!, $format: String!) { setVariantFormat(variantId: $variantId, format: $format) { id format } }`,
       { variantId, format },
     ).then((d) => d.setVariantFormat),
+  queueVideoBuild: (variantId: string, input: {
+    requestId: string;
+    expectedRevisionId: string;
+    format: VariantFormat;
+    separate: boolean;
+    frame: string;
+    durationSec: number | null;
+    content: string;
+    title: string | null;
+    mediaIds: string[];
+    note: string | null;
+  }) =>
+    graphqlRequest<{ queueVideoBuild: GVideoBuildTask }>(
+      `mutation G2QueueVideoBuild($variantId: ID!, $input: VideoBuildInput!) {
+        queueVideoBuild(variantId: $variantId, input: $input) {
+          id variantId status runAt claimedAt lastError payload
+          progress { current percent message }
+        }
+      }`,
+      { variantId, input },
+    ).then((d) => d.queueVideoBuild),
+  cancelTask: (id: string) =>
+    graphqlRequest<{ cancelTask: { id: string; status: string } }>(
+      `mutation G2CancelTask($id: ID!) { cancelTask(id: $id) { id status } }`,
+      { id },
+    ).then((d) => d.cancelTask),
   createPublication: (input: {
     projectId: string;
     name: string;
@@ -583,4 +609,48 @@ export interface GAdaptPlan {
   language: string | null;
   source: { variantId: string; revisionId: string; name: string; language: string | null; status: string; format: string; approved: boolean } | null;
   items: GAdaptItem[];
+}
+
+export interface GVideoBuildMeta {
+  requestId: string;
+  sourceVariantId: string;
+  sourceRevisionId: string;
+  targetRevisionId: string;
+  format: VariantFormat;
+  frame: string;
+  durationSec: number | null;
+  separate: boolean;
+  draft: { content: string; title?: string | null; mediaIds?: string[]; note?: string | null };
+}
+
+export interface GVideoBuildTask {
+  id: string;
+  variantId: string | null;
+  status: string;
+  runAt: string;
+  claimedAt: string | null;
+  lastError: string | null;
+  payload: { videoBuild?: GVideoBuildMeta } | null;
+  progress: { current: string | null; percent: number | null; message: string | null } | null;
+}
+
+export interface GVideoBuildStatus {
+  task: GVideoBuildTask | null;
+  serverTime: string;
+}
+
+export async function fetchVideoBuild(variantId: string): Promise<GVideoBuildStatus> {
+  const d = await graphqlRequest<{ videoBuild: GVideoBuildStatus }>(
+    `query G2VideoBuild($variantId: ID!) {
+      videoBuild(variantId: $variantId) {
+        serverTime
+        task {
+          id variantId status runAt claimedAt lastError payload
+          progress { current percent message }
+        }
+      }
+    }`,
+    { variantId },
+  );
+  return d.videoBuild;
 }

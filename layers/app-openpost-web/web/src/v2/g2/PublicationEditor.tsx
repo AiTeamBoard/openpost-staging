@@ -66,6 +66,7 @@ import { FormatPicker, ReadinessPanel } from "./FormatPanel";
 import { FORMAT_META, formatLabel, formatsOfNetwork, type VariantFormat } from "@/v2/formats";
 import { AgentWorkBanner } from "@/v2/g3/TaskProgress";
 import { hasImages, ImageReview } from "./video/ImageReview";
+import { defaultBuildDraft, sameBuildDraft, VideoBuildPanel, type VideoBuildDraft } from "./VideoBuildPanel";
 
 // ---- drafts ------------------------------------------------------------------------------
 
@@ -73,6 +74,8 @@ interface Draft {
   baseRevisionId: string | null;
   base: DraftContent;
   value: DraftContent;
+  baseBuild: VideoBuildDraft;
+  build: VideoBuildDraft;
 }
 
 const EDITABLE = new Set(["draft", "generating", "pending_review", "changes_requested", "approved"]);
@@ -86,16 +89,25 @@ function sameContent(a: DraftContent, b: DraftContent): boolean {
   return a.title === b.title && a.content === b.content && a.mediaIds.join(",") === b.mediaIds.join(",");
 }
 
-function isDirty(d: Draft | undefined): boolean {
+function isContentDirty(d: Draft | undefined): boolean {
   return !!d && !sameContent(d.base, d.value);
+}
+
+function isDirty(d: Draft | undefined): boolean {
+  return !!d && (!sameContent(d.base, d.value) || !sameBuildDraft(d.baseBuild, d.build));
+}
+
+function freshDraft(v: GVariantFull): Draft {
+  const base = baseOf(v);
+  const baseBuild = defaultBuildDraft(v.format);
+  return { baseRevisionId: v.currentRevisionId, base, value: base, baseBuild, build: baseBuild };
 }
 
 function syncDrafts(prev: Record<string, Draft>, pub: GPublication, force?: string): Record<string, Draft> {
   const next: Record<string, Draft> = {};
   for (const v of pub.variants) {
-    const base = baseOf(v);
     const old = prev[v.id];
-    if (!old || v.id === force || !isDirty(old)) next[v.id] = { baseRevisionId: v.currentRevisionId, base, value: base };
+    if (!old || v.id === force || !isDirty(old)) next[v.id] = freshDraft(v);
     // Keep the human's unsaved edit; the base stays old so the «новая ревизия» warning can show.
     else next[v.id] = old;
   }
@@ -398,8 +410,11 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           variant={variant}
           projectId={projectId}
           draft={drafts[variant.id]}
-          setDraft={(value) => setDrafts((d) => ({ ...d, [variant.id]: { ...d[variant.id], value } }))}
-          discardDraft={() => setDrafts((d) => ({ ...d, [variant.id]: { baseRevisionId: variant.currentRevisionId, base: baseOf(variant), value: baseOf(variant) } }))}
+          setDraft={(value) => setDrafts((d) => ({ ...d, [variant.id]: { ...(d[variant.id] ?? freshDraft(variant)), value } }))}
+          setBuildDraft={(build) => setDrafts((d) => ({ ...d, [variant.id]: { ...(d[variant.id] ?? freshDraft(variant)), build } }))}
+          restoreBuildDraft={(value, build) => setDrafts((d) => ({ ...d, [variant.id]: { ...(d[variant.id] ?? freshDraft(variant)), value, build } }))}
+          onOpenVariant={setActiveId}
+          discardDraft={() => setDrafts((d) => ({ ...d, [variant.id]: freshDraft(variant) }))}
           otherVariants={pub.variants.filter((v) => v.id !== variant.id)}
           drafts={drafts}
           labelOf={label}
@@ -527,6 +542,9 @@ interface WorkspaceProps {
   projectId: string;
   draft: Draft | undefined;
   setDraft: (value: DraftContent) => void;
+  setBuildDraft: (build: VideoBuildDraft) => void;
+  restoreBuildDraft: (value: DraftContent, build: VideoBuildDraft) => void;
+  onOpenVariant: (variantId: string) => void;
   discardDraft: () => void;
   otherVariants: GVariantFull[];
   drafts: Record<string, Draft>;
@@ -552,6 +570,9 @@ function VariantWorkspace({
   projectId,
   draft,
   setDraft,
+  setBuildDraft,
+  restoreBuildDraft,
+  onOpenVariant,
   discardDraft,
   otherVariants,
   drafts,
@@ -583,7 +604,9 @@ function VariantWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per variant (the workspace is keyed by it)
   }, [withVideo]);
   const value = draft?.value ?? baseOf(variant);
-  const dirty = isDirty(draft);
+  const buildDraft = draft?.build ?? defaultBuildDraft(variant.format);
+  const dirty = isContentDirty(draft);
+  const anyDraftDirty = isDirty(draft);
   const stale = dirty && draft!.baseRevisionId !== variant.currentRevisionId;
   const editable = EDITABLE.has(variant.status);
   const network = networkOf(variant);
@@ -852,13 +875,26 @@ function VariantWorkspace({
               ) : null
             }
           />
-          {dirty && (
+          {anyDraftDirty && (
             <div className="flex justify-end">
               <Button variant="ghost" size="sm" onClick={discardDraft}>
                 Отменить правку
               </Button>
             </div>
           )}
+
+          <VideoBuildPanel
+            pub={pub}
+            variant={variant}
+            content={value}
+            build={buildDraft}
+            onBuildChange={setBuildDraft}
+            onRestoreDraft={restoreBuildDraft}
+            onOpenVariant={onOpenVariant}
+            mediaById={mediaById}
+            disabled={stale}
+            reload={reload}
+          />
 
           <ScheduleControl variant={variant} pub={pub} now={now} act={act} />
         </div>

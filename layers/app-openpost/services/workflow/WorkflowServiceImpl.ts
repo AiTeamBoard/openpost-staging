@@ -42,6 +42,7 @@ import { createProjectAccess } from "./access.js";
 import { normalizeRevisionVideo } from "../video/revisionVideo.js";
 import { notesOfVariant, openNotesBrief, visibleWhere } from "../video/notes.js";
 import { normalizeFeedbackReport } from "./feedback.js";
+import { validateBuildFile, validateBuildOptions, videoBuildOf, type VideoBuild } from "./videoBuild.js";
 import { ChunkModel } from "../../models/Chunk.js";
 import { CHUNK_RULES, CHUNK_TASK_TYPES, chunkIdsInput, chunkNotesOf, chunkRequestsInput, pickChunks, pinsOf, resolvePins } from "../chunks.js";
 import { applyProgress, execInput, isVideoTask, normalizeProgressInput, notesMedia, parseProgress, reportingInstructions } from "./progress.js";
@@ -924,10 +925,11 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     });
     for (const task of tasks) {
       const p = jsonObject(task.payload);
-      const target = editedTarget && task.variantId === variant.id && !!p.adaptFromVariantId;
-      if (!target && p.prototypeVariantId !== variant.id && p.adaptFromVariantId !== variant.id) continue;
+      const build = videoBuildOf(p);
+      const target = editedTarget && task.variantId === variant.id && (!!p.adaptFromVariantId || !!build);
+      if (!target && p.prototypeVariantId !== variant.id && p.adaptFromVariantId !== variant.id && build?.sourceVariantId !== variant.id) continue;
       const reason = target
-        ? "Черновик изменился после заказа адаптации."
+        ? "Черновик изменился после заказа подготовки."
         : "Основа изменилась или её согласование отозвано. Проверьте материал заново.";
       await finishTask(t, actor, task, {
         status: "cancelled", finishedAt: clock(), lockedUntil: null, lastError: reason,
@@ -1066,6 +1068,17 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     }
   }
 
+  async function checkBuildSource(t: Transaction, task: AgentTaskModel, variant: PostVariantModel, build: VideoBuild) {
+    const source = build.sourceVariantId === variant.id ? variant : await PostVariantModel.findOne({
+      where: { id: build.sourceVariantId, publicationId: variant.publicationId }, transaction: t, lock: t.LOCK.UPDATE,
+    });
+    if (!source || source.currentRevisionId !== build.sourceRevisionId || variant.currentRevisionId !== build.targetRevisionId
+        || source.status === "cancelled" || source.status === "rejected") {
+      throw new WorkflowError("CONFLICT", "Исходник или черновик изменился. Закажите сборку заново.");
+    }
+    await checkReviewTarget(t, task.projectId, source);
+  }
+
   /** Side effects of a successful claim. Returns false if the task turned out stale (then it's cancelled). */
   async function onClaimed(t: Transaction, task: AgentTaskModel, actor: AgentActor): Promise<boolean> {
     const variant = task.variantId == null ? null : await PostVariantModel.findByPk(task.variantId, { transaction: t, lock: t.LOCK.UPDATE });
@@ -1080,6 +1093,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       try {
         if (variant) await checkTaskVariant(t, task, variant);
         else await checkTaskDestinations(t, task);
+        const build = videoBuildOf(task.payload);
+        if (build && variant) await checkBuildSource(t, task, variant, build);
         if (task.type === "generate") await checkPrototypeSource(t, task);
         if (task.type === "publish") {
           if (!variant) return cancel("publish task has no variant");
@@ -1429,7 +1444,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         // Formats whose picture the platform crops: {short: {shape, x, y, w, h, px, guide}} — compose the video by it.
         safeFields: safeFieldsOf(a.socialNetwork),
         // A text-only run writes a plain post; the plan's formats apply when the text is reformatted.
-        format: selection ? ("post" as const) : (variantFormatsOf(payload.variantFormats)[String(a.id)] ?? null),
+        format: selection ? ("post" as const) : (videoBuildOf(payload)?.format ?? variantFormatsOf(payload.variantFormats)[String(a.id)] ?? null),
       })),
       variant: variant ? await variantDTO(variant) : null,
       currentRevision: currentRevision ? toRevisionDTO(currentRevision) : null,
@@ -1444,7 +1459,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         task.type,
         videoNotes.length
           ? notesMedia(videoNotes)
-          : { video: !selection && isVideoTask(payload, variant?.format ?? null, false), image: false, ideas: !!selection },
+          : { video: !selection && (!!videoBuildOf(payload) || isVideoTask(payload, variant?.format ?? null, false)), image: false, ideas: !!selection },
       ),
       skills,
       runNote: typeof payload.runNote === "string" ? payload.runNote : null,
@@ -1624,6 +1639,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.formats) payload.formats = input.formats;
       delete payload.confirmRemoval;
       delete payload.originalTarget;
+      delete payload.videoBuild;
       for (const key of ["adaptFromVariantId", "adaptFromRevisionId", "adaptFromApproved", "adaptTargetRevisionId", "adaptResultRevisionId", "adaptPlanVersion"]) delete payload[key];
       delete payload.prototype; // only prototypeAccountId sets it
       delete payload.selection; // only the validated input sets it
@@ -1983,6 +1999,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           return task;
         }
         assertHolder(actor, task);
+        if (videoBuildOf(task.payload)) throw validation("Сохраните итог сборки с taskId и submit=true.");
         if (task.type === "verify") {
           await completeVerify(t, actor, task, result ?? {});
           return task;
@@ -2366,10 +2383,94 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       return variantDTO(variant);
     },
 
+    async queueVideoBuild(actor, variantId, input) {
+      assertHuman(actor);
+      if (!isId(input.requestId)) throw validation("Нужен идентификатор запроса сборки.");
+      const sourcePublication = (await loadVariant(actor, variantId)).publication;
+      const task = await runTx(async t => {
+        await PublicationModel.findByPk(sourcePublication.id, { transaction: t, lock: t.LOCK.UPDATE });
+        const { variant: source, publication } = await loadVariant(actor, variantId, t);
+        const draft = normalizeRevision(input);
+        const durationSec = input.durationSec ?? null;
+        const candidates = await AgentTaskModel.findAll({
+          where: { publicationId: publication.id, type: "revise" },
+          order: [["id", "DESC"]],
+          transaction: t,
+        });
+        const previous = candidates.find((row) => videoBuildOf(row.payload)?.requestId === input.requestId) ?? null;
+        if (previous) {
+          const build = videoBuildOf(previous.payload)!;
+          if (build.sourceVariantId === variantId && build.sourceRevisionId === input.expectedRevisionId
+              && build.format === input.format && build.frame === input.frame && build.durationSec === durationSec
+              && build.separate === input.separate && build.draft.content === draft.content
+              && build.draft.title === draft.title && build.draft.note === draft.note
+              && jsonArray(build.draft.mediaIds).join() === draft.mediaIds.join()) return previous;
+          throw new WorkflowError("CONFLICT", "Этот запрос уже использован для другой сборки.");
+        }
+        if (source.currentRevisionId !== input.expectedRevisionId) {
+          throw new WorkflowError("CONFLICT", "Исходная ревизия изменилась. Обновите предпросмотр.");
+        }
+        if (!source.accountId || source.status === "cancelled" || source.status === "rejected") throw validation("Нет исходного варианта для сборки.");
+        if (!input.separate && (!(["draft", "pending_review", "changes_requested"] as VariantStatus[]).includes(source.status)
+            || jsonObject(source.automationFlags).pendingRemovalTaskId)) {
+          throw new WorkflowError("CONFLICT", "Сначала отзовите утверждение, подтвердите снятие с площадки или дождитесь текущей работы.");
+        }
+        const account = await checkReviewTarget(t, publication.projectId, source);
+        if (normalizePublishMode(account.publishMode) === "human") throw validation("На этой площадке материал готовит человек.");
+        const format = formatFor(account.socialNetwork, input.format);
+        validateBuildOptions(format, input.frame, durationSec);
+        if (input.separate || format !== normalizeFormat(source.format)) {
+          await assertUnusedFormat(t, publication.id, source.accountId, format);
+        }
+        if (!input.separate && (await openTasksOf(t, source.id, [...GENERATION_TASKS, "unschedule"])).length) {
+          throw new WorkflowError("CONFLICT", "Сначала завершите или отмените текущее задание.");
+        }
+        await assertMedia(publication.projectId, draft.mediaIds, t);
+        const variant = input.separate
+          ? await createVariantWithRevision(t, actor, publication, source.accountId, draft, { submit: false, format, requiresAssignment: true })
+          : await source.update({ automationFlags: { ...jsonObject(source.automationFlags), requiresAssignment: true } }, { transaction: t });
+        const build: VideoBuild = {
+          requestId: input.requestId, sourceVariantId: source.id, sourceRevisionId: input.expectedRevisionId,
+          targetRevisionId: variant.currentRevisionId!, format, frame: input.frame, durationSec,
+          separate: input.separate, draft: { content: draft.content, title: draft.title, mediaIds: draft.mediaIds, note: draft.note },
+        };
+        return insertTask(t, actor, {
+          projectId: publication.projectId, publicationId: publication.id, variantId: variant.id, type: "revise",
+          title: `Видеосборка: ${publication.name} · ${formatLabel(account.socialNetwork, format)}`,
+          instructions: [
+            `Собери видео для формата ${formatLabel(account.socialNetwork, format)}. Кадр ${build.frame}.`,
+            durationSec == null ? null : `Длительность ${durationSec} сек.`,
+            "Возьми текст и исходные файлы из task.payload.videoBuild.draft. Прикрепи готовое видео и сохрани итог с taskId и submit=true.",
+            build.draft.note,
+          ].filter(Boolean).join("\n"),
+          payload: { videoBuild: build, topicId: publication.rubricId },
+          runAt: new Date(clock().getTime() + 15_000),
+        });
+      });
+      return toTaskDTO(task);
+    },
+
+    async videoBuild(actor, variantId) {
+      const { publication } = await loadVariant(actor, variantId);
+      const tasks = await AgentTaskModel.findAll({
+        where: { publicationId: publication.id, type: "revise" },
+        order: [["id", "DESC"]],
+      });
+      const task = tasks.find((row) => {
+        const build = videoBuildOf(row.payload);
+        if (!build) return false;
+        return row.variantId === variantId || (build.separate && build.sourceVariantId === variantId);
+      }) ?? null;
+      return { task: task && toTaskDTO(task), serverTime: clock().toISOString() };
+    },
+
     async addRevision(actor, variantId, input, opts = {}) {
       assertActor(actor);
       const rev = normalizeRevision(input);
+      const buildPublication = opts.submitVideoBuild && actor.type === "agent" && opts.taskId
+        ? (await loadVariant(actor, variantId)).publication.id : null;
       const revision = await runTx(async (t) => {
+        if (buildPublication) await PublicationModel.findByPk(buildPublication, { transaction: t, lock: t.LOCK.UPDATE });
         const { variant, publication } = await loadVariant(actor, variantId, t);
         await assertAgentMayWrite(actor, [idOrNull(variant.accountId)], t);
         if (opts.expectedRevisionId != null && opts.expectedRevisionId !== variant.currentRevisionId) {
@@ -2403,6 +2504,36 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           }
         } else {
           assignment = await checkImplicitAssignment(t, actor, variant);
+        }
+
+        const build = assignment && videoBuildOf(assignment.payload);
+        if (assignment && build) {
+          if (!opts.taskId || !opts.submitVideoBuild) throw validation("Для результата сборки нужны taskId и submit=true.");
+          await checkBuildSource(t, assignment, variant, build);
+          await validateBuildFile(t, publication.projectId, rev.mediaIds, build);
+          const account = await checkReviewTarget(t, publication.projectId, variant);
+          if (build.format !== variant.format && variant.accountId) {
+            await assertUnusedFormat(t, publication.id, variant.accountId, build.format);
+          }
+          const completed = await VariantRevisionModel.create({
+            variantId, number: await nextRevisionNumber(t, variantId), content: rev.content, title: rev.title ?? null,
+            mediaIds: rev.mediaIds, video: rev.video ?? null, authorType: "agent", authorWorkerId: actorFields(actor).workerId,
+            note: rev.note ?? null, exec: await revisionExec(t, actor, rev.exec, opts.taskId),
+          }, { transaction: t });
+          const formerFormat = variant.format;
+          variant.format = build.format;
+          variant.currentRevisionId = completed.id;
+          variant.content = rev.content;
+          variant.mediaIds = rev.mediaIds;
+          variant.automationFlags = { ...jsonObject(variant.automationFlags), reviewTarget: reviewTarget(account, variant) };
+          await finishTask(t, actor, assignment, { status: "done", finishedAt: clock(), lockedUntil: null,
+            result: { variantId, revisionId: completed.id } });
+          await cancelDependentWork(t, actor, variant);
+          await move(t, variant, "pending_review", actor, "submitted", {
+            taskId: assignment.id, data: { sourceRevisionId: build.sourceRevisionId, format: { from: formerFormat, to: build.format } },
+          });
+          await checkMaterial(t, variant);
+          return completed;
         }
 
         if (opts.approve && (await openTasksOf(t, variantId, GENERATION_TASKS)).length) {
@@ -2624,6 +2755,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             throw validation("Task is for another publication");
           }
           if (actor.type === "agent") {
+            if (videoBuildOf(task.payload)) {
+              if (task.status === "done" && task.workerId === actor.workerId && jsonObject(task.result).revisionId === variant.currentRevisionId) return variant;
+              throw validation("Сохраните итог сборки с taskId и submit=true.");
+            }
             assertHolder(actor, task);
             await checkTaskVariant(t, task, variant);
           }

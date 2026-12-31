@@ -938,6 +938,24 @@ type SaveRevisionResult {
   variant: Variant!
 }
 
+type VideoBuildStatus {
+  task: Task
+  serverTime: String!
+}
+
+input VideoBuildInput {
+  requestId: ID!
+  expectedRevisionId: ID!
+  format: String!
+  separate: Boolean!
+  frame: String!
+  durationSec: Float
+  content: String!
+  title: String
+  mediaIds: [ID!]
+  note: String
+}
+
 input PublicationVariantInput {
   accountId: ID!
   "post | short | video | story | video_note; omit for the platform's default. A format the platform lacks → VALIDATION."
@@ -1281,6 +1299,7 @@ extend type Query {
 
   tasks(filter: TaskFilterInput): TaskPage!
   task(id: ID!): TaskContext!
+  videoBuild(variantId: ID!): VideoBuildStatus!
   "Questions of the agent (default: open ones) across accessible projects."
   taskQuestions(projectId: ID, status: [String!]): [TaskQuestion!]!
 
@@ -1387,6 +1406,7 @@ extend type Mutation {
   submitVariant(variantId: ID!, comment: String): Variant!
   "«Сохранить» (approve=false) / «Сохранить и утвердить» (approve=true): a new revision by the user, then approval of exactly that revision."
   saveVariantRevision(variantId: ID!, expectedRevisionId: ID, expectedTargetVersion: String, content: String!, title: String, mediaIds: [ID!], note: String, approve: Boolean): SaveRevisionResult!
+  queueVideoBuild(variantId: ID!, input: VideoBuildInput!): Task!
   addVariantComment(variantId: ID!, comment: String!): ReviewEvent!
   createPublication(input: CreatePublicationInput!): Publication!
   fillPublicationFormats(publicationId: ID!): Int!

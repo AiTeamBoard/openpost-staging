@@ -1119,4 +1119,37 @@ describe("formats of a post type", () => {
     const claim = await svc.claimTask(w.agent, { projectId: w.projectId, types: ["revise"] });
     expect(claim?.variant).toMatchObject({ content: "Согласованный текст" });
   });
+
+  it("queues, deduplicates, checks status and cancels a video build through GraphQL", async () => {
+    const w = await world();
+    const { createPublication: pub } = await ok(w.userId, `mutation($p: ID!, $a: ID!) {
+      createPublication(input: { projectId: $p, name: "Сборка", variants: [{ accountId: $a, format: "post", content: "Черновик" }] }) {
+        id variants { id currentRevisionId format }
+      }
+    }`, { p: w.projectId, a: w.vkId });
+    const [variant] = pub.variants;
+    const requestId = "01950000-0000-7000-8000-000000000099";
+    const queue = `mutation($v: ID!, $input: VideoBuildInput!) { queueVideoBuild(variantId: $v, input: $input) { id variantId status runAt payload } }`;
+    const input = {
+      requestId,
+      expectedRevisionId: variant.currentRevisionId,
+      format: "short",
+      separate: false,
+      frame: "9:16",
+      durationSec: 30,
+      content: "Собери клип",
+      mediaIds: [],
+      note: "Быстрый монтаж",
+    };
+    const { queueVideoBuild: first } = await ok(w.userId, queue, { v: variant.id, input });
+    const { queueVideoBuild: second } = await ok(w.userId, queue, { v: variant.id, input });
+    expect(second.id).toBe(first.id);
+    expect(first.status).toBe("pending");
+    const { videoBuild } = await ok(w.userId, `query($v: ID!) { videoBuild(variantId: $v) { serverTime task { id status runAt variantId payload } } }`, { v: variant.id });
+    expect(videoBuild.task.id).toBe(first.id);
+    expect(new Date(videoBuild.task.runAt).getTime() - new Date(videoBuild.serverTime).getTime()).toBeGreaterThan(0);
+    await ok(w.userId, `mutation($id: ID!) { cancelTask(id: $id) { id status } }`, { id: first.id });
+    const { videoBuild: after } = await ok(w.userId, `query($v: ID!) { videoBuild(variantId: $v) { task { id status } } }`, { v: variant.id });
+    expect(after.task.status).toBe("cancelled");
+  });
 });

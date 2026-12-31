@@ -69,7 +69,7 @@ async function writeRevision(
   opts: { taskId?: string; submit?: boolean; comment?: string | null },
 ): Promise<{ revision: RevisionDTO; variant: VariantDTO | null }> {
   const workflow = service("workflow");
-  const revision = await workflow.addRevision(actor, variantId, input, { taskId: opts.taskId });
+  const revision = await workflow.addRevision(actor, variantId, input, { taskId: opts.taskId, submitVideoBuild: opts.submit });
   const variant = opts.submit
     ? await workflow.submitForReview(actor, variantId, { taskId: opts.taskId, comment: opts.comment ?? undefined })
     : null;
@@ -331,9 +331,10 @@ export const contentTools: IMcpTool[] = [
     description:
       "Write a new revision of a variant (revisions are immutable; this never edits an old one). Use it for a `revise` " +
       "task: read `lastFeedback` from the task context, fix the post, call this with `taskId` and `submit: true` — " +
-      "that sends it back to review and closes the revise task. Omitted fields are copied from the current revision " +
-      "(`mediaIds: []` clears media). A new revision of an approved variant resets the approval. Returns `revision` " +
-      "and, when submitted, the updated `variant`.",
+      "that sends it back to review and closes the revise task. For a video build task (`task.payload.videoBuild`), " +
+      "attach the rendered video in `mediaIds` matching `frame` and `durationSec` and call with `taskId` and `submit: true`. " +
+      "Omitted fields are copied from the current revision (`mediaIds: []` clears media). A new revision of an approved " +
+      "variant resets the approval. Returns `revision` and, when submitted, the updated `variant`.",
     inputSchema: {
       type: "object",
       properties: {

@@ -245,6 +245,8 @@ export const contentQueries: Record<string, Resolver> = {
     });
   }),
 
+  videoBuild: authed((actor, args) => wf().videoBuild(actor, id(args.variantId, "variantId"))),
+
   calendar: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     await services().access.assertProject(actor, projectId);
@@ -520,6 +522,20 @@ export const contentMutations: Record<string, Resolver> = {
       variant = await variantById(actor, variantId);
     }
     return { revision, variant };
+  }),
+
+  queueVideoBuild: authed((actor, args) => {
+    const input = args.input as Record<string, unknown>;
+    const format = formatArg(input.format);
+    if (!format) throw invalid("Выберите формат сборки.", { field: "format" });
+    return wf().queueVideoBuild(actor, id(args.variantId, "variantId"), {
+      ...revisionInput(input), format,
+      requestId: id(input.requestId, "requestId"),
+      expectedRevisionId: id(input.expectedRevisionId, "expectedRevisionId"),
+      separate: input.separate === true,
+      frame: str(input.frame, "frame") ?? "",
+      durationSec: input.durationSec as number | null | undefined,
+    });
   }),
 
   addVariantComment: authed((actor, args) => {
