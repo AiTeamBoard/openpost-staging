@@ -1,5 +1,6 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { VARIANT_STATUSES } from "../../models/enums.js";
+import { buildBindingsReport } from "../../services/bindings.js";
 import type { Actor, PublicationDTO, VariantFilter } from "../../services/workflow/contracts.js";
 import { bool, defineTool, enumList, idSchema, paging, pagingSchema, service, type Params, uuid } from "../util.js";
 
@@ -202,6 +203,25 @@ export const overviewTools: IMcpTool[] = [
     inputSchema: { type: "object", properties: filterSchema, additionalProperties: false },
     async handler(p, actor) {
       return service("workflow").listVariants(actor, filterOf(p));
+    },
+  }),
+
+  defineTool({
+    name: "openpost.overview.bindings",
+    group: GROUP,
+    description:
+      "Read-only bindings report for a project: audiences, post types, plans with briefs and resolved accounts, " +
+      "chunks, recent publication back-traces and detected issues. Creates no tasks and changes nothing.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: idSchema("Project") },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+    async handler(p, actor) {
+      const projectId = uuid(p, "projectId", { required: true });
+      await service("access").assertProject(actor, projectId);
+      return buildBindingsReport(projectId);
     },
   }),
 

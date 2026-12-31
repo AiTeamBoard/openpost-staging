@@ -14,6 +14,7 @@ export type ShellSection =
   | "accounts"
   | "topics"
   | "chunks"
+  | "bindings"
   | "notes"
   | "consult"
   | "agents"
@@ -42,6 +43,7 @@ export const routes = {
   account: (projectId: Id, accountId: Id) => `/project/${projectId}/accounts/account/${accountId}`,
   topics: (projectId: Id) => `/project/${projectId}/topics`,
   chunks: (projectId: Id) => `/project/${projectId}/chunks`,
+  bindings: (projectId: Id) => `/project/${projectId}/bindings`,
   /** «Заметки»: `?path=<file>&version=<n>` opens one note (and an old version of it). */
   notes: (projectId: Id, path?: string) => `/project/${projectId}/notes${path ? `?path=${encodeURIComponent(path)}` : ""}`,
   /** «Беседы»: ChatGPT's conversations with the project's agent; `?thread=<id>` opens one. */

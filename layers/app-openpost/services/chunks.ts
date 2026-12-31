@@ -128,6 +128,21 @@ export async function bindingsInput(projectId: string, value: unknown): Promise<
 
 const accountLevel = (b: ChunkBindings) => b.audienceIds.length + b.accountIds.length + b.networks.length + b.formats.length > 0;
 
+export const hasAnyBinding = (b: ChunkBindings) =>
+  b.topicIds.length + b.postTypeIds.length + b.audienceIds.length + b.accountIds.length + b.networks.length + b.formats.length > 0;
+
+function assertNotDroppingLastBinding(row: ChunkModel, meta: ChunkMetaFields, input: Record<string, unknown>) {
+  if (!meta.bindings) return;
+  const staysAuto = meta.auto ?? row.auto;
+  if (!staysAuto || input.allowGlobal === true) return;
+  if (hasAnyBinding(bindingsOf(row.bindings)) && !hasAnyBinding(meta.bindings)) {
+    throw invalid(
+      "Нельзя автоматически убрать последнюю привязку у чанка: ограниченный материал станет общим. Передайте allowGlobal=true или отключите чанк.",
+      { field: "bindings", code: "LAST_BINDING" },
+    );
+  }
+}
+
 export interface ChunkTarget {
   topicId: string | null;
   postTypeId: string | null;
@@ -274,6 +289,7 @@ export async function createChunk(projectId: string, input: Record<string, unkno
 export async function updateChunk(row: ChunkModel, input: Record<string, unknown>): Promise<ChunkModel> {
   const meta = await chunkMetaInput(String(row.projectId), input);
   if (!Object.keys(meta).length) throw invalid("Nothing to update: give at least one field");
+  assertNotDroppingLastBinding(row, meta, input);
   await row.update(meta);
   return row;
 }
@@ -313,6 +329,7 @@ export async function addChunkVersion(row: ChunkModel, input: Record<string, unk
  */
 export async function saveChunk(row: ChunkModel, input: Record<string, unknown>, actor: Actor): Promise<ChunkModel> {
   const meta = await chunkMetaInput(String(row.projectId), input);
+  assertNotDroppingLastBinding(row, meta, input);
   if (Object.keys(meta).length) await row.update(meta);
   const content = await chunkContentInput(String(row.projectId), input);
   const current = row.currentVersionId != null ? await ChunkVersionModel.findByPk(row.currentVersionId) : null;
