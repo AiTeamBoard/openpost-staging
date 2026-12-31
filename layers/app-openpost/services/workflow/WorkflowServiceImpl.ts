@@ -578,6 +578,17 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     return tasks.map((x) => idOf(x.id));
   }
 
+  /** A statistics task is only good while its post is still out: cancels it otherwise (true = dropped). */
+  async function dropStaleStats(t: Transaction, task: AgentTaskModel): Promise<boolean> {
+    if (task.type !== "collect_stats" || task.variantId == null) return false;
+    const variant = await PostVariantModel.findByPk(task.variantId, { attributes: ["id", "status"], transaction: t });
+    if (variant?.status === "published") return false;
+    const reason = variant ? `variant is ${variant.status}, not published` : "variant is gone";
+    await task.update({ status: "cancelled", finishedAt: clock(), lastError: reason, lockedUntil: null }, { transaction: t });
+    await logStatus(t, task, { type: "system" }, "cancelled", reason);
+    return true;
+  }
+
   async function insertTask(
     t: Transaction,
     actor: Actor,
@@ -996,10 +1007,6 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       return false;
     };
     if (!variant) return cancel("variant is gone");
-
-    if (task.type === "collect_stats") {
-      return variant.status === "published" ? true : cancel(`variant is ${variant.status}, not published`);
-    }
 
     if ((task.type === "publish" || task.type === "verify") && (await publishModeOf(idOrNull(variant.accountId), t)) === "openpost") {
       // OpenPost sends to this account itself: never hand its publishing to an agent. A publish task
@@ -1628,6 +1635,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
             if ((await AgentTaskQuestionModel.count({ where: { taskId: candidate.id, status: "open" }, transaction: t })) > 0) return null;
             if (!(await tryClaimTask(idOf(candidate.id), actor.workerId, now, lockedUntil, t))) return null;
             const task = (await AgentTaskModel.findByPk(candidate.id, { transaction: t }))!;
+            if (await dropStaleStats(t, task)) return null;
             if (!(await onClaimed(t, task, actor))) return null;
             await logStatus(t, task, actor, "claimed");
             return task;
