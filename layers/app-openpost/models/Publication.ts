@@ -62,6 +62,19 @@ export class PublicationModel extends Model {
   @Column({ type: DataType.JSON, allowNull: true, field: "format_plan" })
   declare formatPlan: PostFormatPlan | null;
 
+  /** Stage 3: Immutable snapshot of rules, targets, required outputs and chunk versions at launch. */
+  @Column({ type: DataType.JSON, allowNull: true, field: "plan_snapshot" })
+  declare planSnapshot: Record<string, unknown> | null;
+
+  /** Stage 5: Confirmed per-post exclusions with reason, author and restore history. */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "post_exclusions" })
+  declare postExclusions: Array<Record<string, unknown>>;
+
+  /** Stage 4: Optional editorial base draft on the audience language (no Telegram required). */
+  @Column({ type: DataType.JSON, allowNull: true, field: "editorial_base" })
+  declare editorialBase: Record<string, unknown> | null;
+
   @BelongsTo(() => ProjectModel, { foreignKey: "projectId", as: "project" })
   declare project?: ProjectModel;
 

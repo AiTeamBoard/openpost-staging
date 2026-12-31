@@ -67,6 +67,7 @@ import { FORMAT_META, formatLabel, formatsOfNetwork, type VariantFormat } from "
 import { AgentWorkBanner } from "@/v2/g3/TaskProgress";
 import { hasImages, ImageReview } from "./video/ImageReview";
 import { defaultBuildDraft, sameBuildDraft, VideoBuildPanel, type VideoBuildDraft } from "./VideoBuildPanel";
+import { PostProgressPanel } from "./PostProgressPanel";
 
 // ---- drafts ------------------------------------------------------------------------------
 
@@ -448,6 +449,8 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           }}
         />
       )}
+
+      <PostProgressPanel pub={pub} accounts={accounts} onSelectVariant={setActiveId} />
 
       {addOpen && <AddVariantDialog
         open

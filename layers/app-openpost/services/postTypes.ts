@@ -5,6 +5,20 @@ import type { ContentPlanModel } from "../models/ContentPlan.js";
 import { PostTypeModel } from "../models/PostType.js";
 import { formatFor, formatsOf, isVariantFormat } from "./formats.js";
 import type { VariantFormat } from "../models/enums.js";
+import {
+  loadProjectRoutingAccounts,
+  normalizeAudienceRules,
+  normalizeMediaPresets,
+  normalizeNetworkFormats,
+  normalizeSelectionMode,
+  resolveAudienceSelection,
+  validateAudienceRules,
+  validateNetworkFormats,
+  type AudienceRule,
+  type AudienceSelectionResult,
+  type MediaPreset,
+  type SelectionMode,
+} from "./audienceRouting.js";
 import { WorkflowError } from "./workflow/contracts.js";
 
 /**
@@ -41,6 +55,11 @@ export type PostTypeFields = Partial<{
   name: string;
   description: string | null;
   accountIds: string[];
+  excludedAccountIds: string[];
+  selectionMode: SelectionMode;
+  audienceRules: AudienceRule[];
+  networkFormats: Record<string, VariantFormat[]>;
+  mediaPresets: MediaPreset[];
   isDefault: boolean;
 }>;
 
@@ -56,6 +75,14 @@ export function postTypeFields(input: Record<string, unknown> = {}): PostTypeFie
   if (description !== undefined) out.description = description?.trim() || null;
   const accountIds = idList(input.accountIds, "accountIds");
   if (accountIds !== undefined) out.accountIds = accountIds;
+  const excludedAccountIds = idList(input.excludedAccountIds, "excludedAccountIds");
+  if (excludedAccountIds !== undefined) out.excludedAccountIds = excludedAccountIds;
+  if (input.selectionMode !== undefined && input.selectionMode !== null) {
+    out.selectionMode = normalizeSelectionMode(input.selectionMode);
+  }
+  if (input.mediaPresets !== undefined && input.mediaPresets !== null) {
+    out.mediaPresets = normalizeMediaPresets(input.mediaPresets);
+  }
   if (input.isDefault !== undefined && input.isDefault !== null) {
     if (typeof input.isDefault !== "boolean") throw invalid("isDefault must be a boolean", { field: "isDefault" });
     out.isDefault = input.isDefault;
@@ -130,21 +157,35 @@ export async function createPostType(projectId: string, input: Record<string, un
   const fields = postTypeFields(input);
   if (!fields.name) throw invalid("name is required", { field: "name" });
   await assertAccountsInProject(projectId, fields.accountIds);
+  await assertAccountsInProject(projectId, fields.excludedAccountIds, "excludedAccountIds");
+  const audienceRules = input.audienceRules !== undefined ? await validateAudienceRules(projectId, input.audienceRules) : [];
+  const networkFormats = input.networkFormats !== undefined ? validateNetworkFormats(input.networkFormats) : {};
   const isFirst = (await PostTypeModel.count({ where: { projectId } })) === 0;
   const variantFormats = await postTypeFormats(projectId, fields.accountIds ?? [], input.variantFormats ?? {});
-  const row = await PostTypeModel.create({ accountIds: [], ...fields, variantFormats, isDefault: fields.isDefault ?? isFirst, projectId } as never);
+  const row = await PostTypeModel.create({
+    accountIds: [], ...fields, audienceRules, networkFormats, variantFormats, isDefault: fields.isDefault ?? isFirst, projectId,
+  } as never);
   if (row.isDefault) await clearOtherDefaults(row);
   return row;
 }
 
 export async function updatePostType(row: PostTypeModel, input: Record<string, unknown>): Promise<PostTypeModel> {
+  const projectId = String(row.projectId);
   const fields = postTypeFields(input);
-  await assertAccountsInProject(String(row.projectId), fields.accountIds);
+  await assertAccountsInProject(projectId, fields.accountIds);
+  await assertAccountsInProject(projectId, fields.excludedAccountIds, "excludedAccountIds");
   const accountIds = fields.accountIds ?? postTypeAccountIds(row);
+  const audienceRules = input.audienceRules !== undefined ? await validateAudienceRules(projectId, input.audienceRules) : undefined;
+  const networkFormats = input.networkFormats !== undefined ? validateNetworkFormats(input.networkFormats) : undefined;
   const variantFormats = input.variantFormats != null
-    ? await postTypeFormats(String(row.projectId), accountIds, input.variantFormats)
+    ? await postTypeFormats(projectId, accountIds, input.variantFormats)
     : Object.fromEntries(Object.entries(row.variantFormats ?? {}).filter(([id]) => accountIds.includes(id)));
-  await row.update({ ...fields, variantFormats });
+  await row.update({
+    ...fields,
+    ...(audienceRules !== undefined ? { audienceRules } : {}),
+    ...(networkFormats !== undefined ? { networkFormats } : {}),
+    variantFormats,
+  });
   if (fields.isDefault) await clearOtherDefaults(row);
   return row;
 }
@@ -153,14 +194,62 @@ async function clearOtherDefaults(row: PostTypeModel): Promise<void> {
   await PostTypeModel.update({ isDefault: false }, { where: { projectId: row.projectId, id: { [Op.ne]: row.id }, isDefault: true } });
 }
 
-/** The plan's target account ids, in order: from its post type when bound, else its own list. */
+/** Unified A2 resolver for a plan (handles both legacy explicit lists and dynamic audience rules). */
+export async function resolvePlanSelection(
+  plan: Pick<ContentPlanModel, "projectId" | "postTypeId" | "accountIds" | "excludedAccountIds" | "prototypeAccountId" | "variantFormats"> &
+    Partial<Pick<ContentPlanModel, "selectionMode" | "audienceRules" | "networkFormats" | "mediaPresets">>,
+): Promise<AudienceSelectionResult> {
+  const { accounts, audienceNames } = await loadProjectRoutingAccounts(String(plan.projectId));
+  const type = plan.postTypeId
+    ? await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } })
+    : null;
+  const planPrimary: Record<string, VariantFormat[]> = {};
+  for (const [id, fmt] of Object.entries(plan.variantFormats ?? {})) {
+    if (isVariantFormat(fmt)) planPrimary[id] = [fmt];
+  }
+  return resolveAudienceSelection({
+    accounts,
+    audienceNames,
+    baseType: type
+      ? {
+          mode: normalizeSelectionMode(type.selectionMode),
+          accountIds: postTypeAccountIds(type),
+          rules: normalizeAudienceRules(type.audienceRules),
+          excludedAccountIds: storedIds(type.excludedAccountIds),
+          networkFormats: normalizeNetworkFormats(type.networkFormats),
+          variantFormats: type.variantFormats ?? {},
+          mediaPresets: normalizeMediaPresets(type.mediaPresets),
+        }
+      : null,
+    plan: {
+      mode: normalizeSelectionMode(plan.selectionMode),
+      accountIds: storedIds(plan.accountIds),
+      rules: normalizeAudienceRules(plan.audienceRules),
+      excludedAccountIds: storedIds(plan.excludedAccountIds),
+      networkFormats: normalizeNetworkFormats(plan.networkFormats),
+      variantFormats: planPrimary,
+      prototypeAccountId: plan.prototypeAccountId ? String(plan.prototypeAccountId) : null,
+      mediaPresets: normalizeMediaPresets(plan.mediaPresets),
+    },
+  });
+}
+
+/** The plan's target account ids, in order: from its post type when bound, else its own list / rules. */
 export async function planAccountIds(
-  plan: Pick<ContentPlanModel, "projectId" | "postTypeId" | "accountIds" | "excludedAccountIds">,
+  plan: Pick<ContentPlanModel, "projectId" | "postTypeId" | "accountIds" | "excludedAccountIds"> &
+    Partial<Pick<ContentPlanModel, "selectionMode" | "audienceRules" | "networkFormats" | "mediaPresets" | "prototypeAccountId" | "variantFormats">>,
 ): Promise<string[]> {
-  if (plan.postTypeId == null) return storedIds(plan.accountIds);
-  const type = await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } });
+  const planMode = normalizeSelectionMode(plan.selectionMode);
+  const type = plan.postTypeId != null
+    ? await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } })
+    : null;
+  const typeMode = type ? normalizeSelectionMode(type.selectionMode) : "accounts";
+  if (planMode === "rules" || typeMode === "rules") {
+    const resolved = await resolvePlanSelection({ ...plan, prototypeAccountId: plan.prototypeAccountId ?? null, variantFormats: plan.variantFormats ?? {} });
+    return resolved.included.map((a) => a.accountId);
+  }
   if (!type) return storedIds(plan.accountIds);
-  const excluded = new Set(storedIds(plan.excludedAccountIds));
+  const excluded = new Set([...storedIds(type.excludedAccountIds), ...storedIds(plan.excludedAccountIds)]);
   return postTypeAccountIds(type).filter((id) => !excluded.has(id));
 }
 
@@ -176,7 +265,12 @@ export function postTypeDTO(row: PostTypeModel) {
     name: row.name,
     description: row.description ?? null,
     accountIds: postTypeAccountIds(row),
+    excludedAccountIds: storedIds(row.excludedAccountIds),
+    selectionMode: normalizeSelectionMode(row.selectionMode),
+    audienceRules: normalizeAudienceRules(row.audienceRules),
+    networkFormats: normalizeNetworkFormats(row.networkFormats),
     variantFormats: row.variantFormats ?? {},
+    mediaPresets: normalizeMediaPresets(row.mediaPresets),
     isDefault: Boolean(row.isDefault),
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),

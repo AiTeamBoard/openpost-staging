@@ -38,6 +38,31 @@ export class PostTypeModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false, field: "variant_formats" })
   declare variantFormats: Record<string, VariantFormat[]>;
 
+  /** A2: "accounts" (explicit list) | "rules" (dynamic audience routing). */
+  @Default("accounts")
+  @Column({ type: DataType.STRING(24), allowNull: false, field: "selection_mode" })
+  declare selectionMode: "accounts" | "rules";
+
+  /** A2: Audience routing rules (OR across rows, AND inside each row). */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "audience_rules" })
+  declare audienceRules: Array<{ audienceIds?: string[]; categories?: string[]; networks?: string[] }>;
+
+  /** A2: Permanent exclusions at post-type level. */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "excluded_account_ids" })
+  declare excludedAccountIds: string[];
+
+  /** A2: Default formats per network for rule-matched accounts. */
+  @Default({})
+  @Column({ type: DataType.JSON, allowNull: false, field: "network_formats" })
+  declare networkFormats: Record<string, VariantFormat[]>;
+
+  /** Stage 4: Requested deliverables for first review ("text" | "image" | "video"). */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "media_presets" })
+  declare mediaPresets: string[];
+
   /** Preselected in new publications and tasks. At most one per project. */
   @Default(false)
   @Column({ type: DataType.BOOLEAN, allowNull: false, field: "is_default" })

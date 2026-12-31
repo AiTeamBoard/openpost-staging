@@ -1,6 +1,7 @@
 import { variantFormatsOf } from "../formats.js";
 import { PostTypeModel } from "../../models/PostType.js";
-import { planAccountIds, postTypeSnapshot } from "../postTypes.js";
+import { planAccountIds, postTypeSnapshot, resolvePlanSelection } from "../postTypes.js";
+import { normalizeMediaPresets, normalizeSelectionMode, selectionDiff } from "../audienceRouting.js";
 import { Cron } from "croner";
 import { Op } from "sequelize";
 import { AccountModel } from "../../models/Account.js";
@@ -298,7 +299,14 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     trigger: "cron" | "manual",
     settings: RunSettings,
   ): Promise<CreateTaskInput[]> {
-    const ids = await planAccountIds(plan);
+    const typeRow = plan.postTypeId ? await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } }) : null;
+    const isDynamic = normalizeSelectionMode(plan.selectionMode) === "rules" || (typeRow != null && normalizeSelectionMode(typeRow.selectionMode) === "rules");
+    const mediaPresets = normalizeMediaPresets(plan.mediaPresets);
+    const resolved = isDynamic ? await resolvePlanSelection(plan) : null;
+    const ids = resolved ? resolved.included.map((a) => a.accountId) : await planAccountIds(plan);
+    if (resolved && !resolved.prototypeOk && resolved.prototypeAccountId) {
+      throw validation(resolved.prototypeReason ?? "Выбранная основа недоступна.", { field: "prototypeAccountId" });
+    }
     const accounts = ids.length
       ? await AccountModel.findAll({ where: { id: { [Op.in]: ids }, projectId: plan.projectId, isActive: true } })
       : [];
@@ -306,14 +314,21 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     const activeIds = ids.filter((id) => byId.has(id));
     const humanIds = activeIds.filter((id) => byId.get(id)!.publishMode === "human");
     const accountIds = activeIds.filter((id) => !humanIds.includes(id));
+    const compositionDiff = resolved
+      ? selectionDiff(Array.isArray(plan.lastResolvedAccountIds) ? plan.lastResolvedAccountIds.map(String) : [], resolved.included)
+      : null;
     const tasks: CreateTaskInput[] = [];
     let source: string | null = null;
-    if (settings.selection) {
+    if (settings.selection && accountIds.length) {
       source = await textSourceAccount(plan.projectId, accountIds, plan.prototypeAccountId);
-      if (!source) throw validation(NO_TELEGRAM, { field: "accountIds" });
+      // Stage 4: allow ideas mode without Telegram when the plan uses dynamic rules or explicit media presets.
+      if (!source && !isDynamic && mediaPresets.length === 0) throw validation(NO_TELEGRAM, { field: "accountIds" });
     }
-    const generate = accountIds.length ? await buildGenerate(plan, project, at, trigger, accountIds, settings, source) : null;
+    const generate = accountIds.length ? await buildGenerate(plan, project, at, trigger, accountIds, settings, source, compositionDiff, mediaPresets) : null;
     if (generate) tasks.push(generate);
+    if (resolved && activeIds.length > 0) {
+      await ContentPlanModel.update({ lastResolvedAccountIds: activeIds }, { where: { id: plan.id } });
+    }
     // Asking for more ideas by hand must not remind the people about their own platforms once more.
     if (humanIds.length && !(settings.selection && trigger === "manual" && generate)) {
       const timezone = project.timezone || "UTC";
@@ -345,6 +360,8 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     settings: RunSettings,
     /** The Telegram account an ideas run writes for. */
     source: string | null,
+    compositionDiff: ReturnType<typeof selectionDiff> | null = null,
+    mediaPresets: string[] = [],
   ): Promise<CreateTaskInput> {
 
     const topic = plan.topicId ? await RubricModel.findOne({ where: { id: plan.topicId, projectId: plan.projectId } }) : null;
@@ -379,6 +396,9 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       payload: {
         trigger,
         ...(settings.note ? { runNote: settings.note } : {}),
+        ...(compositionDiff ? { compositionDiff } : {}),
+        ...(mediaPresets.length ? { mediaPresets } : {}),
+        ...(settings.selection && !source ? { editorialBaseOnly: true } : {}),
         ...(plan.skills?.length ? { skills: normalizeSkills(plan.skills) } : {}),
         plan: {
           id: plan.id,

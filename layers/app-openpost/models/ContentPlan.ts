@@ -67,6 +67,36 @@ export class ContentPlanModel extends Model {
   @Column({ type: DataType.JSON, allowNull: false, field: "variant_formats" })
   declare variantFormats: Record<string, string>;
 
+  /** A2: "accounts" (explicit list / type inheritance) | "rules" (audience routing / narrowing). */
+  @Default("accounts")
+  @Column({ type: DataType.STRING(24), allowNull: false, field: "selection_mode" })
+  declare selectionMode: "accounts" | "rules";
+
+  /** A2: Audience routing rules for standalone plans or narrowing rules when bound to a post type. */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "audience_rules" })
+  declare audienceRules: Array<{ audienceIds?: string[]; categories?: string[]; networks?: string[] }>;
+
+  /** A2: Default formats per network. */
+  @Default({})
+  @Column({ type: DataType.JSON, allowNull: false, field: "network_formats" })
+  declare networkFormats: Record<string, string[]>;
+
+  /** Stage 4: Requested deliverables for first review ("text" | "image" | "video"). */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "media_presets" })
+  declare mediaPresets: string[];
+
+  /** A3: Versioned snapshots of prior plan routing settings for rollback. */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "rule_history" })
+  declare ruleHistory: Array<Record<string, unknown>>;
+
+  /** A2: Account ids resolved on the previous run (to record composition changes). */
+  @Default([])
+  @Column({ type: DataType.JSON, allowNull: false, field: "last_resolved_account_ids" })
+  declare lastResolvedAccountIds: string[];
+
   /** ContentFormat[] */
   @Default([])
   @Column({ type: DataType.JSON, allowNull: false })
