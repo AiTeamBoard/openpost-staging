@@ -30,6 +30,8 @@ type Project {
   timezone: String!
   "Telegram chat ids for notifications (settings.notify.telegramChatIds); empty = the owner's Telegram."
   notifyTelegramChatIds: [String!]!
+  "Daily collection of post statistics (first week, day 30, day 90)."
+  statsSchedule: StatsSchedule!
   ownerId: Int
   createdAt: String!
   updatedAt: String!
@@ -48,6 +50,7 @@ input ProjectInput {
   timezone: String
   "Replaces settings.notify.telegramChatIds (numeric ids or @channel names)."
   notifyTelegramChatIds: [String!]
+  statsSchedule: StatsScheduleInput
 }
 
 # ---- accounts (площадки) ----------------------------------------------------------------------
@@ -475,7 +478,7 @@ type PlanRunResult {
 type Task {
   id: ID!
   projectId: ID!
-  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform) | check_feedback (read new comments/reviews; result = FeedbackReport) | manual (a human's reminder; agents never get it) | collect_stats (read a published post's statistics)"
+  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform) | check_feedback (read new comments/reviews; result = FeedbackReport) | manual (a human's reminder; agents never get it) | collect_stats (read published posts' statistics: one post from the button, several from the schedule)"
   type: String!
   "pending | claimed | done | failed | cancelled"
   status: String!

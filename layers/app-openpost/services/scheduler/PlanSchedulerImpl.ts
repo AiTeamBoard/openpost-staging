@@ -9,6 +9,7 @@ import { ChunkModel } from "../../models/Chunk.js";
 import { ProjectModel } from "../../models/Project.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { AgentTaskModel } from "../../models/AgentTask.js";
+import { runStatsSchedule } from "../statsSchedule.js";
 import { NO_TELEGRAM, checkIdeaNumbers, isIdeasMode, normalizeSkills, selectionOf, textSourceAccount, type Selection } from "../contentIdeas.js";
 import { ExecInputError, mergeExec, normalizeExec, readExec, type ExecProfile } from "../exec.js";
 import type { ContentFormat, FeedbackCheck } from "../../models/enums.js";
@@ -40,6 +41,8 @@ import {
  * Comment/review checks: accounts with `feedbackCheck` ≠ off get a `check_feedback` task when their
  * `feedbackNextAt` comes (same conditional-UPDATE claim), at FEEDBACK_CHECK_TIME in the account's
  * timezone. One open check per account: a run is skipped while the previous one is still open.
+ *
+ * Post statistics: services/statsSchedule.ts, run from the same tick.
  */
 
 const SYSTEM: SystemActor = { type: "system" };
@@ -520,6 +523,11 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
       } catch (e) {
         log.error(`[scheduler] feedback check of account ${account.id} failed:`, e);
       }
+    }
+    try {
+      created += await runStatsSchedule(deps.workflow(), at, log);
+    } catch (e) {
+      log.error("[scheduler] statistics schedule failed:", e);
     }
     try {
       await deps.workflow().expireLeases(at);

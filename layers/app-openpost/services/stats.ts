@@ -5,12 +5,14 @@ import { PostStatModel } from "../models/PostStat.js";
 import { PostVariantModel } from "../models/PostVariant.js";
 import { PublicationModel } from "../models/Publication.js";
 import { getServices } from "./registry.js";
+import { scheduledPostsOf, scheduledProgress } from "./statsBatch.js";
 import { WorkflowError, notFound, type Actor } from "./workflow/contracts.js";
 
 /**
  * Statistics of published posts. Somebody opens the post on the platform (usually an agent with a browser, task
  * `collect_stats`) and reports what it showed; each report is one measurement, kept forever. Numbers are the
- * platform's totals at that moment. Nothing here touches the post.
+ * platform's totals at that moment. Nothing here touches the post. The button makes a task about one post, the
+ * schedule (services/statsSchedule.ts) a task per platform with several.
  */
 
 export const STAT_SOURCES = ["cabinet", "public", "api"] as const;
@@ -166,11 +168,21 @@ async function authorOf(actor: Actor) {
  * Records one measurement. With `taskId` it also completes that collect_stats task. The same post and `measuredAt`
  * again overwrites the row (a repeated upload adds nothing).
  */
-export async function reportPostStats(actor: Actor, input: PostStatInput, now: Date = new Date()): Promise<PostStatDTO> {
+export async function reportPostStats(
+  actor: Actor,
+  input: PostStatInput,
+  now: Date = new Date(),
+): Promise<PostStatDTO & { postsLeft?: number }> {
   const task = input.taskId ? await reportableTask(actor, input.taskId) : null;
+  /** The posts of a scheduled task; empty for a task about one post. */
+  const posts = task && task.variantId == null ? scheduledPostsOf(task.payload) : [];
   const variantId = input.variantId ?? (task?.variantId == null ? null : String(task.variantId));
-  if (!variantId) throw invalid("variantId or taskId is required", { field: "variantId" });
-  if (task && String(task.variantId) !== variantId) throw invalid("The task is about another post", { field: "variantId" });
+  if (!variantId) {
+    throw invalid(posts.length ? "variantId is required: the task lists several posts" : "variantId or taskId is required", { field: "variantId" });
+  }
+  if (task && (posts.length ? !posts.some((p) => p.variantId === variantId) : String(task.variantId) !== variantId)) {
+    throw invalid("The task is about another post", { field: "variantId" });
+  }
   const { variant } = await visibleVariant(actor, variantId);
   if (variant.status !== "published") {
     throw invalid(`The post is ${variant.status}, not published: there is nothing to measure`, { variantId });
@@ -194,6 +206,14 @@ export async function reportPostStats(actor: Actor, input: PostStatInput, now: D
     }
   }
   const stat = postStatDTO(row);
+  if (task && posts.length) {
+    // done with the last post of the list
+    const progress = await scheduledProgress(String(task.id), task.payload);
+    if (!progress.left.length && (task.status === "claimed" || task.status === "pending")) {
+      await getServices().workflow.completeTask(actor, String(task.id), { posts: progress.reported });
+    }
+    return { ...stat, postsLeft: progress.left.length };
+  }
   if (task && (task.status === "claimed" || task.status === "pending")) {
     const numbers = Object.fromEntries(STAT_COUNTS.filter((k) => stat[k] !== null).map((k) => [k, stat[k]]));
     await getServices().workflow.completeTask(actor, String(task.id), { statId: stat.id, ...numbers, ...(stat.note ? { note: stat.note } : {}) });

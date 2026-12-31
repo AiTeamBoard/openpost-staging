@@ -1,7 +1,9 @@
 import { AgentTaskModel } from "../../models/AgentTask.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
+import { ProjectModel } from "../../models/Project.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { statsOfVariants, type PostStatDTO } from "../../services/stats.js";
+import { statsBoard } from "../../services/statsBoard.js";
 import { notFound, type VariantDTO } from "../../services/workflow/contracts.js";
 import { authed, id, services, type Resolver, type V2Context } from "./context.js";
 
@@ -44,6 +46,53 @@ extend type Variant {
   statsTaskId: ID
 }
 
+"Daily collection of post statistics in the project: each post every day of its first week, then on day 30 and 90."
+type StatsSchedule {
+  enabled: Boolean!
+  "HH:MM in the project's timezone."
+  time: String!
+}
+
+input StatsScheduleInput {
+  enabled: Boolean!
+  time: String
+}
+
+"A post's numbers at one moment. reach: views, where there are none — unique viewers."
+type StatsPoint {
+  "Calendar days after publication."
+  day: Int!
+  measuredAt: String!
+  reach: Int
+  likes: Int
+  comments: Int
+  shares: Int
+  "likes + comments + shares + saves."
+  engagement: Int
+}
+
+type StatsBoardRow {
+  variantId: ID!
+  publicationId: ID!
+  title: String!
+  accountId: ID
+  accountName: String
+  socialNetwork: String
+  url: String
+  publishedAt: String!
+  ageDays: Int!
+  now: StatsPoint
+  day1: StatsPoint
+  day7: StatsPoint
+  day30: StatsPoint
+  day90: StatsPoint
+}
+
+extend type Query {
+  "The project's published posts with their numbers at the same ages, newest first: which did better."
+  statsBoard(projectId: ID!): [StatsBoardRow!]!
+}
+
 extend type Mutation {
   "Ask an agent to read this published post's statistics now."
   collectVariantStats(variantId: ID!): Task!
@@ -72,6 +121,16 @@ export const statsVariantTypes: Record<string, Resolver> = {
       where: { variantId: v.id, type: "collect_stats", status: ["pending", "claimed"] },
     });
     return task ? String(task.id) : null;
+  }),
+};
+
+export const statsQueries: Record<string, Resolver> = {
+  statsBoard: authed(async (actor, args) => {
+    const projectId = id(args.projectId, "projectId");
+    await services().access.assertProject(actor, projectId);
+    const project = await ProjectModel.findByPk(projectId, { attributes: ["id", "timezone"] });
+    if (!project) throw notFound("Project");
+    return statsBoard(projectId, project.timezone || "UTC");
   }),
 };
 

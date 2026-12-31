@@ -9,6 +9,7 @@ export type ShellSection =
   | "review"
   | "content"
   | "published"
+  | "stats"
   | "media"
   | "plans"
   | "accounts"
@@ -35,6 +36,7 @@ export const routes = {
   history: (projectId: Id, publicationId: Id, variantId: Id) => `/project/${projectId}/publication/${publicationId}/variant/${variantId}/history`,
   content: (projectId: Id, view: "board" | "day" | "week" | "month" = "board") => `/project/${projectId}/content/${view}`,
   published: (projectId: Id) => `/project/${projectId}/published`,
+  stats: (projectId: Id) => `/project/${projectId}/stats`,
   media: (projectId: Id) => `/project/${projectId}/media`,
   plans: (projectId: Id) => `/project/${projectId}/plans`,
   accounts: (projectId: Id) => `/project/${projectId}/accounts`,

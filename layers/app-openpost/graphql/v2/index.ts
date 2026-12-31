@@ -4,7 +4,7 @@ import { contentMutations, contentQueries, contentTypes } from "./content.js";
 import { CONSULT_SDL, consultMutations, consultQueries } from "./consult.js";
 import type { Resolver } from "./context.js";
 import { noteMutations, noteQueries, NOTES_SDL } from "./notes.js";
-import { statsMutations, statsVariantTypes, STATS_SDL } from "./stats.js";
+import { statsMutations, statsQueries, statsVariantTypes, STATS_SDL } from "./stats.js";
 import { OPENPOST_V2_GRAPHQL_TYPES as CORE_TYPES } from "./schema.js";
 import { videoMutations, videoQueries, videoTypes } from "./video.js";
 
@@ -19,7 +19,7 @@ import { videoMutations, videoQueries, videoTypes } from "./video.js";
 export { OPENPOST_V2_SDL } from "./schema.js";
 export const OPENPOST_V2_GRAPHQL_TYPES: string[] = [...CORE_TYPES, NOTES_SDL, CONSULT_SDL, STATS_SDL];
 
-export const OPENPOST_V2_QUERIES: Record<string, Resolver> = { ...configQueries, ...chunkQueries, ...contentQueries, ...videoQueries, ...noteQueries, ...consultQueries };
+export const OPENPOST_V2_QUERIES: Record<string, Resolver> = { ...configQueries, ...chunkQueries, ...contentQueries, ...videoQueries, ...noteQueries, ...consultQueries, ...statsQueries };
 export const OPENPOST_V2_MUTATIONS: Record<string, Resolver> = { ...configMutations, ...chunkMutations, ...contentMutations, ...videoMutations, ...noteMutations, ...consultMutations, ...statsMutations };
 
 /** One customResolvers entry: { Query, Mutation, <Type>: field resolvers }. */

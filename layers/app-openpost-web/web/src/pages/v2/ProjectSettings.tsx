@@ -3,6 +3,8 @@ import * as React from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
 import { navigate } from "@/lib/navigation";
@@ -21,6 +23,8 @@ interface Draft {
   agentPrompt: string;
   timezone: string;
   chats: string;
+  statsEnabled: boolean;
+  statsTime: string;
 }
 
 function draftFrom(p: ProjectRow): Draft {
@@ -30,6 +34,8 @@ function draftFrom(p: ProjectRow): Draft {
     agentPrompt: p.agentPrompt ?? "",
     timezone: p.timezone,
     chats: (p.notifyTelegramChatIds ?? []).join(", "),
+    statsEnabled: p.statsSchedule.enabled,
+    statsTime: p.statsSchedule.time,
   };
 }
 
@@ -64,6 +70,7 @@ function SettingsForm({ project, onSaved }: { project: ProjectRow; onSaved: (p: 
             agentPrompt: blankToNull(draft.agentPrompt),
             timezone: draft.timezone.trim() || "UTC",
             notifyTelegramChatIds: parseChats(draft.chats),
+            statsSchedule: { enabled: draft.statsEnabled, ...(draft.statsTime ? { time: draft.statsTime } : {}) },
           },
         },
       );
@@ -115,6 +122,21 @@ function SettingsForm({ project, onSaved }: { project: ProjectRow; onSaved: (p: 
             aria-invalid={badField === "notifyTelegramChatIds" || undefined}
           />
         </Field>
+        <div className="space-y-3 rounded-lg border p-3">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="ps-stats">Сбор статистики по расписанию</Label>
+            <Switch id="ps-stats" checked={draft.statsEnabled} onCheckedChange={(v) => set("statsEnabled", v)} />
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Агент снимает цифры каждого поста ежедневно первую неделю после выхода, потом на 30-й и 90-й день — одним заданием
+            на площадку в день. Кнопка «Собрать статистику» работает и без расписания.
+          </p>
+          {draft.statsEnabled && (
+            <Field label="Время сбора" htmlFor="ps-stats-time" hint="По таймзоне проекта.">
+              <Input id="ps-stats-time" type="time" className="w-32" value={draft.statsTime} onChange={(e) => set("statsTime", e.target.value)} />
+            </Field>
+          )}
+        </div>
         <FormError error={error} />
         <div className="flex items-center justify-end gap-2 border-t pt-4">
           {dirty && (

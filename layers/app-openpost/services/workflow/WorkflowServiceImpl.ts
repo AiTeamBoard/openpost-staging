@@ -14,6 +14,7 @@ import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
 import { PostStatModel } from "../../models/PostStat.js";
+import { scheduledPostsOf, scheduledProgress } from "../statsBatch.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { ProjectModel } from "../../models/Project.js";
 import { PublicationModel } from "../../models/Publication.js";
@@ -580,10 +581,16 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
 
   /** A statistics task is only good while its post is still out: cancels it otherwise (true = dropped). */
   async function dropStaleStats(t: Transaction, task: AgentTaskModel): Promise<boolean> {
-    if (task.type !== "collect_stats" || task.variantId == null) return false;
-    const variant = await PostVariantModel.findByPk(task.variantId, { attributes: ["id", "status"], transaction: t });
-    if (variant?.status === "published") return false;
-    const reason = variant ? `variant is ${variant.status}, not published` : "variant is gone";
+    if (task.type !== "collect_stats") return false;
+    let reason: string;
+    if (task.variantId == null) {
+      if ((await scheduledProgress(idOf(task.id), task.payload, t)).published > 0) return false;
+      reason = "none of its posts is published any more";
+    } else {
+      const variant = await PostVariantModel.findByPk(task.variantId, { attributes: ["id", "status"], transaction: t });
+      if (variant?.status === "published") return false;
+      reason = variant ? `variant is ${variant.status}, not published` : "variant is gone";
+    }
     await task.update({ status: "cancelled", finishedAt: clock(), lastError: reason, lockedUntil: null }, { transaction: t });
     await logStatus(t, task, { type: "system" }, "cancelled", reason);
     return true;
@@ -1435,7 +1442,9 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.type === "verify") throw validation("Verify tasks are created when a post is scheduled, not directly", { type: input.type });
       // a statistics task gets its title and instructions from the post it is about
       const collectStats = input.type === "collect_stats";
-      if (collectStats && input.variantId == null) {
+      // only the schedule makes a task about several posts (services/statsSchedule.ts)
+      const scheduledStats = collectStats && actor.type === "system" && input.variantId == null && scheduledPostsOf(input.payload).length > 0;
+      if (collectStats && input.variantId == null && !scheduledStats) {
         throw validation("Statistics are collected for one published post: variantId is required", { field: "variantId" });
       }
       let title = collectStats ? (input.title ?? "").trim() : nonEmpty(input.title, "title");
@@ -1624,7 +1633,12 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       where.type = { [Op.in]: types };
 
       for (let round = 0; round < 5; round++) {
-        const candidates = await AgentTaskModel.findAll({ where, order: [["runAt", "ASC"], ["id", "ASC"]], limit: 10 });
+        // Scheduled statistics wait behind everything else: nobody is waiting for them.
+        const candidates = await AgentTaskModel.findAll({
+          where,
+          order: [[literal("CASE WHEN type = 'collect_stats' AND variant_id IS NULL THEN 1 ELSE 0 END"), "ASC"], ["runAt", "ASC"], ["id", "ASC"]],
+          limit: 10,
+        });
         if (candidates.length === 0) return null;
         for (const candidate of candidates) {
           const claimed = await runTx(async (t) => {
@@ -1822,8 +1836,18 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         const selection = task.type === "generate" ? selectionOf(task.payload) : null;
         if (actor.type === "agent" && selection) await assertIdeasDone(t, task, selection, result ?? {});
         // «done» without a single number would look like the post was measured
-        if (actor.type === "agent" && task.type === "collect_stats" && (await PostStatModel.count({ where: { taskId: task.id }, transaction: t })) === 0) {
-          throw validation("Report the numbers with openpost.stats.report (with this taskId), or fail the task", { taskId: idOf(task.id) });
+        if (actor.type === "agent" && task.type === "collect_stats") {
+          if (task.variantId == null) {
+            const { left } = await scheduledProgress(idOf(task.id), task.payload, t);
+            if (left.length) {
+              throw validation("Report every post with openpost.stats.report (a note if there are no numbers), or fail the task", {
+                taskId: idOf(task.id),
+                left: left.map((p) => p.variantId),
+              });
+            }
+          } else if ((await PostStatModel.count({ where: { taskId: task.id }, transaction: t })) === 0) {
+            throw validation("Report the numbers with openpost.stats.report (with this taskId), or fail the task", { taskId: idOf(task.id) });
+          }
         }
         // Without the publication (taskId) the approval would never reach the other platforms.
         if (actor.type === "agent" && task.type === "generate" && task.publicationId == null && !selection && prototypeOf(task.payload)) {

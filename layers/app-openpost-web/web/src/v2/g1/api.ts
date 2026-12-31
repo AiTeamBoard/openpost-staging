@@ -130,6 +130,7 @@ export interface ProjectRow {
   agentPrompt: string | null;
   timezone: string;
   notifyTelegramChatIds: string[];
+  statsSchedule: { enabled: boolean; time: string };
   createdAt: string;
   updatedAt: string;
   counters: ProjectCounters;
@@ -137,7 +138,7 @@ export interface ProjectRow {
   nextPlanRunAt: string | null;
 }
 
-export const PROJECT_FIELDS = `id name description agentPrompt timezone notifyTelegramChatIds createdAt updatedAt
+export const PROJECT_FIELDS = `id name description agentPrompt timezone notifyTelegramChatIds statsSchedule { enabled time } createdAt updatedAt
   counters { tasksOpen pendingReview needsHelp publishedLast7d } networks nextPlanRunAt`;
 
 export interface ProjectInput {
@@ -146,6 +147,7 @@ export interface ProjectInput {
   agentPrompt?: string | null;
   timezone?: string;
   notifyTelegramChatIds?: string[];
+  statsSchedule?: { enabled: boolean; time?: string };
 }
 
 export interface AccountRow {

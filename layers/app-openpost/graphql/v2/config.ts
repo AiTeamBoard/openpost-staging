@@ -9,6 +9,7 @@ import { PostVariantModel } from "../../models/PostVariant.js";
 import { ProjectModel } from "../../models/Project.js";
 import { PublicationModel } from "../../models/Publication.js";
 import { RubricModel } from "../../models/Rubric.js";
+import { isScheduleTime, statsScheduleOf } from "../../services/statsSchedule.js";
 import {
   ACCOUNT_CATEGORIES,
   ACCOUNT_PUBLISH_MODES,
@@ -128,6 +129,15 @@ function chatIdsInput(value: unknown): string[] | undefined {
   }
   if (ids.length > 20) throw invalid("Too many chat ids", { field: "notifyTelegramChatIds" });
   return ids;
+}
+
+/** settings.stats from the input; the day already collected (lastRun) stays. */
+function statsScheduleInput(value: unknown, settings: unknown): Record<string, unknown> | undefined {
+  if (value === undefined || value === null) return undefined;
+  const { enabled, time } = value as { enabled?: unknown; time?: unknown };
+  const current = statsScheduleOf(settings);
+  if (time != null && !isScheduleTime(time)) throw invalid("Time must be HH:MM", { field: "statsSchedule" });
+  return { ...current, enabled: Boolean(enabled), time: time ?? current.time };
 }
 
 function projectFields(input: Record<string, unknown> = {}) {
@@ -422,7 +432,8 @@ export const configMutations: Record<string, Resolver> = {
     const fields = projectFields(args.input);
     if (!fields.name) throw invalid("name is required", { field: "name" });
     const chatIds = chatIdsInput(args.input?.notifyTelegramChatIds);
-    const settings = chatIds?.length ? { notify: { telegramChatIds: chatIds } } : {};
+    const stats = statsScheduleInput(args.input?.statsSchedule, {});
+    const settings = { ...(chatIds?.length ? { notify: { telegramChatIds: chatIds } } : {}), ...(stats ? { stats } : {}) };
     const row = await ProjectModel.create({ timezone: "UTC", settings, ...fields, ownerId: actor.userId } as never);
     return projectDTO(row);
   }),
@@ -432,9 +443,14 @@ export const configMutations: Record<string, Resolver> = {
     const fields = projectFields(args.input);
     const timezoneChanged = fields.timezone !== undefined && fields.timezone !== project.timezone;
     const chatIds = chatIdsInput(args.input?.notifyTelegramChatIds);
-    const settings = chatIds === undefined
+    const stats = statsScheduleInput(args.input?.statsSchedule, project.settings);
+    const settings = chatIds === undefined && !stats
       ? undefined
-      : { ...((project.settings as Record<string, unknown>) ?? {}), notify: { ...(((project.settings as Record<string, any>)?.notify) ?? {}), telegramChatIds: chatIds } };
+      : {
+          ...((project.settings as Record<string, unknown>) ?? {}),
+          ...(chatIds === undefined ? {} : { notify: { ...(((project.settings as Record<string, any>)?.notify) ?? {}), telegramChatIds: chatIds } }),
+          ...(stats ? { stats } : {}),
+        };
     await project.update(settings ? { ...fields, settings } : fields);
     if (timezoneChanged) {
       // Plan crons run in the project's timezone: their next run moves with it.

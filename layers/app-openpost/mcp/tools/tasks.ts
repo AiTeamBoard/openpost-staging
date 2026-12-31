@@ -86,7 +86,8 @@ export const tasksTools: IMcpTool[] = [
       "postedAt, tone, needsReply, suggestedReply }] }.\n" +
       "- collect_stats: open the published post (task.payload.url), read its statistics and record them with " +
       "`openpost.stats.report` { taskId, … } — that closes the task. Change nothing on the platform; a number it does not " +
-      "show is left out, never 0.\n" +
+      "show is left out, never 0. A scheduled one lists several posts in task.payload.posts: report each with its " +
+      "variantId; the task closes with the last.\n" +
       "Accounts with publishMode `openpost` (OpenPost's own Telegram bot) are published by OpenPost: you never get " +
       "publish or verify tasks for them. Accounts with publishMode `human` are written and posted only by a person: " +
       "skip them (writing a post for one is VALIDATION). `manual` tasks are a human's and are never handed out.\n" +

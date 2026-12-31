@@ -28,7 +28,8 @@ function reportTool(): IMcpTool {
     groupDescription: GROUP_DESCRIPTION,
     description:
       "Record the statistics of a published post. With `taskId` (your claimed collect_stats task) the task is completed. " +
-      "Without it give `variantId`. Only what the platform shows; if it shows no numbers, say why in `note`. " +
+      "A scheduled task lists several posts (payload.posts): report each with `taskId` and its `variantId`; the answer's " +
+      "`postsLeft` says how many remain, the last report completes the task. Without a task give `variantId`. Only what the platform shows; if it shows no numbers, say why in `note`. " +
       "The same post with the same `measuredAt` overwrites that measurement.",
     inputSchema: {
       type: "object",

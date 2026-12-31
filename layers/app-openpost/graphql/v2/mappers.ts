@@ -4,6 +4,7 @@ import type { AccountModel } from "../../models/Account.js";
 import type { AgentWorkerModel } from "../../models/AgentWorker.js";
 import type { ContentPlanModel } from "../../models/ContentPlan.js";
 import type { ProjectModel } from "../../models/Project.js";
+import { statsScheduleOf } from "../../services/statsSchedule.js";
 import type { RubricModel } from "../../models/Rubric.js";
 import { normalizePublishMode } from "../../models/enums.js";
 import { iso, jsonArray, idOrNull, numOrNull } from "../../services/workflow/dto.js";
@@ -39,6 +40,7 @@ export function projectDTO(row: ProjectModel) {
     agentPrompt: row.agentPrompt ?? null,
     timezone: row.timezone,
     notifyTelegramChatIds: telegramChatIdsOf(row.settings),
+    statsSchedule: statsScheduleOf(row.settings),
     ownerId: numOrNull(row.ownerId),
     createdAt: iso(row.createdAt)!,
     updatedAt: iso(row.updatedAt)!,
