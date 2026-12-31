@@ -14,6 +14,7 @@ import { PostVariantModel } from "./PostVariant.js";
 import { ProjectModel } from "./Project.js";
 import { ProjectNoteModel, ProjectNoteVersionModel } from "./ProjectNote.js";
 import { PublicationModel } from "./Publication.js";
+import { PostStatModel } from "./PostStat.js";
 import { ReviewEventModel } from "./ReviewEvent.js";
 import { RubricModel } from "./Rubric.js";
 import { VariantRevisionModel } from "./VariantRevision.js";
@@ -51,6 +52,7 @@ const OPENPOST_INTERNAL_MODELS = [
   ProjectNoteVersionModel,
   ConsultThreadModel,
   ConsultMessageModel,
+  PostStatModel,
 ];
 
 export const ALL_OPENPOST_MODELS = [...OPENPOST_ADMIN_MODELS, ...OPENPOST_INTERNAL_MODELS];

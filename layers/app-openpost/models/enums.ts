@@ -107,6 +107,7 @@ export type VariantStatus = (typeof VARIANT_STATUSES)[number];
  * manual: a human's to-do, closed in the UI (complete/cancel).
  * verify: after a platform-scheduled post's time, the agent checks it went out (link → published).
  * unschedule: remove a post the agent queued on the platform (the human cancelled/revoked it).
+ * collect_stats: open a published post on the platform and report its numbers (services/stats.ts). Changes nothing.
  */
 export const TASK_TYPES = [
   "generate",
@@ -118,6 +119,7 @@ export const TASK_TYPES = [
   // v4
   "check_feedback", // the agent reads new comments/reviews of one account and reports them (no replies)
   "manual", // a reminder for a human (publishMode=human accounts); agents never claim it
+  "collect_stats", // the agent reads one published post's statistics (stats.report)
 ] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 

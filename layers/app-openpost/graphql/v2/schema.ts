@@ -475,7 +475,7 @@ type PlanRunResult {
 type Task {
   id: ID!
   projectId: ID!
-  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform) | check_feedback (read new comments/reviews; result = FeedbackReport) | manual (a human's reminder; agents never get it)"
+  "generate | revise | publish | update_listing | verify (check a platform-scheduled post went out) | unschedule (remove a post the agent queued on the platform) | check_feedback (read new comments/reviews; result = FeedbackReport) | manual (a human's reminder; agents never get it) | collect_stats (read a published post's statistics)"
   type: String!
   "pending | claimed | done | failed | cancelled"
   status: String!

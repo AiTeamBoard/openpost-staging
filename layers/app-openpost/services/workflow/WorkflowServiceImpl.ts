@@ -13,6 +13,7 @@ import { AgentTaskQuestionModel, type QuestionOption } from "../../models/AgentT
 import { AgentWorkerModel } from "../../models/AgentWorker.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { MediaFileModel } from "../../models/MediaFile.js";
+import { PostStatModel } from "../../models/PostStat.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { ProjectModel } from "../../models/Project.js";
 import { PublicationModel } from "../../models/Publication.js";
@@ -381,7 +382,8 @@ export async function variantDTOsFor(variants: PostVariantModel[], t?: Transacti
   const lastRun = new Map<string, string>();
   for (const task of tasks) {
     // latest wins
-    if ((OPEN_TASK as readonly string[]).includes(task.status)) open.set(idOf(task.variantId), idOf(task.id));
+    // reading the statistics is not work on the post: no «the agent is working» on it
+    if ((OPEN_TASK as readonly string[]).includes(task.status) && task.type !== "collect_stats") open.set(idOf(task.variantId), idOf(task.id));
     if (RUN_TASK_TYPES.includes(task.type)) lastRun.set(idOf(task.variantId), idOf(task.id));
   }
   const accountIds = [...new Set(variants.map((v) => v.accountId).filter((x): x is string => x != null).map(String))];
@@ -995,6 +997,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     };
     if (!variant) return cancel("variant is gone");
 
+    if (task.type === "collect_stats") {
+      return variant.status === "published" ? true : cancel(`variant is ${variant.status}, not published`);
+    }
+
     if ((task.type === "publish" || task.type === "verify") && (await publishModeOf(idOrNull(variant.accountId), t)) === "openpost") {
       // OpenPost sends to this account itself: never hand its publishing to an agent. A publish task
       // left from before the account switched modes moves the approved variant to the sender's queue.
@@ -1420,13 +1426,25 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (input.type === "publish") throw validation("Publish tasks are created by approval, not directly", { type: input.type });
       // Verify tasks come only from markScheduled (a post queued on the platform).
       if (input.type === "verify") throw validation("Verify tasks are created when a post is scheduled, not directly", { type: input.type });
-      const title = nonEmpty(input.title, "title");
+      // a statistics task gets its title and instructions from the post it is about
+      const collectStats = input.type === "collect_stats";
+      if (collectStats && input.variantId == null) {
+        throw validation("Statistics are collected for one published post: variantId is required", { field: "variantId" });
+      }
+      let title = collectStats ? (input.title ?? "").trim() : nonEmpty(input.title, "title");
       const accountIds = (input.accountIds ?? []).map(String);
       await assertAccounts(projectId, accountIds);
       await assertTopic(projectId, input.topicId);
       let publicationId = input.publicationId ?? null;
+      let statsOf: { variantId: string; accountId: string | null; url: string; name: string } | null = null;
       if (input.variantId != null) {
-        const { publication } = await loadVariant(actor, input.variantId);
+        const { variant, publication } = await loadVariant(actor, input.variantId);
+        if (collectStats) {
+          if (variant.status !== "published" || !variant.externalUrl) {
+            throw validation("Statistics are collected for a published post with a link", { field: "variantId", status: variant.status });
+          }
+          statsOf = { variantId: idOf(variant.id), accountId: idOrNull(variant.accountId), url: variant.externalUrl, name: publication.name };
+        }
         if (idOf(publication.projectId) !== projectId) throw validation("Variant belongs to another project");
         if (publicationId != null && String(publicationId) !== idOf(publication.id)) throw validation("Variant is not in this publication");
         publicationId = idOf(publication.id);
@@ -1509,12 +1527,29 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         }
       }
 
-      const task = await runTx((t) =>
-        insertTask(t, actor, {
+      let instructions = input.instructions ?? null;
+      if (statsOf) {
+        taskAccountIds = statsOf.accountId == null ? [] : [statsOf.accountId];
+        payload.url = statsOf.url;
+        title ||= `Статистика: ${statsOf.name} — ${await accountName(statsOf.accountId)}`.slice(0, 255);
+        instructions ||=
+          `Откройте вышедший пост ${statsOf.url} и снимите статистику, которую показывает площадка (кабинет, а без него — ` +
+          "открытая страница). Отправьте её через openpost.stats.report с taskId этого задания. Чего площадка не " +
+          "показывает, не заполняйте: пусто — это не ноль. На площадке ничего не меняйте и не отвечайте.";
+      }
+
+      const task = await runTx(async (t) => {
+        if (statsOf) {
+          // the variant lock makes two clicks at once create one task
+          await PostVariantModel.findByPk(statsOf.variantId, { transaction: t, lock: t.LOCK.UPDATE });
+          const open = (await openTasksOf(t, statsOf.variantId, ["collect_stats"]))[0];
+          if (open) throw new WorkflowError("CONFLICT", "Statistics of this post are already being collected", { taskId: idOf(open.id) });
+        }
+        return insertTask(t, actor, {
           projectId,
           type: input.type,
           title,
-          instructions: input.instructions ?? null,
+          instructions,
           planId: input.planId ?? null,
           publicationId,
           variantId: input.variantId ?? null,
@@ -1523,8 +1558,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           runAt: input.runAt,
           assignedWorkerId: input.assignedWorkerId ?? null,
           requestedExec,
-        }),
-      );
+        });
+      });
       return toTaskDTO(task);
     },
 
@@ -1778,6 +1813,10 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
         }
         const selection = task.type === "generate" ? selectionOf(task.payload) : null;
         if (actor.type === "agent" && selection) await assertIdeasDone(t, task, selection, result ?? {});
+        // «done» without a single number would look like the post was measured
+        if (actor.type === "agent" && task.type === "collect_stats" && (await PostStatModel.count({ where: { taskId: task.id }, transaction: t })) === 0) {
+          throw validation("Report the numbers with openpost.stats.report (with this taskId), or fail the task", { taskId: idOf(task.id) });
+        }
         // Without the publication (taskId) the approval would never reach the other platforms.
         if (actor.type === "agent" && task.type === "generate" && task.publicationId == null && !selection && prototypeOf(task.payload)) {
           throw validation("Create the prototype publication with this taskId before completing the task", { taskId: idOf(task.id) });

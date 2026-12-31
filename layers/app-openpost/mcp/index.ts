@@ -16,6 +16,7 @@ import { overviewTools } from "./tools/overview.js";
 import { videoTools } from "./tools/video.js";
 import { notesTools } from "./tools/notes.js";
 import { snapshotTools } from "./tools/snapshot.js";
+import { statsTools } from "./tools/stats.js";
 import { consultTools } from "./tools/consult.js";
 import { ownerTools } from "./tools/owner.js";
 
@@ -45,6 +46,7 @@ export const OPENPOST_MCP_TOOLS: IMcpTool[] = [
   ...overviewTools,
   ...videoTools,
   ...notesTools,
+  ...statsTools,
   ...consultTools,
   ...ownerTools,
 ];

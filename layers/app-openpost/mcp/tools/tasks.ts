@@ -84,6 +84,9 @@ export const tasksTools: IMcpTool[] = [
       "- check_feedback: read the account's new comments/reviews/messages since task.payload.since (do NOT reply), then " +
       "`openpost.tasks.complete` with result { summary, newCount, needsReplyCount, items: [{ kind, url, author, text, rating, " +
       "postedAt, tone, needsReply, suggestedReply }] }.\n" +
+      "- collect_stats: open the published post (task.payload.url), read its statistics and record them with " +
+      "`openpost.stats.report` { taskId, … } — that closes the task. Change nothing on the platform; a number it does not " +
+      "show is left out, never 0.\n" +
       "Accounts with publishMode `openpost` (OpenPost's own Telegram bot) are published by OpenPost: you never get " +
       "publish or verify tasks for them. Accounts with publishMode `human` are written and posted only by a person: " +
       "skip them (writing a post for one is VALIDATION). `manual` tasks are a human's and are never handed out.\n" +
@@ -400,7 +403,7 @@ export const tasksTools: IMcpTool[] = [
         type: {
           type: "string",
           enum: [...TASK_TYPES],
-          description: "generate | revise | update_listing | unschedule. publish/verify tasks come from approval / publish.scheduled only.",
+          description: "generate | revise | update_listing | unschedule | collect_stats (a published post: give its variantId). publish/verify tasks come from approval / publish.scheduled only.",
         },
         title: { type: "string", maxLength: 255, description: "Short title shown in the queue." },
         instructions: { type: ["string", "null"], description: "The brief: what to produce and how." },
@@ -483,6 +486,7 @@ export const tasksTools: IMcpTool[] = [
       "(the post is removed from the platform's queue). Revise tasks are closed automatically by submitting with their " +
       "taskId, and publish tasks by `openpost.publish.done`/`scheduled`/`failed`. A `verify` task is best finished with " +
       "`openpost.publish.done`/`failed`; completing it with `result.externalUrl` marks the post published too. " +
+      "A `collect_stats` task is closed by `openpost.stats.report`. " +
       "Calling complete on an already closed task returns INVALID_TRANSITION.",
     inputSchema: {
       type: "object",
