@@ -115,8 +115,7 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 - Иначе приходит контекст задания:
   - `task`: `id`, `type`, `instructions`, `accountIds`, `payload`, `lockedUntil`;
   - `project.agentPrompt`: общие указания проекта, **их нужно выполнять**;
-  - `topic`: `prompt`, `expectedOutput`, `formats`;
-  - `postType`: вид поста (`name`, `description`), если площадки выбраны типом поста;
+  - `topic`: единая сущность («Темы», объединяет прежние `rubrics` и `post_types`): `prompt`, `expectedOutput`, `accountIds`, `variantFormats`, `audienceRules`, `networkFormats`, `isDefault` (`openpost.topics.*`). Поле `postType` в контексте и инструменты `openpost.postTypes.*` сохранены как совместимые алиасы поверх `rubrics`.
   - `accounts[]`: платформа, `url`, `postingDescription`, `audience` (для кого пишем: `name`, `description`),
     `language`, `timezone`, `postTime`, `publishMode`;
   - для revise и publish: `variant`, `currentRevision`, `lastFeedback` (комментарий проверяющего);
@@ -241,8 +240,8 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 
 Как чанк попадает в задание:
 
-- **автоматически** (`auto: true`) — по привязкам `bindings`: темы, типы постов, аудитории, площадки, сети, форматы. Все
-  заполненные условия должны совпасть, пустые привязки — во все задания проекта. Темы и типы постов относятся к
+- **автоматически** (`auto: true`) — по привязкам `bindings`: темы (`topicIds`; входящие `postTypeIds` прозрачно сливаются в `topicIds`), аудитории, площадки, сети, форматы. Все
+  заполненные условия должны совпасть, пустые привязки — во все задания проекта. Темы относятся к
   заданию целиком; аудитории, площадки и сети — только к своим площадкам (`forAccountIds`); форматы (`post`, `short` —
   Reels / Shorts / клип, `video`, `story`, `video_note` — кружок) — только к вариантам этих форматов (`forFormats`). Если
   формат площадки ещё не выбран, чанк всё равно приходит: применяй его, только если делаешь вариант такого формата;
@@ -560,7 +559,14 @@ export OPENPOST_KEY=opw_xxxxxxxx
 7. Каждое задание закрывай: complete / variants.upsert(submit) / publish.done|scheduled|failed / fail / release.
 ```
 
-## 9. Чек-лист перед запуском
+## 9. Новые возможности workflow (УН, А1/А2, этапы 2–5)
+
+- **Единые «Темы» (`rubrics`, миграция `v28_unify_topics_post_types`):** настройка промпта, цвета, флага `isDefault`, площадок по умолчанию (`accountIds`), форматов по площадкам (`variantFormats`) и правил по аудиториям (`selectionMode: "rules"`, `audienceRules`, `networkFormats`, `excludedAccountIds`) живёт в `openpost.topics.*`. Старые `openpost.postTypes.*` и аргумент `postTypeId` продолжают работать как алиасы (запись `postTypeId` в контент-планах переносится в `topicId` с `postTypeId: null`).
+- **Аудит привязок (А1):** `openpost.overview.bindings` возвращает отчёт без изменений БД (аккаунты, аудитории, темы, планы, чанки, причины попадания публикаций).
+- **Явная сборка видео (этап 2):** в заданиях `revise` с `payload.videoBuild` учитывайте `format`, `frame` (`1:1` для кружка, `9:16` для `short`/`story`), `durationSec`, `separate` и `draft`. Отправка агенту стартует через `runAt` (+15 сек, окно отмены). При передаче результата в `openpost.content.variants.upsert` передавайте `taskId` и `submit: true`.
+- **Основа без Telegram и исключения по посту (этапы 3–5):** редакционная основа (`editorialBase`) не входит в обязательные выходы. Агент не может сам исключать обязательные пары «аккаунт × формат» из `planSnapshot` — это делает только редактор с обязательной причиной.
+
+## 10. Чек-лист перед запуском
 
 - [ ] На сервере `MCP_ENABLED=true`, `GET $OP/mcp` отвечает.
 - [ ] Ключ выдан на нужные проекты, `openpost.workers.me` их показывает.
