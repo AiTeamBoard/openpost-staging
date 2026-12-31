@@ -98,27 +98,40 @@ const ICONS = {
 };
 
 /** «Можно отправить?»: loads on open and whenever the revision or format changes. */
-export function ReadinessPanel({ variant, projectId, dirty }: { variant: GVariantFull; projectId: string; dirty: boolean }) {
+export function ReadinessPanel({ variant, projectId, dirty, onReviewTarget }: {
+  variant: GVariantFull;
+  projectId: string;
+  dirty: boolean;
+  onReviewTarget?: (version: string) => Promise<void>;
+}) {
+  const [saving, setSaving] = React.useState(false);
+  const request = React.useRef(0);
   const [data, setData] = React.useState<GReadiness | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const closed = ["published", "cancelled", "rejected"].includes(variant.status);
 
   const load = React.useCallback(async () => {
+    const current = ++request.current;
     setLoading(true);
+    setData(null);
     try {
-      setData(await fetchReadiness(variant.id));
+      const result = await fetchReadiness(variant.id);
+      if (current !== request.current) return;
+      setData(result);
       setError(null);
     } catch (e) {
-      setError(errorMessage(e));
+      if (current === request.current) setError(errorMessage(e));
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   }, [variant.id]);
 
   React.useEffect(() => {
     if (!closed) void load();
-  }, [load, closed, variant.currentRevisionId, variant.format, variant.publishMode]);
+    return () => { request.current++; };
+  }, [load, closed, variant.currentRevisionId, variant.format, variant.publishMode, variant.account?.audience?.id,
+    variant.account?.language, variant.account?.isActive, variant.account?.url, variant.openTaskId, variant.errorReason]);
 
   if (closed) return null;
   const failing = data?.checks.filter((c) => !c.ok && c.level === "error") ?? [];
@@ -133,7 +146,7 @@ export function ReadinessPanel({ variant, projectId, dirty }: { variant: GVarian
       <header className="flex items-center gap-2 border-b px-3 py-2">
         <Send className="h-4 w-4 text-muted-foreground" aria-hidden />
         <span className="font-medium">
-          {!data ? "Проверяем, можно ли отправить…" : failing.length ? "Не уйдёт в таком виде" : warnings.length ? "Уйдёт, но есть замечания" : "Можно отправлять"}
+          {!data ? loading ? "Проверяем, можно ли отправить…" : "Не удалось проверить отправку" : failing.length ? "Не уйдёт в таком виде" : warnings.length ? "Уйдёт, но есть замечания" : "Можно отправлять"}
         </span>
         {data?.sender && <span className="truncate text-xs text-muted-foreground">· {data.sender}</span>}
         <button
@@ -150,6 +163,33 @@ export function ReadinessPanel({ variant, projectId, dirty }: { variant: GVarian
       {data && (
         <div className="space-y-2 px-3 py-2">
           {dirty && <p className="text-xs text-amber-800 dark:text-amber-200">Проверено по сохранённой ревизии — несохранённая правка не учтена.</p>}
+          {data.targetReview && (
+            <div className="space-y-2 rounded-md bg-amber-50 p-3 text-amber-950 dark:bg-amber-950 dark:text-amber-50" role="alert">
+              <p className="break-words font-medium">{data.targetReview.label}</p>
+              <p>Проверьте площадку, язык, текст и чанки. После сохранения нужно будет отдельно утвердить версию.</p>
+              {onReviewTarget && (
+                <button
+                  type="button"
+                  className="rounded-md border border-current px-3 py-2 font-medium disabled:opacity-50"
+                  disabled={saving || loading}
+                  onClick={async () => {
+                    if (!data.targetReview || saving) return;
+                    setSaving(true);
+                    try {
+                      await onReviewTarget(data.targetReview.version);
+                    } catch (e) {
+                      await load();
+                      setError(errorMessage(e));
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                >
+                  {saving ? "Сохраняем…" : dirty ? "Подтвердить адресата и сохранить правки" : "Подтвердить адресата и сохранить версию"}
+                </button>
+              )}
+            </div>
+          )}
           <CheckList title="Содержимое" checks={content} />
           <CheckList title="Отправка" checks={delivery} />
           {botProblem && (

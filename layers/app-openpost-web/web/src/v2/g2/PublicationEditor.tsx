@@ -440,10 +440,11 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         accounts={freeAccounts}
         availableFormats={availableFormats}
         targets={formatPlan?.targets ?? []}
-        sourceVariantId={variant?.id}
+        sourceVariantId={variant && !["cancelled", "rejected"].includes(variant.status) ? variant.id : undefined}
+        sourceRevisionId={variant?.currentRevisionId}
+        sourceDirty={!!variant && isDirty(drafts[variant.id])}
         initial={variant ? drafts[variant.id]?.value ?? baseOf(variant) : { title: "", content: "", mediaIds: [] }}
         initialFormat={variant?.format ?? "post"}
-        sourceName={variant ? label(variant) : ""}
         sourceLanguage={variant?.account?.language ?? null}
         publicationId={pub.id}
         mediaById={mediaById}
@@ -451,31 +452,23 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
           let newId = "";
           await act(
             async () => {
-              const r = await mutations.adaptVariant({ publicationId: pub.id, variantId: variant?.id, ...input });
+              const r = await mutations.adaptVariant({ publicationId: pub.id, ...input });
               newId = r.variant.id;
             },
             { success: "Площадка добавлена, адаптация отправлена агенту" },
           );
           if (newId) setActiveId(newId);
         }}
-        onAdd={async ({ adaptComment, ...input }) => {
+        onAdd={async (input) => {
           let newId = "";
           await act(
             async () => {
               const r = await mutations.addVariant({ publicationId: pub.id, ...input });
               newId = r.id;
             },
-            { success: adaptComment ? undefined : "Площадка добавлена" },
+            { success: "Площадка добавлена" },
           );
-          if (!newId) return;
-          setActiveId(newId);
-          if (!adaptComment) return;
-          // The variant already exists here, so a failure must not keep the dialog open for a retry.
-          try {
-            await act(() => mutations.requestChanges(newId, adaptComment), { select: newId, success: "Площадка добавлена, адаптация отправлена агенту" });
-          } catch (e) {
-            toast.error(`Площадка добавлена, но задание на адаптацию не отправлено: ${errorMessage(e)}`);
-          }
+          if (newId) setActiveId(newId);
         }}
       />}
     </div>
@@ -606,12 +599,13 @@ function VariantWorkspace({
     : null;
   const lastFeedback = [...variant.events].reverse().find((e) => e.action === "changes_requested" && e.comment);
 
-  const save = (approve: boolean) =>
+  const save = (approve: boolean, expectedTargetVersion?: string) =>
     act(
       () =>
         mutations.saveRevision({
           variantId: variant.id,
           expectedRevisionId: draft?.baseRevisionId ?? variant.currentRevisionId,
+          expectedTargetVersion,
           content: value.content,
           title: value.title.trim() ? value.title : null,
           mediaIds: value.mediaIds,
@@ -783,7 +777,12 @@ function VariantWorkspace({
               onCancel={() => act(() => mutations.cancel(variant.id), { success: `${name}: площадка отменена, её можно добавить заново («Добавить площадку»)` })}
             />
           )}
-          <ReadinessPanel variant={variant} projectId={projectId} dirty={dirty} />
+          <ReadinessPanel
+            variant={variant}
+            projectId={projectId}
+            dirty={dirty}
+            onReviewTarget={editable && !stale ? version => save(false, version) : undefined}
+          />
 
           {variant.openTaskId != null && <AgentWorkBanner key={variant.openTaskId} taskId={variant.openTaskId} projectId={projectId} />}
           <PublishResult variant={variant} projectId={projectId} />
@@ -1072,32 +1071,6 @@ const CONVERSIONS: Record<string, string> = {
   photo: "Картинки из видео",
 };
 
-function conversionBrief(convert: string, frame: string): string {
-  const inFrame = frame ? ` в кадре ${frame}` : "";
-  return convert === "video"
-    ? `Сделай из фото и картинок видео${inFrame}: смонтируй ролик (движение камеры, переходы, надписи из текста поста, по возможности музыка или озвучка), а не слайд-шоу из статичных кадров. Это видео заменит исходные картинки.`
-    : `Сделай из видео картинки${inFrame}: выбери самые выразительные кадры (или обложку) и оформи их надписями из текста поста. Картинки заменят исходное видео.`;
-}
-
-/** Task text for the agent: translate, reframe, video ↔ photo and/or follow the human's note on the copy of the source variant. */
-function adaptTask(sourceName: string, language: string | null, frame: string, note: string, convert = ""): string | null {
-  if (!language && !frame && !note && !convert) return null;
-  return [
-    `Основа — вариант «${sourceName}», его текст и медиа скопированы сюда.`,
-    language &&
-      `Адаптируй под аудиторию площадки, язык: ${languageLabel(language)} (${language}). Адаптировать нужно всё: заголовок, текст, хэштеги, а в видео и на картинках — речь (переозвучить), субтитры и надписи. Ничего на исходном языке остаться не должно. Это адаптация, а не дословный перевод.`,
-    convert && conversionBrief(convert, frame),
-    frame &&
-      !convert &&
-      `Переделай видео и картинки в кадр ${frame}. Перекомпонуй кадр, субтитры и надписи под новые пропорции: не растягивай, не обрезай важное и не добавляй чёрные поля.`,
-    (language || frame || convert) && "Замени медиа на переделанные.",
-    "Если что-то сделать не получается, спроси, а не отправляй как есть.",
-    note && `\n\nПожелания человека (учесть обязательно):\n${note}`,
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
 function AddVariantDialog({
   open,
   onOpenChange,
@@ -1107,7 +1080,8 @@ function AddVariantDialog({
   sourceVariantId,
   initial,
   initialFormat,
-  sourceName,
+  sourceRevisionId,
+  sourceDirty,
   sourceLanguage,
   publicationId,
   mediaById,
@@ -1124,14 +1098,15 @@ function AddVariantDialog({
   /** The open tab's format: kept when the new platform has it. */
   initialFormat: VariantFormat;
   /** The open tab: what an adaptation starts from. */
-  sourceName: string;
+  sourceRevisionId?: string | null;
+  sourceDirty: boolean;
   sourceLanguage: string | null;
   publicationId: string;
   /** To tell pictures from videos in the open tab. */
   mediaById: Record<string, GMedia>;
-  /** Add from the closest approved variant with the agent's task and the edits / chunks left on. */
-  onAdapt: (input: { accountId: string; format: VariantFormat; translate: boolean | null; frame: string | null; convert: string | null; note: string | null; include: string[]; exclude: string[] }) => Promise<void>;
-  onAdd: (input: { accountId: string; content: string; title: string | null; mediaIds: string[]; submit: boolean; format: VariantFormat; adaptComment: string | null }) => Promise<void>;
+  /** Confirm the exact preview together with any changes to the selected edits and chunks. */
+  onAdapt: (input: { variantId: string; expectedPlanVersion: string; accountId: string; format: VariantFormat; translate: boolean | null; frame: string | null; convert: string | null; note: string | null; include: string[]; exclude: string[] }) => Promise<void>;
+  onAdd: (input: { accountId: string; content: string; title: string | null; mediaIds: string[]; submit: boolean; format: VariantFormat }) => Promise<void>;
 }) {
   const groups = audienceGroups(accounts);
   const [selectedId, setSelectedId] = React.useState(() => (groups?.[0].accounts[0] ?? accounts[0])?.id);
@@ -1172,21 +1147,32 @@ function AddVariantDialog({
   const [error, setError] = React.useState<string | null>(null);
 
   // What the new platform would carry over from the publication's other platforms; every item can be switched.
-  const [plan, setPlan] = React.useState<GAdaptPlan | null>(null);
+  const [preview, setPlan] = React.useState<GAdaptPlan | null>(null);
+  const [reload, setReload] = React.useState(0);
+  const manual = account?.publishMode === "human";
+  const canAdapt = !manual && !!sourceVariantId;
+  const plan = preview && preview.accountId === accountId && preview.format === format && preview.source?.variantId === sourceVariantId
+    ? preview : null;
   const [planError, setPlanError] = React.useState<string | null>(null);
   const [picked, setPicked] = React.useState<Record<string, boolean>>({});
   React.useEffect(() => {
-    if (!open || !accountId || !format) {
+    setError(null);
+    setPlanError(null);
+    if (!open || !canAdapt || !accountId || !format) {
       setPlan(null);
       return;
     }
     let live = true;
     setPlan(null);
-    setPlanError(null);
     mutations
       .adaptPlan(publicationId, accountId, format, sourceVariantId)
       .then((p) => {
         if (!live) return;
+        if (p.manual || !p.source || p.source.variantId !== sourceVariantId || p.source.revisionId !== sourceRevisionId
+            || p.accountId !== accountId || p.format !== format || p.language !== language) {
+          setPlanError("Основа или площадка изменилась. Обновите карточку и проверьте материал.");
+          return;
+        }
         setPlan(p);
         setPicked(Object.fromEntries(p.items.map((i) => [i.key, i.include])));
       })
@@ -1194,10 +1180,12 @@ function AddVariantDialog({
     return () => {
       live = false;
     };
-  }, [open, accountId, format, publicationId, sourceVariantId]);
+  }, [open, accountId, format, publicationId, sourceVariantId, sourceRevisionId, canAdapt, language, reload]);
   const planItems = plan?.items ?? [];
   const onItems = planItems.filter((i) => picked[i.key]);
-  const useAdaptFlow = !!plan?.source && (hasTask || onItems.length > 0);
+  const useAdaptFlow = canAdapt && (hasTask || onItems.length > 0);
+  const blocked = busy || !account?.isActive || !format || (canAdapt && !plan)
+    || (useAdaptFlow && sourceDirty) || (!useAdaptFlow && submit && (!copy || (!initial.content.trim() && !hasMedia)));
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
@@ -1207,12 +1195,15 @@ function AddVariantDialog({
           className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!accountId || !format) return;
+            if (blocked || !accountId || !format) return;
             setBusy(true);
             setError(null);
             try {
               if (useAdaptFlow) {
+                if (!plan?.source) return;
                 await onAdapt({
+                  variantId: plan.source.variantId,
+                  expectedPlanVersion: plan.version,
                   accountId,
                   format,
                   translate: adapt,
@@ -1225,17 +1216,13 @@ function AddVariantDialog({
                 onOpenChange(false);
                 return;
               }
-              const task = adaptTask(sourceName, adapt ? language : null, hasMedia ? frame : "", note.trim(), hasMedia ? convert : "");
-              const copied = copy || !!task;
               await onAdd({
                 accountId,
-                content: copied ? initial.content : "",
-                title: copied && initial.title.trim() ? initial.title : null,
-                mediaIds: copied ? initial.mediaIds : [],
-                // Only a variant on review can be sent to the agent.
-                submit: submit || !!task,
+                content: copy ? initial.content : "",
+                title: copy && initial.title.trim() ? initial.title : null,
+                mediaIds: copy ? initial.mediaIds : [],
+                submit,
                 format,
-                adaptComment: task,
               });
               onOpenChange(false);
             } catch (err) {
@@ -1288,18 +1275,19 @@ function AddVariantDialog({
           )}
           <div className="grid gap-3 rounded-md border p-3">
             <div className="flex items-start gap-2">
-              <Checkbox id="add-variant-copy" className="mt-0.5" checked={copy || hasTask} disabled={hasTask} onCheckedChange={(v) => setCopy(v === true)} />
+              <Checkbox id="add-variant-copy" className="mt-0.5" checked={copy || useAdaptFlow} disabled={useAdaptFlow} onCheckedChange={(v) => setCopy(v === true)} />
               <Label htmlFor="add-variant-copy" className="font-normal leading-snug">
                 Скопировать текст и медиа из текущей вкладки
               </Label>
             </div>
             <div className="flex items-start gap-2">
-              <Checkbox id="add-variant-submit" className="mt-0.5" checked={submit || hasTask} disabled={hasTask} onCheckedChange={(v) => setSubmit(v === true)} />
+              <Checkbox id="add-variant-submit" className="mt-0.5" checked={submit && !useAdaptFlow} disabled={useAdaptFlow} onCheckedChange={(v) => setSubmit(v === true)} />
               <Label htmlFor="add-variant-submit" className="font-normal leading-snug">
                 Сразу отправить на согласование
               </Label>
             </div>
-            {account && (
+            {manual && <p className="text-xs text-muted-foreground">Площадку ведёт человек. Задание агенту не создаётся.</p>}
+            {canAdapt && (
               <div className="flex items-start gap-2">
                 <Checkbox id="add-variant-adapt" className="mt-0.5" checked={adapt} disabled={!language} onCheckedChange={(v) => setAdapt(v === true)} />
                 <Label htmlFor="add-variant-adapt" className="grid gap-0.5 font-normal leading-snug">
@@ -1313,7 +1301,7 @@ function AddVariantDialog({
               </div>
             )}
           </div>
-          {account && hasMedia && (
+          {canAdapt && account && hasMedia && (
             <div className="grid gap-2">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="grid min-w-0 gap-1.5">
@@ -1354,14 +1342,24 @@ function AddVariantDialog({
               {(frame || convert) && <p className="text-xs text-muted-foreground">Агент получит задание переделать медиа и вернёт вариант на согласование.</p>}
             </div>
           )}
-          {account && (
+          {canAdapt && (
             <div className="grid gap-2" data-testid="add-variant-plan">
               <Label>Что попадёт в задание агенту</Label>
-              {planError && <p className="text-xs text-red-700 dark:text-red-300">{planError}</p>}
+              {planError && <p role="alert" className="text-xs text-red-700 dark:text-red-300">{planError}</p>}
+              {(planError || error) && (
+                <Button type="button" variant="outline" disabled={busy} onClick={() => setReload(n => n + 1)}>
+                  Обновить предпросмотр
+                </Button>
+              )}
+              {useAdaptFlow && sourceDirty && (
+                <p role="alert" className="text-xs text-amber-800 dark:text-amber-200">
+                  Сначала сохраните правки на текущей вкладке. Агент получит сохранённую версию.
+                </p>
+              )}
               {!plan && !planError && <p className="text-xs text-muted-foreground">Смотрю остальные площадки публикации…</p>}
               {plan?.source && (
                 <p className="text-xs text-muted-foreground" data-testid="add-variant-source">
-                  Основа: вариант «{plan.source.name}»{plan.source.approved ? ", утверждённая версия" : " (утверждённых вариантов нет)"}
+                  Основа — «{plan.source.name}»{plan.source.approved ? ", утверждённая версия" : ", версия ещё не утверждена"}
                 </p>
               )}
               {plan && planItems.length === 0 && <p className="text-xs text-muted-foreground">Правок и чанков на других площадках нет.</p>}
@@ -1397,7 +1395,7 @@ function AddVariantDialog({
               {useAdaptFlow && <p className="text-xs text-muted-foreground">Агент получит задание и вернёт вариант на согласование.</p>}
             </div>
           )}
-          {account && (
+          {canAdapt && (
             <div className="grid gap-1.5">
               <Label htmlFor="add-variant-note">Комментарий агенту (необязательно)</Label>
               <Textarea
@@ -1419,9 +1417,9 @@ function AddVariantDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
               Отмена
             </Button>
-            <Button type="submit" disabled={busy || !accountId || !format}>
+            <Button type="submit" disabled={blocked}>
               {busy && <Loader2 className="animate-spin" aria-hidden />}
-              Добавить
+              {useAdaptFlow ? "Добавить и отправить на адаптацию" : "Добавить"}
             </Button>
           </DialogFooter>
         </form>

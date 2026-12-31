@@ -385,14 +385,14 @@ export const mutations = {
       variantId,
       comment: comment ?? null,
     }),
-  saveRevision: (input: { variantId: string; expectedRevisionId: string | null; content: string; title: string | null; mediaIds: string[]; note?: string | null; approve: boolean }) =>
+  saveRevision: (input: { variantId: string; expectedRevisionId: string | null; expectedTargetVersion?: string | null; content: string; title: string | null; mediaIds: string[]; note?: string | null; approve: boolean }) =>
     graphqlRequest<{ saveVariantRevision: { revision: { id: string; number: number }; variant: { id: string; status: string } } }>(
-      `mutation G2Save($variantId: ID!, $expectedRevisionId: ID, $content: String!, $title: String, $mediaIds: [ID!], $note: String, $approve: Boolean) {
-        saveVariantRevision(variantId: $variantId, expectedRevisionId: $expectedRevisionId, content: $content, title: $title, mediaIds: $mediaIds, note: $note, approve: $approve) {
+      `mutation G2Save($variantId: ID!, $expectedRevisionId: ID, $expectedTargetVersion: String, $content: String!, $title: String, $mediaIds: [ID!], $note: String, $approve: Boolean) {
+        saveVariantRevision(variantId: $variantId, expectedRevisionId: $expectedRevisionId, expectedTargetVersion: $expectedTargetVersion, content: $content, title: $title, mediaIds: $mediaIds, note: $note, approve: $approve) {
           revision { id number } ${V}
         }
       }`,
-      { ...input, note: input.note ?? null },
+      { ...input, expectedTargetVersion: input.expectedTargetVersion ?? null, note: input.note ?? null },
     ),
   comment: (variantId: string, comment: string) =>
     graphqlRequest(`mutation G2Comment($variantId: ID!, $comment: String!) { addVariantComment(variantId: $variantId, comment: $comment) { id } }`, {
@@ -434,17 +434,18 @@ export const mutations = {
     graphqlRequest<{ adaptPlan: GAdaptPlan }>(
       `query G2AdaptPlan($publicationId: ID!, $accountId: ID!, $format: String, $variantId: ID) {
         adaptPlan(publicationId: $publicationId, accountId: $accountId, format: $format, variantId: $variantId) {
-          language
-          source { variantId name language status format approved }
+          accountId format language manual version
+          source { variantId revisionId name language status format approved }
           items { key kind title detail from fromLanguage translate include reason }
         }
       }`,
       { publicationId, accountId, format, variantId },
     ).then((d) => d.adaptPlan),
-  /** Add the platform from the closest approved variant and queue the agent's rework with what stays on. */
+  /** Queue exactly the source and version shown in the preview. */
   adaptVariant: (input: {
     publicationId: string;
-    variantId?: string;
+    variantId: string;
+    expectedPlanVersion: string;
     accountId: string;
     format: VariantFormat | null;
     translate: boolean | null;
@@ -455,8 +456,8 @@ export const mutations = {
     exclude: string[];
   }) =>
     graphqlRequest<{ adaptVariant: { taskId: string; variant: { id: string } } }>(
-      `mutation G2AdaptVariant($publicationId: ID!, $accountId: ID!, $format: String, $variantId: ID, $translate: Boolean, $frame: String, $convert: String, $note: String, $include: [String!], $exclude: [String!]) {
-        adaptVariant(publicationId: $publicationId, accountId: $accountId, format: $format, variantId: $variantId, translate: $translate, frame: $frame, convert: $convert, note: $note, include: $include, exclude: $exclude) { taskId variant { id } }
+      `mutation G2AdaptVariant($publicationId: ID!, $accountId: ID!, $format: String, $variantId: ID!, $expectedPlanVersion: String!, $translate: Boolean, $frame: String, $convert: String, $note: String, $include: [String!], $exclude: [String!]) {
+        adaptVariant(publicationId: $publicationId, accountId: $accountId, format: $format, variantId: $variantId, expectedPlanVersion: $expectedPlanVersion, translate: $translate, frame: $frame, convert: $convert, note: $note, include: $include, exclude: $exclude) { taskId variant { id } }
       }`,
       input,
     ).then((d) => d.adaptVariant),
@@ -490,6 +491,7 @@ export interface GReadinessCheck {
 }
 
 export interface GReadiness {
+  targetReview: { version: string; label: string } | null;
   variantId: string;
   format: VariantFormat;
   formatLabel: string;
@@ -502,7 +504,7 @@ export interface GReadiness {
 /** Content vs format + the bot's rights for this format (Telegram API call on the server). */
 export async function fetchReadiness(variantId: string): Promise<GReadiness> {
   const d = await graphqlRequest<{ publishReadiness: GReadiness }>(
-    `query G2Readiness($variantId: ID!) { publishReadiness(variantId: $variantId) { variantId format formatLabel publishMode ok sender checks { group ok level text } } }`,
+    `query G2Readiness($variantId: ID!) { publishReadiness(variantId: $variantId) { variantId format formatLabel publishMode ok sender targetReview { version label } checks { group ok level text } } }`,
     { variantId },
   );
   return d.publishReadiness;
@@ -574,7 +576,11 @@ export interface GAdaptItem {
 }
 
 export interface GAdaptPlan {
+  version: string;
+  accountId: string;
+  format: VariantFormat;
+  manual: boolean;
   language: string | null;
-  source: { variantId: string; name: string; language: string | null; status: string; format: string; approved: boolean } | null;
+  source: { variantId: string; revisionId: string; name: string; language: string | null; status: string; format: string; approved: boolean } | null;
   items: GAdaptItem[];
 }
