@@ -16,7 +16,7 @@ import { ReviewEventModel } from "../models/ReviewEvent.js";
 import { VariantRevisionModel } from "../models/VariantRevision.js";
 import type { ChunkKind, VariantStatus } from "../models/enums.js";
 import { ExecInputError, normalizeExec, type ExecProfile } from "./exec.js";
-import { planAccountIds } from "./postTypes.js";
+import { planAccountIds } from "./topics.js";
 import { iso, jsonArray, jsonObject } from "./workflow/dto.js";
 import { WorkflowError } from "./workflow/contracts.js";
 
@@ -120,7 +120,7 @@ export function planIdeaFields(input: Record<string, unknown>): PlanIdeaFields {
   return out;
 }
 
-const IDEA_DEPENDENCIES = ["ideas", "picks", "postTypeId", "accountIds", "excludedAccountIds", "prototypeAccountId"];
+const IDEA_DEPENDENCIES = ["ideas", "picks", "topicId", "postTypeId", "accountIds", "excludedAccountIds", "prototypeAccountId"];
 
 /**
  * A plan that offers ideas needs sane numbers and a Telegram account to write for. `changed`: the
@@ -131,6 +131,7 @@ export async function assertPlanIdeas(
     projectId: string;
     ideas?: number | null;
     picks?: number | null;
+    topicId?: string | null;
     postTypeId?: string | null;
     accountIds?: string[] | null;
     excludedAccountIds?: string[] | null;
@@ -145,6 +146,7 @@ export async function assertPlanIdeas(
   if (!isIdeasMode({ ideas, picks })) return;
   const ids = await planAccountIds({
     projectId: plan.projectId,
+    topicId: plan.topicId ?? null,
     postTypeId: plan.postTypeId ?? null,
     accountIds: plan.accountIds ?? [],
     excludedAccountIds: plan.excludedAccountIds ?? [],

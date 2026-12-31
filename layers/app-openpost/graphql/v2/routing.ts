@@ -1,7 +1,7 @@
 import { ContentPlanModel } from "../../models/ContentPlan.js";
-import { PostTypeModel } from "../../models/PostType.js";
 import { PostVariantModel } from "../../models/PostVariant.js";
 import { PublicationModel } from "../../models/Publication.js";
+import { RubricModel } from "../../models/Rubric.js";
 import {
   loadProjectRoutingAccounts,
   normalizeAudienceRules,
@@ -14,7 +14,7 @@ import {
 } from "../../services/audienceRouting.js";
 import { isVariantFormat } from "../../services/formats.js";
 import { computePostProgress, excludePostOutput, restorePostOutput, saveEditorialBase } from "../../services/postRules.js";
-import { postTypeAccountIds, postTypeDTO, resolvePlanSelection } from "../../services/postTypes.js";
+import { resolvePlanSelection, topicAccountIds } from "../../services/topics.js";
 import { notFound, type UserActor } from "../../services/workflow/contracts.js";
 import { jsonArray } from "../../services/workflow/dto.js";
 import { authed, id, invalid, services, str, type Resolver } from "./context.js";
@@ -77,9 +77,14 @@ export const routingQueries: Record<string, Resolver> = {
     await services().access.assertProject(actor, projectId);
     const input = (args.input ?? {}) as Record<string, unknown>;
     const { accounts, audienceNames } = await loadProjectRoutingAccounts(projectId);
-    const postTypeId = typeof input.postTypeId === "string" && input.postTypeId ? input.postTypeId : null;
-    const type = postTypeId ? await PostTypeModel.findOne({ where: { id: postTypeId, projectId } }) : null;
-    if (postTypeId && !type) throw notFound("Post type");
+    const refTopicId =
+      typeof input.topicId === "string" && input.topicId
+        ? input.topicId
+        : typeof input.postTypeId === "string" && input.postTypeId
+          ? input.postTypeId
+          : null;
+    const type = refTopicId ? await RubricModel.findOne({ where: { id: refTopicId, projectId } }) : null;
+    if (refTopicId && !type) throw notFound("Topic / post type");
     const validatedRules = input.audienceRules !== undefined ? await validateAudienceRules(projectId, input.audienceRules) : [];
     const networkFormats = input.networkFormats !== undefined ? validateNetworkFormats(input.networkFormats) : {};
     const primary: Record<string, ReturnType<typeof isVariantFormat> extends true ? never : never> = {};
@@ -97,7 +102,7 @@ export const routingQueries: Record<string, Resolver> = {
       baseType: type
         ? {
             mode: normalizeSelectionMode(type.selectionMode),
-            accountIds: postTypeAccountIds(type),
+            accountIds: topicAccountIds(type),
             rules: normalizeAudienceRules(type.audienceRules),
             excludedAccountIds: jsonArray(type.excludedAccountIds),
             networkFormats: normalizeNetworkFormats(type.networkFormats),
@@ -155,9 +160,10 @@ export const routingMutations: Record<string, Resolver> = {
       ruleHistory: [...history, backup],
     });
     const after = await resolvePlanSelection(plan);
-    const siblings = plan.postTypeId
-      ? (await ContentPlanModel.findAll({ where: { postTypeId: plan.postTypeId, projectId } }))
-          .filter((p) => String(p.id) !== String(plan.id))
+    const refId = plan.topicId ?? plan.postTypeId;
+    const siblings = refId
+      ? (await ContentPlanModel.findAll({ where: { projectId } }))
+          .filter((p) => String(p.id) !== String(plan.id) && (String(p.topicId ?? "") === String(refId) || String(p.postTypeId ?? "") === String(refId)))
           .map((p) => ({ id: String(p.id), name: p.name, untouched: true }))
       : [];
     return {

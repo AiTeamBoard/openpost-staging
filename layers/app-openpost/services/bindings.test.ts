@@ -3,7 +3,7 @@ import { createTestDb } from "../test/db.js";
 import { AccountModel } from "../models/Account.js";
 import { AgentTaskModel } from "../models/AgentTask.js";
 import { ContentPlanModel } from "../models/ContentPlan.js";
-import { PostTypeModel } from "../models/PostType.js";
+import { RubricModel } from "../models/Rubric.js";
 import { accountAudienceInput, createAudience } from "./audiences.js";
 import { buildBindingsReport, compareBindingsChange, entityUsage } from "./bindings.js";
 import { createChunk, updateChunk } from "./chunks.js";
@@ -40,11 +40,11 @@ describe("A1 bindings report and change simulator", () => {
 
     const planRu = await ContentPlanModel.create({
       projectId, name: "Из индустрии — ru", brief: "Бриф RU", cron: "0 10 * * 1",
-      postTypeId: type.id, excludedAccountIds: [bluesky.id, ghost.id], prototypeAccountId: disabled.id,
+      topicId: type.id, excludedAccountIds: [bluesky.id, ghost.id], prototypeAccountId: disabled.id,
     });
     const planEn = await ContentPlanModel.create({
       projectId, name: "Из индустрии — en", brief: "Бриф EN", cron: "0 10 * * 2",
-      postTypeId: type.id, excludedAccountIds: [tgCommunity.id],
+      topicId: type.id, excludedAccountIds: [tgCommunity.id],
     });
 
     const chunk = await createChunk(projectId, {
@@ -96,6 +96,6 @@ describe("A1 bindings report and change simulator", () => {
     expect(usage.warnings.some((w) => w.includes("единственная привязка"))).toBe(true);
     expect(usage.currentWork.activeVariantCount).toBe(1);
     expect(await AgentTaskModel.count({ where: { projectId } })).toBe(tasksBefore);
-    expect((await PostTypeModel.findByPk(type.id))?.accountIds).toContain(disabled.id);
+    expect((await RubricModel.findByPk(type.id))?.accountIds).toContain(disabled.id);
   });
 });

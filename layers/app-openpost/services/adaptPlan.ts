@@ -160,8 +160,8 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
   const audiences = await AudienceModel.findAll({ where: { projectId }, attributes: ["id", "name"], transaction: t });
   const audienceNames = new Map(audiences.map((a) => [idOf(a.id), a.name]));
   const chunkTarget: ChunkTarget = {
-    topicId: idOrNull(publication.rubricId),
-    postTypeId: publication.formatPlan?.postTypeId ?? null,
+    topicId: idOrNull(publication.rubricId) ?? publication.formatPlan?.postTypeId ?? null,
+    postTypeId: publication.formatPlan?.postTypeId ?? idOrNull(publication.rubricId),
     accounts: [{ id: idOf(target.id), socialNetwork: target.socialNetwork, audienceId: idOrNull(target.audienceId), format: format as VariantFormat }],
   };
 
@@ -178,7 +178,7 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
   for (const t of tasks) {
     const payload = (t.payload ?? {}) as Record<string, unknown>;
     const pt = payload.postType as { id?: unknown } | undefined;
-    if (chunkTarget.topicId == null) chunkTarget.topicId = idOrNull(payload.topicId as string);
+    if (chunkTarget.topicId == null) chunkTarget.topicId = idOrNull(payload.topicId as string) ?? (pt?.id != null ? idOrNull(pt.id as string) : null);
     if (chunkTarget.postTypeId == null && pt?.id != null) chunkTarget.postTypeId = idOrNull(pt.id as string);
     for (const p of pinsOf(payload.chunks)) pinned.add(p.chunkId);
   }

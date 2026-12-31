@@ -1,7 +1,6 @@
 import { newId } from "./ids.js";
 import { BelongsTo, Column, DataType, Default, ForeignKey, Model, PrimaryKey, Table } from "sequelize-typescript";
 import { ProjectModel } from "./Project.js";
-import { PostTypeModel } from "./PostType.js";
 import { RubricModel } from "./Rubric.js";
 
 /**
@@ -42,10 +41,10 @@ export class ContentPlanModel extends Model {
   declare accountIds: string[];
 
   /**
-   * When set, the plan's platforms are the type's platforms minus `excludedAccountIds`
-   * (and follow later edits of the type); `accountIds` is then ignored.
+   * Legacy column kept until v29 (after openpost-app updates). Canonical link is `topicId`.
+   * New writes resolve `postTypeId` transparently into `topicId` (storing `postTypeId = null`
+   * so the legacy DB FK on `post_types` is never violated for newly created rubrics).
    */
-  @ForeignKey(() => PostTypeModel)
   @Column({ type: DataType.UUID, allowNull: true, field: "post_type_id" })
   declare postTypeId: string | null;
 
@@ -133,9 +132,6 @@ export class ContentPlanModel extends Model {
 
   @BelongsTo(() => ProjectModel, { foreignKey: "projectId", as: "project" })
   declare project?: ProjectModel;
-
-  @BelongsTo(() => PostTypeModel, { foreignKey: "postTypeId", as: "postType" })
-  declare postType?: PostTypeModel;
 
   @BelongsTo(() => RubricModel, { foreignKey: "topicId", as: "topic" })
   declare topic?: RubricModel;

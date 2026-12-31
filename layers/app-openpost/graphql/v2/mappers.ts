@@ -6,6 +6,7 @@ import type { ContentPlanModel } from "../../models/ContentPlan.js";
 import type { ProjectModel } from "../../models/Project.js";
 import { statsScheduleOf } from "../../services/statsSchedule.js";
 import type { RubricModel } from "../../models/Rubric.js";
+import { topicDTO } from "../../services/topics.js";
 import { normalizePublishMode } from "../../models/enums.js";
 import { iso, jsonArray, idOrNull, numOrNull } from "../../services/workflow/dto.js";
 
@@ -73,19 +74,8 @@ export function accountDTO(row: AccountModel) {
 }
 export type AccountDTO = ReturnType<typeof accountDTO>;
 
-export function topicDTO(row: RubricModel) {
-  return {
-    id: String(row.id),
-    projectId: String(row.projectId),
-    name: row.name,
-    color: row.color ?? null,
-    prompt: row.prompt ?? null,
-    expectedOutput: row.expectedOutput ?? null,
-    formats: stringList(row.formats),
-    createdAt: iso(row.createdAt)!,
-    updatedAt: iso(row.updatedAt)!,
-  };
-}
+export { topicDTO };
+export type TopicDTO = ReturnType<typeof topicDTO>;
 
 export function planDTO(row: ContentPlanModel) {
   return {

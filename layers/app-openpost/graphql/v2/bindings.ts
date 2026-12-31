@@ -1,8 +1,8 @@
 import { buildBindingsReport, compareBindingsChange, entityUsage, type BindingsChangeInput } from "../../services/bindings.js";
 import { authed, id, invalid, services, str, type Resolver } from "./context.js";
 
-const USAGE_KINDS = ["account", "audience", "postType", "chunk"] as const;
-const COMPARE_KINDS = ["account", "postType", "plan", "chunk"] as const;
+const USAGE_KINDS = ["account", "audience", "postType", "topic", "chunk"] as const;
+const COMPARE_KINDS = ["account", "postType", "topic", "plan", "chunk"] as const;
 
 export const BINDINGS_SDL = `
 extend type Query {

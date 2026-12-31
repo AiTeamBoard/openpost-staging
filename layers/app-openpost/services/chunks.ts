@@ -5,7 +5,6 @@ import { AudienceModel } from "../models/Audience.js";
 import { ChunkModel, ChunkVersionModel } from "../models/Chunk.js";
 import { CHUNK_KINDS, SOCIAL_NETWORKS, VARIANT_FORMATS, type ChunkKind, type SocialNetwork, type TaskType, type VariantFormat } from "../models/enums.js";
 import { MediaFileModel } from "../models/MediaFile.js";
-import { PostTypeModel } from "../models/PostType.js";
 import { RubricModel } from "../models/Rubric.js";
 import { toMediaDTO } from "./media/MediaServiceImpl.js";
 import { WorkflowError, notFound, type Actor } from "./workflow/contracts.js";
@@ -99,9 +98,11 @@ export async function bindingsInput(projectId: string, value: unknown): Promise<
   const o = value as Record<string, unknown>;
   const unknownKeys = Object.keys(o).filter((k) => !(k in EMPTY_BINDINGS));
   if (unknownKeys.length) throw invalid(`bindings: unknown keys ${unknownKeys.join(", ")}`, { field: "bindings" });
+  const topicIds = idListInput(o.topicIds, "bindings.topicIds");
+  const legacyPostTypeIds = idListInput(o.postTypeIds, "bindings.postTypeIds");
   const out: ChunkBindings = {
-    topicIds: idListInput(o.topicIds, "bindings.topicIds"),
-    postTypeIds: idListInput(o.postTypeIds, "bindings.postTypeIds"),
+    topicIds: [...new Set([...topicIds, ...legacyPostTypeIds])],
+    postTypeIds: [],
     audienceIds: idListInput(o.audienceIds, "bindings.audienceIds"),
     accountIds: idListInput(o.accountIds, "bindings.accountIds"),
     networks: [],
@@ -120,7 +121,6 @@ export async function bindingsInput(projectId: string, value: unknown): Promise<
     out.networks = [...new Set(o.networks as SocialNetwork[])];
   }
   await assertIn(RubricModel as never, projectId, out.topicIds, "bindings.topicIds");
-  await assertIn(PostTypeModel as never, projectId, out.postTypeIds, "bindings.postTypeIds");
   await assertIn(AudienceModel as never, projectId, out.audienceIds, "bindings.audienceIds");
   await assertIn(AccountModel as never, projectId, out.accountIds, "bindings.accountIds");
   return out;
@@ -156,8 +156,9 @@ export interface ChunkTarget {
  */
 export function matchBindings(b: ChunkBindings, target: ChunkTarget): { forAccountIds: string[] | null; forFormats: VariantFormat[] | null } | null {
   const forFormats = b.formats.length ? [...b.formats] : null;
-  if (b.topicIds.length && (target.topicId == null || !b.topicIds.includes(target.topicId))) return null;
-  if (b.postTypeIds.length && (target.postTypeId == null || !b.postTypeIds.includes(target.postTypeId))) return null;
+  const effectiveTopicId = target.topicId ?? target.postTypeId;
+  const combinedTopics = [...new Set([...b.topicIds, ...b.postTypeIds])];
+  if (combinedTopics.length && (effectiveTopicId == null || !combinedTopics.includes(effectiveTopicId))) return null;
   if (!accountLevel(b)) return { forAccountIds: null, forFormats };
   const matched = target.accounts.filter(
     (a) =>
@@ -544,8 +545,8 @@ export async function pickChunks(
       })
     : [];
   const target: ChunkTarget = {
-    topicId: input.topicId,
-    postTypeId: input.postTypeId,
+    topicId: input.topicId ?? input.postTypeId ?? null,
+    postTypeId: input.postTypeId ?? input.topicId ?? null,
     accounts: accounts.map((a) => ({
       id: String(a.id),
       socialNetwork: a.socialNetwork,

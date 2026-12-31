@@ -1,17 +1,17 @@
 import { DataTypes, type QueryInterface } from "sequelize";
 
 /**
- * Additive migration for A2 (audience routing rules), Stage 3 (publication launch snapshot),
+ * Additive migration for A2 (audience routing rules on unified `rubrics`), Stage 3 (publication launch snapshot),
  * Stage 4 (media presets & editorial base without Telegram) and Stage 5 (per-post exclusions).
  * Existing records keep selection_mode='accounts', so live plans keep their exact behavior until migrated.
  * Creates zero tasks and alters zero dates.
  */
 export async function up({ context }: { context: QueryInterface }) {
-  await context.addColumn("post_types", "selection_mode", { type: DataTypes.STRING(24), allowNull: false, defaultValue: "accounts" });
-  await context.addColumn("post_types", "audience_rules", { type: DataTypes.JSON, allowNull: false, defaultValue: [] });
-  await context.addColumn("post_types", "excluded_account_ids", { type: DataTypes.JSON, allowNull: false, defaultValue: [] });
-  await context.addColumn("post_types", "network_formats", { type: DataTypes.JSON, allowNull: false, defaultValue: {} });
-  await context.addColumn("post_types", "media_presets", { type: DataTypes.JSON, allowNull: false, defaultValue: [] });
+  await context.addColumn("rubrics", "selection_mode", { type: DataTypes.STRING(24), allowNull: false, defaultValue: "accounts" });
+  await context.addColumn("rubrics", "audience_rules", { type: DataTypes.JSON, allowNull: false, defaultValue: [] });
+  await context.addColumn("rubrics", "excluded_account_ids", { type: DataTypes.JSON, allowNull: false, defaultValue: [] });
+  await context.addColumn("rubrics", "network_formats", { type: DataTypes.JSON, allowNull: false, defaultValue: {} });
+  await context.addColumn("rubrics", "media_presets", { type: DataTypes.JSON, allowNull: false, defaultValue: [] });
 
   await context.addColumn("content_plans", "selection_mode", { type: DataTypes.STRING(24), allowNull: false, defaultValue: "accounts" });
   await context.addColumn("content_plans", "audience_rules", { type: DataTypes.JSON, allowNull: false, defaultValue: [] });
@@ -37,9 +37,9 @@ export async function down({ context }: { context: QueryInterface }) {
   await context.removeColumn("content_plans", "audience_rules");
   await context.removeColumn("content_plans", "selection_mode");
 
-  await context.removeColumn("post_types", "media_presets");
-  await context.removeColumn("post_types", "network_formats");
-  await context.removeColumn("post_types", "excluded_account_ids");
-  await context.removeColumn("post_types", "audience_rules");
-  await context.removeColumn("post_types", "selection_mode");
+  await context.removeColumn("rubrics", "media_presets");
+  await context.removeColumn("rubrics", "network_formats");
+  await context.removeColumn("rubrics", "excluded_account_ids");
+  await context.removeColumn("rubrics", "audience_rules");
+  await context.removeColumn("rubrics", "selection_mode");
 }

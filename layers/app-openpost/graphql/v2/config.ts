@@ -22,14 +22,15 @@ import {
 } from "../../models/enums.js";
 import {
   assertAccountsInProject,
-  createPostType,
-  findPostType,
+  createTopic,
+  deleteTopic,
+  findTopic,
   planAccountIds,
-  postTypeDTO,
-  updatePostType,
-  type PostTypeDTO,
-} from "../../services/postTypes.js";
-import { PostTypeModel } from "../../models/PostType.js";
+  postTypeViewDTO,
+  updateTopic,
+  type PostTypeViewDTO,
+  type TopicDTO,
+} from "../../services/topics.js";
 import { AudienceModel } from "../../models/Audience.js";
 import { chunkIdsInput } from "../../services/chunks.js";
 import { assertPlanIdeas, planIdeaFields } from "../../services/contentIdeas.js";
@@ -108,7 +109,7 @@ async function loadScoped<T extends { projectId: string }>(
 
 const loadAccount = (actor: UserActor, accountId: string) => loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
 const loadTopic = (actor: UserActor, topicId: string) => loadScoped(actor, "Topic", () => RubricModel.findByPk(topicId));
-const loadPostType = (actor: UserActor, postTypeId: string) => loadScoped(actor, "Post type", () => PostTypeModel.findByPk(postTypeId));
+const loadPostType = (actor: UserActor, postTypeId: string) => loadScoped(actor, "Post type", () => RubricModel.findByPk(postTypeId));
 const loadAudience = (actor: UserActor, audienceId: string) => loadScoped(actor, "Audience", () => AudienceModel.findByPk(audienceId));
 const loadPlan = (actor: UserActor, planId: string) => loadScoped(actor, "Content plan", () => ContentPlanModel.findByPk(planId));
 
@@ -225,20 +226,6 @@ async function loadAccountWithCredentials(actor: UserActor, accountId: string): 
   return loadScoped(actor, "Account", () => AccountModel.findByPk(accountId));
 }
 
-// ---- topics --------------------------------------------------------------------------------
-
-function topicFields(input: Record<string, unknown> = {}) {
-  const name = str(input.name, "name", { max: 255 });
-  if (name !== undefined && name !== null && !name.trim()) throw invalid("name is required", { field: "name" });
-  return defined({
-    name: name?.trim(),
-    color: str(input.color, "color", { max: 24, nullable: true }),
-    prompt: str(input.prompt, "prompt", { nullable: true }),
-    expectedOutput: str(input.expectedOutput, "expectedOutput", { nullable: true }),
-    formats: listOf(input.formats, CONTENT_FORMATS, "formats"),
-  });
-}
-
 // ---- content plans -------------------------------------------------------------------------
 
 /** cron or schedule → cron (undefined when neither is given). */
@@ -296,11 +283,8 @@ async function assertPlanReferences(
   await assertAccountsInProject(projectId, accountIds);
   await chunkIdsInput(projectId, chunkIds);
   if (prototypeAccountId != null) await assertAccountsInProject(projectId, [prototypeAccountId], "prototypeAccountId");
-  if (postTypeId != null) await findPostType(projectId, postTypeId);
-  if (topicId != null) {
-    const topic = await RubricModel.findOne({ where: { id: topicId, projectId }, attributes: ["id"] });
-    if (!topic) throw invalid(`Topic ${topicId} is not in this project`, { field: "topicId" });
-  }
+  if (postTypeId != null) await findTopic(projectId, postTypeId, "postTypeId");
+  if (topicId != null) await findTopic(projectId, topicId, "topicId");
 }
 
 // ---- workers -------------------------------------------------------------------------------
@@ -375,8 +359,8 @@ export const configQueries: Record<string, Resolver> = {
   postTypes: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     await assertProject(actor, projectId);
-    const rows = await PostTypeModel.findAll({ where: { projectId }, order: [["id", "ASC"]] });
-    return rows.map(postTypeDTO);
+    const rows = await RubricModel.findAll({ where: { projectId }, order: [["id", "ASC"]] });
+    return rows.map(postTypeViewDTO);
   }),
 
   contentPlans: authed(async (actor, args) => {
@@ -556,21 +540,16 @@ export const configMutations: Record<string, Resolver> = {
   createTopic: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     await assertProject(actor, projectId);
-    const fields = topicFields(args.input);
-    if (!fields.name) throw invalid("name is required", { field: "name" });
-    const row = await RubricModel.create({ formats: [], ...fields, projectId } as never);
-    return topicDTO(row);
+    return topicDTO(await createTopic(projectId, (args.input ?? {}) as Record<string, unknown>));
   }),
 
   updateTopic: authed(async (actor, args) => {
     const row = await loadTopic(actor, id(args.id));
-    await row.update(topicFields(args.input));
-    return topicDTO(row);
+    return topicDTO(await updateTopic(row, (args.input ?? {}) as Record<string, unknown>));
   }),
 
   deleteTopic: authed(async (actor, args) => {
-    const row = await loadTopic(actor, id(args.id));
-    await row.destroy();
+    await deleteTopic(await loadTopic(actor, id(args.id)));
     return true;
   }),
 
@@ -593,27 +572,27 @@ export const configMutations: Record<string, Resolver> = {
   createPostType: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     await assertProject(actor, projectId);
-    return postTypeDTO(await createPostType(projectId, (args.input ?? {}) as Record<string, unknown>));
+    return postTypeViewDTO(await createTopic(projectId, (args.input ?? {}) as Record<string, unknown>, { defaultIfFirst: true }));
   }),
 
   updatePostType: authed(async (actor, args) => {
     const row = await loadPostType(actor, id(args.id));
-    return postTypeDTO(await updatePostType(row, (args.input ?? {}) as Record<string, unknown>));
+    return postTypeViewDTO(await updateTopic(row, (args.input ?? {}) as Record<string, unknown>));
   }),
 
   deletePostType: authed(async (actor, args) => {
-    const row = await loadPostType(actor, id(args.id));
-    // Plans bound to the type keep publishing where they did.
-    const plans = await ContentPlanModel.findAll({ where: { postTypeId: row.id } });
-    for (const plan of plans) await plan.update({ accountIds: await planAccountIds(plan), postTypeId: null, excludedAccountIds: [] });
-    await row.destroy();
+    await deleteTopic(await loadPostType(actor, id(args.id)));
     return true;
   }),
 
   createContentPlan: authed(async (actor, args) => {
     const projectId = id(args.projectId, "projectId");
     const project = await loadProject(actor, projectId);
-    const fields = planFields(args.input);
+    const rawFields = planFields(args.input);
+    const fields =
+      rawFields.postTypeId
+        ? { ...rawFields, topicId: rawFields.topicId ?? rawFields.postTypeId, postTypeId: null }
+        : rawFields;
     if (!fields.name) throw invalid("name is required", { field: "name" });
     if (!fields.brief) throw invalid("brief is required", { field: "brief" });
     if (!fields.cron) throw invalid("cron or schedule is required", { field: "cron" });
@@ -629,7 +608,11 @@ export const configMutations: Record<string, Resolver> = {
   updateContentPlan: authed(async (actor, args) => {
     const row = await loadPlan(actor, id(args.id));
     const projectId = String(row.projectId);
-    const fields = planFields(args.input);
+    const rawFields = planFields(args.input);
+    const fields =
+      rawFields.postTypeId !== undefined
+        ? { ...rawFields, topicId: rawFields.topicId !== undefined ? rawFields.topicId : rawFields.postTypeId, postTypeId: null }
+        : rawFields;
     if (fields.cron) previewOrThrow(fields.cron, await timezoneOf(projectId), 1);
     await assertPlanReferences(projectId, fields);
     await assertPlanIdeas({ ...planDTO(row), ...fields, projectId }, fields);
@@ -773,9 +756,10 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
       return row ? topicDTO(row) : null;
     }),
     postType: authed(async (_actor, _args, p: PlanDTO) => {
-      if (p.postTypeId == null) return null;
-      const row = await PostTypeModel.findOne({ where: { id: p.postTypeId, projectId: p.projectId } });
-      return row ? postTypeDTO(row) : null;
+      const effectiveId = p.postTypeId ?? p.topicId;
+      if (effectiveId == null) return null;
+      const row = await RubricModel.findOne({ where: { id: effectiveId, projectId: p.projectId } });
+      return row ? postTypeViewDTO(row) : null;
     }),
     accounts: authed(async (_actor, _args, p: PlanDTO) => {
       return accountsInOrder(p.projectId, await planAccountIds(p));
@@ -794,8 +778,12 @@ export const configTypes: Record<string, Record<string, Resolver>> = {
     }),
   },
 
+  Topic: {
+    accounts: authed((_actor, _args, t: TopicDTO) => accountsInOrder(t.projectId, t.accountIds)),
+  },
+
   PostType: {
-    accounts: authed((_actor, _args, t: PostTypeDTO) => accountsInOrder(t.projectId, t.accountIds)),
+    accounts: authed((_actor, _args, t: PostTypeViewDTO) => accountsInOrder(t.projectId, t.accountIds)),
   },
 
   PlanRunResult: {

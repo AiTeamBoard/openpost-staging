@@ -51,7 +51,7 @@ describe("A2 audience routing, Stage 3 snapshot, Stage 4 editorial base, Stage 5
     // Empty rules never expand to the whole project.
     const typeEmpty = await createPostType(projectId, { name: "Empty", selectionMode: "rules", audienceRules: [] });
     const planEmpty = await ContentPlanModel.create({
-      projectId, name: "Empty Plan", brief: "b", cron: "0 10 * * 1", postTypeId: typeEmpty.id,
+      projectId, name: "Empty Plan", brief: "b", cron: "0 10 * * 1", topicId: typeEmpty.id,
     });
     expect(await planAccountIds(planEmpty)).toEqual([]);
 
@@ -67,7 +67,7 @@ describe("A2 audience routing, Stage 3 snapshot, Stage 4 editorial base, Stage 5
       excludedAccountIds: [],
     });
     const plan = await ContentPlanModel.create({
-      projectId, name: "RU + Dev Bluesky", brief: "b", cron: "0 10 * * 1", postTypeId: type.id,
+      projectId, name: "RU + Dev Bluesky", brief: "b", cron: "0 10 * * 1", topicId: type.id,
     });
     const first = await resolvePlanSelection(plan);
     expect(first.included.map((a) => a.accountId).sort()).toEqual([tgRu.id, vkRu.id, devBluesky.id].sort());

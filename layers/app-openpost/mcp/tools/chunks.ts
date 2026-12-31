@@ -15,7 +15,7 @@ import {
   setCurrentChunkVersion,
   updateChunk,
 } from "../../services/chunks.js";
-import { findPostType } from "../../services/postTypes.js";
+import { findTopic } from "../../services/topics.js";
 import { notFound, type Actor } from "../../services/workflow/contracts.js";
 import { assertProject, projectScope } from "../access.js";
 import { bool, defineTool, idSchema, int, idList, paging, pagingSchema, service, type Params, uuid, idItemSchema } from "../util.js";
@@ -262,10 +262,11 @@ export const chunksTools: IMcpTool[] = [
       const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
       const postTypeId = uuid(p, "postTypeId") ?? null;
-      if (postTypeId != null) await findPostType(projectId, postTypeId);
+      const topicId = uuid(p, "topicId") ?? null;
+      if (postTypeId != null) await findTopic(projectId, postTypeId, "postTypeId");
       const pins = await pickChunks(projectId, {
-        topicId: uuid(p, "topicId") ?? null,
-        postTypeId,
+        topicId: topicId ?? postTypeId,
+        postTypeId: postTypeId ?? topicId,
         accountIds: idList(p, "accountIds") ?? [],
         explicitIds: (await chunkIdsInput(projectId, p.chunkIds)) ?? [],
       });

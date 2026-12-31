@@ -6,7 +6,7 @@ import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { ProjectModel } from "../../models/Project.js";
 import { RubricModel } from "../../models/Rubric.js";
 import { CONTENT_FORMATS } from "../../models/enums.js";
-import { findPostType } from "../../services/postTypes.js";
+import { findTopic } from "../../services/topics.js";
 import { chunkIdsInput } from "../../services/chunks.js";
 import { MAX_IDEAS, MAX_PICKS, assertPlanIdeas, planHistory, planIdeaFields } from "../../services/contentIdeas.js";
 import { readExec } from "../../services/exec.js";
@@ -85,7 +85,7 @@ async function assertReferences(
     const found = await AccountModel.findOne({ where: { id: prototypeAccountId, projectId }, attributes: ["id"] });
     if (!found) throw invalid(`prototypeAccountId not in project ${projectId}: ${prototypeAccountId}`);
   }
-  if (postTypeId) await findPostType(projectId, postTypeId);
+  if (postTypeId) await findTopic(projectId, postTypeId, "postTypeId");
   if (accountIds?.length) {
     const rows = await AccountModel.findAll({
       where: { id: { [Op.in]: accountIds }, projectId },
@@ -222,7 +222,10 @@ export const plansTools: IMcpTool[] = [
     async handler(p, actor) {
       const projectId = uuid(p, "projectId", { required: true });
       await assertProject(actor, projectId);
-      const fields = fieldsOf(p);
+      const rawFields = fieldsOf(p);
+      const fields = rawFields.postTypeId
+        ? { ...rawFields, topicId: rawFields.topicId ?? rawFields.postTypeId, postTypeId: null }
+        : rawFields;
       if (!fields.name) throw invalid("name is required");
       if (!fields.cron) throw invalid("cron is required");
       if (!fields.brief) throw invalid("brief is required");
@@ -251,7 +254,10 @@ export const plansTools: IMcpTool[] = [
     async handler(p, actor) {
       const row = await loadPlan(actor, uuid(p, "id", { required: true }));
       const projectId = String(row.projectId);
-      const fields = fieldsOf(p);
+      const rawFields = fieldsOf(p);
+      const fields = rawFields.postTypeId !== undefined
+        ? { ...rawFields, topicId: rawFields.topicId !== undefined ? rawFields.topicId : rawFields.postTypeId, postTypeId: null }
+        : rawFields;
       if (!Object.keys(fields).length) throw invalid("Nothing to update: give at least one field");
       const nextRuns = previewCron(fields.cron ?? row.cron, await timezoneOf(projectId));
       await assertReferences(projectId, fields.accountIds, fields.topicId, fields.postTypeId, fields.prototypeAccountId);

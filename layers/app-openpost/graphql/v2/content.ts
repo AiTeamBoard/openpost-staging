@@ -26,7 +26,7 @@ import { adaptPublication, buildAdaptPlan } from "../../services/adaptPlan.js";
 import { CONVERSIONS, REFRAMES, type Conversion, type Reframe } from "../../services/adapt.js";
 import { isVariantFormat } from "../../services/formats.js";
 import { mediaUrl, toMediaDTO } from "../../services/media/MediaServiceImpl.js";
-import { findPostType, postTypeSnapshot } from "../../services/postTypes.js";
+import { findTopic, postTypeSnapshot } from "../../services/topics.js";
 import { notFound, TASK_SOURCES, TASK_SORT_FIELDS, TASK_SORT_DIRECTIONS, type CreateTaskInput, type PublicationDTO, type RevisionDTO, type TaskContext, type TaskDTO, type UserActor, type VariantDTO } from "../../services/workflow/contracts.js";
 import { iso, toEventDTO, toRevisionDTO, toTaskDTO, idOf, idOrNull } from "../../services/workflow/dto.js";
 import { variantDTOsFor } from "../../services/workflow/WorkflowServiceImpl.js";
@@ -424,9 +424,11 @@ export const contentMutations: Record<string, Resolver> = {
     });
     const projectId = id(input.projectId, "projectId");
     const postTypeId = optId(input.postTypeId, "postTypeId");
+    const inputTopicId = optId(input.topicId, "topicId");
+    const effectiveTopicId = inputTopicId ?? postTypeId ?? null;
     if (postTypeId != null) {
       await services().access.assertProject(actor, projectId);
-      payload.postType = postTypeSnapshot(await findPostType(projectId, postTypeId));
+      payload.postType = postTypeSnapshot(await findTopic(projectId, postTypeId, "postTypeId"));
     }
     const task: CreateTaskInput = {
       projectId,
@@ -434,7 +436,7 @@ export const contentMutations: Record<string, Resolver> = {
       title,
       instructions,
       accountIds: ids(input.accountIds, "accountIds") ?? [],
-      topicId: optId(input.topicId, "topicId") ?? null,
+      topicId: effectiveTopicId,
       chunkIds: ids(input.chunkIds, "chunkIds") ?? null,
       chunkNotes: (input.chunkNotes as Record<string, string> | null | undefined) ?? null,
       prototypeAccountId: optId(input.prototypeAccountId, "prototypeAccountId") ?? null,
@@ -566,7 +568,7 @@ export const contentMutations: Record<string, Resolver> = {
     return wf().createPublication(actor, {
       projectId: id(input.projectId, "projectId"),
       name,
-      topicId: optId(input.topicId, "topicId") ?? null,
+      topicId: optId(input.topicId, "topicId") ?? optId(input.postTypeId, "postTypeId") ?? null,
       postTypeId: optId(input.postTypeId, "postTypeId") ?? null,
       scheduledAt: date(input.scheduledAt, "scheduledAt") ?? null,
       submit: input.submit === true,

@@ -1,6 +1,5 @@
 import { variantFormatsOf } from "../formats.js";
-import { PostTypeModel } from "../../models/PostType.js";
-import { planAccountIds, postTypeSnapshot, resolvePlanSelection } from "../postTypes.js";
+import { planAccountIds, postTypeSnapshot, resolvePlanSelection, topicAccountIds, topicSnapshot } from "../topics.js";
 import { normalizeMediaPresets, normalizeSelectionMode, selectionDiff } from "../audienceRouting.js";
 import { Cron } from "croner";
 import { Op } from "sequelize";
@@ -302,8 +301,9 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     trigger: "cron" | "manual",
     settings: RunSettings,
   ): Promise<CreateTaskInput[]> {
-    const typeRow = plan.postTypeId ? await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } }) : null;
-    const isDynamic = normalizeSelectionMode(plan.selectionMode) === "rules" || (typeRow != null && normalizeSelectionMode(typeRow.selectionMode) === "rules");
+    const effectiveTopicId = plan.topicId ?? plan.postTypeId ?? null;
+    const topicRow = effectiveTopicId ? await RubricModel.findOne({ where: { id: effectiveTopicId, projectId: plan.projectId } }) : null;
+    const isDynamic = normalizeSelectionMode(plan.selectionMode) === "rules" || (topicRow != null && normalizeSelectionMode(topicRow.selectionMode) === "rules");
     const mediaPresets = normalizeMediaPresets(plan.mediaPresets);
     const resolved = isDynamic ? await resolvePlanSelection(plan) : null;
     const ids = resolved ? resolved.included.map((a) => a.accountId) : await planAccountIds(plan);
@@ -367,8 +367,9 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
     mediaPresets: string[] = [],
   ): Promise<CreateTaskInput> {
 
-    const topic = plan.topicId ? await RubricModel.findOne({ where: { id: plan.topicId, projectId: plan.projectId } }) : null;
-    const postType = plan.postTypeId ? await PostTypeModel.findOne({ where: { id: plan.postTypeId, projectId: plan.projectId } }) : null;
+    const effectiveTopicId = plan.topicId ?? plan.postTypeId ?? null;
+    const topic = effectiveTopicId ? await RubricModel.findOne({ where: { id: effectiveTopicId, projectId: plan.projectId } }) : null;
+    const hasTypeCompat = !!topic && (plan.postTypeId != null || topicAccountIds(topic).length > 0 || Object.keys(topic.variantFormats ?? {}).length > 0);
     const timezone = project.timezone || "UTC";
     const formats = (plan.formats ?? []) as ContentFormat[];
     // The plan's chunks that still exist and are active (a deleted one must not break the run).
@@ -408,20 +409,18 @@ export function createPlanScheduler(deps: PlanSchedulerDeps): PlanScheduler {
           name: plan.name,
           cron: plan.cron,
           brief: plan.brief,
-          topicId: plan.topicId,
-          postTypeId: postType ? String(postType.id) : null,
+          topicId: topic ? String(topic.id) : null,
+          postTypeId: hasTypeCompat && topic ? String(topic.id) : null,
           accountIds,
           formats,
         },
-        postType: postType ? postTypeSnapshot(postType) : null,
+        postType: hasTypeCompat && topic ? postTypeSnapshot(topic) : null,
         project: { id: project.id, name: project.name, agentPrompt: project.agentPrompt, timezone },
         topic: topic
           ? {
-              id: topic.id,
-              name: topic.name,
-              prompt: topic.prompt,
-              expectedOutput: topic.expectedOutput,
-              formats: topic.formats ?? [],
+              ...topicSnapshot(topic),
+              accountIds: topicAccountIds(topic),
+              variantFormats: topic.variantFormats ?? {},
             }
           : null,
       },

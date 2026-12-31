@@ -1,8 +1,7 @@
 import { isId } from "../../models/ids.js";
 import { Op, literal, type Transaction, type WhereOptions } from "sequelize";
 import { adaptationBrief, buildAdaptPlan, defaultAdaptationBrief, type AdaptRequest } from "../adaptPlan.js";
-import { findPostType, postFormatPlan, type PostFormatPlan } from "../postTypes.js";
-import { PostTypeModel } from "../../models/PostType.js";
+import { findTopic, postFormatPlan, topicAccountIds, type PostFormatPlan } from "../topics.js";
 import { AccountModel } from "../../models/Account.js";
 import { AudienceModel } from "../../models/Audience.js";
 import { audienceSnapshot } from "../audiences.js";
@@ -734,8 +733,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       const chunks = await pickChunks(
         fields.projectId,
         {
-          topicId: idOrNull(payload.topicId),
-          postTypeId: idOrNull(postType.id),
+          topicId: idOrNull(payload.topicId) ?? idOrNull(postType.id),
+          postTypeId: idOrNull(postType.id) ?? idOrNull(payload.topicId),
           accountIds,
           explicitIds: explicitChunkIds,
           formats: variantFormatsOf(payload.variantFormats),
@@ -869,7 +868,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
     if (!plan && origin) {
       // Publications started before type formats were saved still have the plan's run targets.
       const type = postTypeOf(payload.postType)!;
-      const typeRow = await PostTypeModel.findOne({ where: { id: type.id, projectId }, transaction: t });
+      const typeRow = await RubricModel.findOne({ where: { id: type.id, projectId }, transaction: t });
       const ids = [...new Set([
         ...jsonArray(origin.accountIds).map(String),
         ...jsonArray(jsonObject(payload.plan).accountIds).map(String),
@@ -1390,7 +1389,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       : variant ? await PublicationModel.findByPk(variant.publicationId) : null;
     const plan = task.planId != null ? await ContentPlanModel.findByPk(task.planId) : null;
 
-    const topicId = idOrNull(payload.topicId) ?? idOrNull(plan?.topicId) ?? idOrNull(publication?.rubricId);
+    const topicId = idOrNull(payload.topicId) ?? idOrNull(plan?.topicId) ?? idOrNull(plan?.postTypeId) ?? idOrNull(publication?.rubricId);
     const topic = topicId != null ? await RubricModel.findOne({ where: { id: topicId, projectId: project.id } }) : null;
 
     let accountIds = jsonArray(task.accountIds);
@@ -1728,12 +1727,17 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       }
       delete payload.formatPlan;
       const postType = postTypeOf(payload.postType);
-      if (postType && input.type === "generate" && input.variantId == null && publicationId == null) {
-        const type = await findPostType(projectId, postType.id);
-        const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: accountIds } } });
-        const plan = postFormatPlan(type, accounts, variantFormatsOf(payload.variantFormats));
-        payload.formatPlan = plan;
-        payload.variantFormats = Object.fromEntries(Object.entries(plan.formats).map(([id, formats]) => [id, formats[0]]));
+      const effectiveTopicId = input.topicId != null ? String(input.topicId) : postType?.id ?? null;
+      if (effectiveTopicId != null && input.topicId == null) payload.topicId = effectiveTopicId;
+      if (effectiveTopicId && input.type === "generate" && input.variantId == null && publicationId == null) {
+        const type = await findTopic(projectId, effectiveTopicId);
+        const hasFormatConfig = !!postType || topicAccountIds(type).length > 0 || Object.keys(type.variantFormats ?? {}).length > 0;
+        if (hasFormatConfig) {
+          const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: accountIds } } });
+          const plan = postFormatPlan(type, accounts, variantFormatsOf(payload.variantFormats));
+          payload.formatPlan = plan;
+          payload.variantFormats = Object.fromEntries(Object.entries(plan.formats).map(([id, formats]) => [id, formats[0]]));
+        }
       }
       // New posts for several platforms start with one of them (services/prototype.ts).
       let taskAccountIds = accountIds;
@@ -2289,7 +2293,8 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       }
       await assertAccounts(projectId, accountIds);
       await assertAgentMayWrite(actor, accountIds);
-      await assertTopic(projectId, input.topicId);
+      const effectiveTopicId = input.topicId ?? input.postTypeId ?? null;
+      await assertTopic(projectId, effectiveTopicId);
       for (const v of input.variants) await assertMedia(projectId, normalizeRevision(v.revision).mediaIds);
       let taskPayload: unknown = null;
       let origin: AgentTaskModel | null = null;
@@ -2322,11 +2327,13 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       );
       const submit = input.submit !== false;
       let formatPlan: PostFormatPlan | null = null;
-      if (input.postTypeId != null) {
-        const type = await findPostType(projectId, input.postTypeId);
-        const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: accountIds } } });
-        formatPlan = postFormatPlan(type, accounts, Object.fromEntries(accountIds.map((id, index) => [id, formats[index]])));
-        for (const [index, id] of accountIds.entries()) formats[index] ??= formatPlan.formats[id][0];
+      if (effectiveTopicId != null) {
+        const type = await findTopic(projectId, effectiveTopicId);
+        if (input.postTypeId != null || topicAccountIds(type).length > 0 || Object.keys(type.variantFormats ?? {}).length > 0) {
+          const accounts = await AccountModel.findAll({ where: { projectId, id: { [Op.in]: accountIds } } });
+          formatPlan = postFormatPlan(type, accounts, Object.fromEntries(accountIds.map((id, index) => [id, formats[index]])));
+          for (const [index, id] of accountIds.entries()) formats[index] ??= formatPlan.formats[id][0];
+        }
       }
 
       const publication = await runTx(async (t) => {
@@ -2351,7 +2358,7 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
           {
             projectId,
             name,
-            rubricId: input.topicId ?? null,
+            rubricId: effectiveTopicId,
             scheduledAt: input.scheduledAt ?? null,
             formatPlan,
             planId: origin?.planId ?? null,

@@ -4,7 +4,6 @@ import { AgentTaskModel } from "../models/AgentTask.js";
 import { AudienceModel } from "../models/Audience.js";
 import { ChunkModel } from "../models/Chunk.js";
 import { ContentPlanModel } from "../models/ContentPlan.js";
-import { PostTypeModel } from "../models/PostType.js";
 import { PostVariantModel } from "../models/PostVariant.js";
 import { PublicationModel } from "../models/Publication.js";
 import { RubricModel } from "../models/Rubric.js";
@@ -12,7 +11,7 @@ import { isId } from "../models/ids.js";
 import type { VariantFormat } from "../models/enums.js";
 import { bindingsOf, hasAnyBinding, matchBindings, type ChunkBindings } from "./chunks.js";
 import { formatLabel, formatsOf, variantFormatsOf } from "./formats.js";
-import { postTypeAccountIds } from "./postTypes.js";
+import { topicAccountIds } from "./topics.js";
 import { WorkflowError } from "./workflow/contracts.js";
 import { jsonArray, jsonObject } from "./workflow/dto.js";
 
@@ -79,7 +78,7 @@ export interface PlanResolved {
 }
 
 export interface BindingsChangeInput {
-  kind: "account" | "postType" | "plan" | "chunk";
+  kind: "account" | "postType" | "topic" | "plan" | "chunk";
   id: string;
   patch?: Record<string, unknown>;
 }
@@ -103,7 +102,7 @@ function variantFormatsMap(value: unknown): Record<string, VariantFormat[]> {
 interface Snapshot {
   audiences: AudienceModel[];
   accounts: AccountModel[];
-  postTypes: PostTypeModel[];
+  postTypes: RubricModel[];
   plans: ContentPlanModel[];
   chunks: ChunkModel[];
   topics: RubricModel[];
@@ -113,10 +112,9 @@ interface Snapshot {
 }
 
 async function loadSnapshot(projectId: string): Promise<Snapshot> {
-  const [audiences, accounts, postTypes, plans, chunks, topics, openTasks, publications] = await Promise.all([
+  const [audiences, accounts, plans, chunks, topics, openTasks, publications] = await Promise.all([
     AudienceModel.findAll({ where: { projectId }, order: [["name", "ASC"], ["id", "ASC"]] }),
     AccountModel.findAll({ where: { projectId }, order: [["name", "ASC"], ["id", "ASC"]] }),
-    PostTypeModel.findAll({ where: { projectId }, order: [["name", "ASC"], ["id", "ASC"]] }),
     ContentPlanModel.findAll({ where: { projectId }, order: [["name", "ASC"], ["id", "ASC"]] }),
     ChunkModel.findAll({ where: { projectId }, order: [["name", "ASC"], ["id", "ASC"]] }),
     RubricModel.findAll({ where: { projectId }, order: [["name", "ASC"], ["id", "ASC"]] }),
@@ -127,7 +125,7 @@ async function loadSnapshot(projectId: string): Promise<Snapshot> {
   const variants = pubIds.length
     ? await PostVariantModel.findAll({ where: { publicationId: { [Op.in]: pubIds } }, order: [["id", "ASC"]] })
     : [];
-  return { audiences, accounts, postTypes, plans, chunks, topics, openTasks, publications, variants };
+  return { audiences, accounts, postTypes: topics, plans, chunks, topics, openTasks, publications, variants };
 }
 
 function accountState(
@@ -168,14 +166,27 @@ function resolvePlanFromSnapshot(
   const accMap =
     overrides.accounts ?? new Map(snap.accounts.map((a) => [String(a.id), accountState(a)]));
 
-  const postTypeId = overrides.plan && "postTypeId" in overrides.plan ? (overrides.plan.postTypeId ?? null) : (plan.postTypeId ?? null);
-  const rawType = postTypeId ? postTypeById.get(postTypeId) ?? null : null;
-  const typeAccountIds =
-    overrides.postType && overrides.postType.id === postTypeId
+  const explicitPostTypeId =
+    overrides.plan && "postTypeId" in overrides.plan ? (overrides.plan.postTypeId ?? null) : (plan.postTypeId ?? null);
+  const effectiveTopicId =
+    overrides.plan && "topicId" in overrides.plan
+      ? ((overrides.plan as { topicId?: string | null }).topicId ?? explicitPostTypeId)
+      : overrides.plan && "postTypeId" in overrides.plan
+        ? (overrides.plan.postTypeId ?? plan.topicId ?? null)
+        : (plan.topicId ?? explicitPostTypeId);
+  const rawTopic = effectiveTopicId ? postTypeById.get(effectiveTopicId) ?? null : null;
+  const rawTopicAccounts =
+    overrides.postType && overrides.postType.id === effectiveTopicId
       ? overrides.postType.accountIds
-      : rawType
-        ? postTypeAccountIds(rawType)
+      : rawTopic
+        ? topicAccountIds(rawTopic)
         : [];
+  const inheritsFromTopic =
+    rawTopic != null &&
+    (rawTopicAccounts.length > 0 || (explicitPostTypeId != null && String(explicitPostTypeId) === String(rawTopic.id)));
+  const postTypeId = inheritsFromTopic ? String(rawTopic!.id) : null;
+  const rawType = inheritsFromTopic ? rawTopic : null;
+  const typeAccountIds = inheritsFromTopic ? rawTopicAccounts : [];
   const typeVariantFormats =
     overrides.postType && overrides.postType.id === postTypeId
       ? overrides.postType.variantFormats
@@ -192,7 +203,8 @@ function resolvePlanFromSnapshot(
       ? overrides.plan.excludedAccountIds
       : storedIds(plan.excludedAccountIds);
   const excludedSet = new Set(excludedIds);
-  const sourceIds = postTypeId ? typeAccountIds : planAccountList;
+  const useTopicList = postTypeId != null && (typeAccountIds.length > 0 || planAccountList.length === 0);
+  const sourceIds = useTopicList ? typeAccountIds : planAccountList;
   const sourceSet = new Set(sourceIds);
   const planPrimaryFormats =
     overrides.plan && "variantFormats" in overrides.plan && overrides.plan.variantFormats
@@ -417,7 +429,7 @@ export async function buildBindingsReport(projectId: string) {
 
   const postTypes = snap.postTypes.map((pt) => {
     const ptId = String(pt.id);
-    const ids = postTypeAccountIds(pt);
+    const ids = topicAccountIds(pt);
     const formats = variantFormatsMap(pt.variantFormats);
     const typeIssues: BindingIssue[] = [];
     const accounts = ids.map((id) => {
@@ -478,7 +490,7 @@ export async function buildBindingsReport(projectId: string) {
     return {
       id: ptId,
       name: pt.name,
-      description: pt.description ?? null,
+      description: pt.prompt ?? null,
       isDefault: Boolean(pt.isDefault),
       enabledCount: accounts.filter((a) => a.isActive).length,
       totalCount: accounts.length,
@@ -543,7 +555,7 @@ export async function buildBindingsReport(projectId: string) {
     const pubId = String(pub.id);
     const plan = pub.planId ? planById.get(String(pub.planId)) ?? null : null;
     const formatPlan = jsonObject(pub.formatPlan);
-    const postTypeId = typeof formatPlan.postTypeId === "string" ? formatPlan.postTypeId : (plan?.postTypeId ?? null);
+    const postTypeId = typeof formatPlan.postTypeId === "string" ? formatPlan.postTypeId : (pub.rubricId ?? plan?.topicId ?? plan?.postTypeId ?? null);
     const postType = postTypeId ? postTypeById.get(String(postTypeId)) ?? null : null;
     const resolvedPlan = plan ? plans.find((p) => p.id === String(plan.id)) ?? null : null;
     const pubVariants = snap.variants.filter((v) => String(v.publicationId) === pubId).map((v) => {
@@ -551,7 +563,7 @@ export async function buildBindingsReport(projectId: string) {
       const planMatch = a && resolvedPlan?.accounts.find((x) => x.id === String(a.id));
       const rule = planMatch
         ? planMatch.reason
-        : postType && a && postTypeAccountIds(postType).includes(String(a.id))
+        : postType && a && topicAccountIds(postType).includes(String(a.id))
           ? `Из типа «${postType.name}»`
           : plan
             ? `Добавлен вручную (план «${plan.name}»)`
@@ -604,7 +616,7 @@ export async function buildBindingsReport(projectId: string) {
   };
 }
 
-export async function entityUsage(projectId: string, kind: "account" | "audience" | "postType" | "chunk", entityId: string) {
+export async function entityUsage(projectId: string, kind: "account" | "audience" | "postType" | "topic" | "chunk", entityId: string) {
   const snap = await loadSnapshot(projectId);
   const resolvedPlans = snap.plans.map((p) => resolvePlanFromSnapshot(p, snap));
   const warnings: string[] = [];
@@ -616,7 +628,7 @@ export async function entityUsage(projectId: string, kind: "account" | "audience
     const plans = resolvedPlans.filter((p) =>
       p.accounts.some((a) => a.id === entityId) || p.disabledInList.some((a) => a.id === entityId) || p.prototypeAccountId === entityId,
     );
-    const postTypes = snap.postTypes.filter((pt) => postTypeAccountIds(pt).includes(entityId));
+    const postTypes = snap.postTypes.filter((pt) => topicAccountIds(pt).includes(entityId));
     const chunks = snap.chunks.filter((ch) => bindingsOf(ch.bindings).accountIds.includes(entityId));
     const openTasks = snap.openTasks.filter((t) => jsonArray(t.accountIds).includes(entityId));
     const variants = snap.variants.filter((v) => String(v.accountId ?? "") === entityId);
@@ -652,7 +664,7 @@ export async function entityUsage(projectId: string, kind: "account" | "audience
     if (!audience) throw new WorkflowError("NOT_FOUND", "Audience not found");
     const accs = snap.accounts.filter((a) => String(a.audienceId ?? "") === entityId);
     const accIds = new Set(accs.map((a) => String(a.id)));
-    const postTypes = snap.postTypes.filter((pt) => postTypeAccountIds(pt).some((id) => accIds.has(id)));
+    const postTypes = snap.postTypes.filter((pt) => topicAccountIds(pt).some((id) => accIds.has(id)));
     const plans = resolvedPlans.filter((p) => p.accounts.some((a) => a.audienceId === entityId));
     const chunks = snap.chunks.filter((ch) => bindingsOf(ch.bindings).audienceIds.includes(entityId));
     const openTasks = snap.openTasks.filter((t) => jsonArray(t.accountIds).some((id) => accIds.has(id)));
@@ -681,11 +693,14 @@ export async function entityUsage(projectId: string, kind: "account" | "audience
     };
   }
 
-  if (kind === "postType") {
+  if (kind === "postType" || kind === "topic") {
     const pt = snap.postTypes.find((x) => String(x.id) === entityId);
-    if (!pt) throw new WorkflowError("NOT_FOUND", "Post type not found");
-    const plans = resolvedPlans.filter((p) => p.postTypeId === entityId);
-    const chunks = snap.chunks.filter((ch) => bindingsOf(ch.bindings).postTypeIds.includes(entityId));
+    if (!pt) throw new WorkflowError("NOT_FOUND", "Topic / post type not found");
+    const plans = resolvedPlans.filter((p) => p.postTypeId === entityId || p.topicId === entityId);
+    const chunks = snap.chunks.filter((ch) => {
+      const b = bindingsOf(ch.bindings);
+      return b.topicIds.includes(entityId) || b.postTypeIds.includes(entityId);
+    });
     const planIds = new Set(plans.map((p) => p.id));
     const openTasks = snap.openTasks.filter((t) => planIds.has(String(t.planId ?? "")));
     const pubIds = new Set(snap.publications.filter((p) => planIds.has(String(p.planId ?? ""))).map((p) => String(p.id)));
@@ -773,12 +788,12 @@ export async function compareBindingsChange(projectId: string, input: BindingsCh
       }),
     );
     if (patch.isActive === false) warnings.push(`Отключение «${target.name}» остановит ожидающую отправку и уберёт его из будущих запусков.`);
-  } else if (input.kind === "postType") {
+  } else if (input.kind === "postType" || input.kind === "topic") {
     const pt = snap.postTypes.find((x) => String(x.id) === input.id);
-    if (!pt) throw new WorkflowError("NOT_FOUND", "Post type not found");
+    if (!pt) throw new WorkflowError("NOT_FOUND", "Topic / post type not found");
     overridePostType = {
       id: String(pt.id),
-      accountIds: Array.isArray(patch.accountIds) ? patch.accountIds.filter(isId) : postTypeAccountIds(pt),
+      accountIds: Array.isArray(patch.accountIds) ? patch.accountIds.filter(isId) : topicAccountIds(pt),
       variantFormats: patch.variantFormats ? variantFormatsMap(patch.variantFormats) : variantFormatsMap(pt.variantFormats),
     };
   } else if (input.kind === "plan") {
@@ -855,8 +870,11 @@ export async function compareBindingsChange(projectId: string, input: BindingsCh
     };
   });
 
-  const relevant = input.kind === "postType"
-    ? plans.filter((p) => snap.plans.find((raw) => String(raw.id) === p.id)?.postTypeId === input.id || p.changed)
+  const relevant = input.kind === "postType" || input.kind === "topic"
+    ? plans.filter((p) => {
+        const raw = snap.plans.find((x) => String(x.id) === p.id);
+        return raw?.postTypeId === input.id || raw?.topicId === input.id || p.changed;
+      })
     : plans.filter((p) => p.changed);
 
   return {

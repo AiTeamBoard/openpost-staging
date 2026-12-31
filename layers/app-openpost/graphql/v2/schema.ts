@@ -184,9 +184,25 @@ type Topic {
   name: String!
   color: String
   prompt: String
+  "Compatibility alias for prompt (formerly PostType.description)."
+  description: String
   expectedOutput: String
-  "text | image | video | carousel | article | story"
+  "text | image | video | carousel | article | story (legacy; prefer variantFormats)"
   formats: [String!]!
+  "Target platforms (account ids) configured for this rubric/topic."
+  accountIds: [ID!]!
+  excludedAccountIds: [ID!]!
+  "accounts | rules"
+  selectionMode: String!
+  audienceRules: JSON!
+  networkFormats: JSON!
+  "Account id → ordered list of formats (post, short, video, story, video_note)."
+  variantFormats: JSON!
+  mediaPresets: [String!]!
+  "The topic's accounts in its order (deleted accounts dropped)."
+  accounts: [Account!]!
+  "Preselected in new publications and tasks (one per project)."
+  isDefault: Boolean!
   createdAt: String!
   updatedAt: String!
 }
@@ -195,8 +211,18 @@ input TopicInput {
   name: String
   color: String
   prompt: String
+  "Compatibility alias for prompt."
+  description: String
   expectedOutput: String
   formats: [String!]
+  accountIds: [ID!]
+  excludedAccountIds: [ID!]
+  selectionMode: String
+  audienceRules: JSON
+  networkFormats: JSON
+  variantFormats: JSON
+  mediaPresets: [String!]
+  isDefault: Boolean
 }
 
 # ---- audiences (аудитории: who platforms speak to, with the language) ----------------------

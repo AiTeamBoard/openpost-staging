@@ -1,7 +1,7 @@
 import type { IMcpTool } from "@nodeknit/app-mcp";
 import { CONTENT_FORMATS, TASK_STATUSES, TASK_TYPES } from "../../models/enums.js";
 import type { AgentActor } from "../../services/workflow/contracts.js";
-import { findPostType, postTypeAccountIds, postTypeSnapshot } from "../../services/postTypes.js";
+import { findTopic, postTypeSnapshot, topicAccountIds } from "../../services/topics.js";
 import { assertProject } from "../access.js";
 import { bool, defineTool, enumList, idSchema, int, idList, invalid, oneOf, paging, pagingSchema, service, str, type Params, uuid, idItemSchema } from "../util.js";
 import { dateParam } from "./content.js";
@@ -447,13 +447,21 @@ export const tasksTools: IMcpTool[] = [
     async handler(p, actor) {
       const projectId = uuid(p, "projectId", { required: true })!;
       const postTypeId = uuid(p, "postTypeId", { nullable: true });
+      const inputTopicId = uuid(p, "topicId", { nullable: true });
+      const effectiveTopicId = inputTopicId ?? postTypeId ?? null;
       let accountIds = idList(p, "accountIds");
       let payload = objectParam(p, "payload");
       if (postTypeId) {
         await assertProject(actor, projectId);
-        const type = await findPostType(projectId, postTypeId);
-        if (accountIds === undefined) accountIds = postTypeAccountIds(type);
+        const type = await findTopic(projectId, postTypeId, "postTypeId");
+        const typeAccounts = topicAccountIds(type);
+        if (accountIds === undefined && typeAccounts.length) accountIds = typeAccounts;
         payload = { ...(payload ?? {}), postType: postTypeSnapshot(type) };
+      } else if (inputTopicId && accountIds === undefined) {
+        await assertProject(actor, projectId);
+        const type = await findTopic(projectId, inputTopicId, "topicId");
+        const typeAccounts = topicAccountIds(type);
+        if (typeAccounts.length) accountIds = typeAccounts;
       }
       return service("workflow").createTask(actor, {
         projectId,
@@ -461,7 +469,7 @@ export const tasksTools: IMcpTool[] = [
         title: str(p, "title", { required: true, max: 255 }),
         instructions: str(p, "instructions", { nullable: true }),
         accountIds,
-        topicId: uuid(p, "topicId", { nullable: true }),
+        topicId: effectiveTopicId,
         chunkIds: idList(p, "chunkIds"),
         chunkNotes: objectParam(p, "chunkNotes") as Record<string, string> | undefined,
         prototypeAccountId: uuid(p, "prototypeAccountId", { nullable: true }),

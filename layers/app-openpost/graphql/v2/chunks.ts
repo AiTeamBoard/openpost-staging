@@ -11,7 +11,7 @@ import {
   setCurrentChunkVersion,
   type ChunkDTO,
 } from "../../services/chunks.js";
-import { findPostType } from "../../services/postTypes.js";
+import { findTopic } from "../../services/topics.js";
 import { WorkflowError, notFound, type UserActor } from "../../services/workflow/contracts.js";
 import { authed, id, ids, optId, services, type Resolver } from "./context.js";
 import type { PlanDTO } from "./mappers.js";
@@ -55,10 +55,11 @@ export const chunkQueries: Record<string, Resolver> = {
     const projectId = id(args.projectId, "projectId");
     await services().access.assertProject(actor, projectId);
     const postTypeId = optId(args.postTypeId, "postTypeId") ?? null;
-    if (postTypeId != null) await findPostType(projectId, postTypeId);
+    const topicId = optId(args.topicId, "topicId") ?? null;
+    if (postTypeId != null) await findTopic(projectId, postTypeId, "postTypeId");
     const pins = await pickChunks(projectId, {
-      topicId: optId(args.topicId, "topicId") ?? null,
-      postTypeId,
+      topicId: topicId ?? postTypeId,
+      postTypeId: postTypeId ?? topicId,
       accountIds: ids(args.accountIds, "accountIds") ?? [],
       explicitIds: (await chunkIdsInput(projectId, args.chunkIds ?? undefined)) ?? [],
     });
