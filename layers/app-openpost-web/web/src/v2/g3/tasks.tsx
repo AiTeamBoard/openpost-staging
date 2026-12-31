@@ -117,6 +117,7 @@ export function canRetryTask(task: Pick<GTask, "type" | "status">): boolean {
 
 /** What the agent does for a workflow task, in plain Russian. */
 export const WORKFLOW_TASK_TEXT: Record<string, string> = {
+  collect_stats: "Открыть вышедший пост и прислать его статистику: просмотры, реакции, комментарии и остальное, что показывает площадка. На площадке агент ничего не меняет.",
   verify: "Проверить, что запланированный пост вышел на площадке, и прислать ссылку (или сообщить об ошибке).",
   unschedule: "Удалить пост из отложенных на площадке: публикацию отменили или отозвали утверждение.",
   check_feedback:

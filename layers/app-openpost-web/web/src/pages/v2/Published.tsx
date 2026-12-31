@@ -16,12 +16,16 @@ import { formatShortDateTime, shortId } from "@/v2/format";
 import type { VariantStatus } from "@/v2/types";
 import { ACCOUNT_FIELDS, errorText, gql, plannedAt, qId, qStr, syncQuery, useGql, VARIANT_FIELDS, WORKER_FIELDS, type GAccount, type GVariant, type GWorker } from "@/v2/g3/api";
 import { FailureActions } from "@/v2/g3/FailureActions";
+import { STAT_FIELDS, STAT_METRICS, STAT_SOURCE_LABELS, statSummary, type GPostStat } from "@/v2/stats";
 import { EmptyBlock, ErrorBlock, FilterBar, FilterSelect, LoadingBlock, Pager, Spinner } from "@/v2/g3/ui";
 
 const PAGE = 50;
 
 const LOOKUPS = `query G3RegistryLookups($projectId: ID!) { accounts(projectId: $projectId) { ${ACCOUNT_FIELDS} } workers { ${WORKER_FIELDS} } }`;
-const VARIANTS = `query G3Registry($filter: VariantFilterInput) { variants(filter: $filter) { total items { ${VARIANT_FIELDS} } } }`;
+const VARIANTS = `query G3Registry($filter: VariantFilterInput) { variants(filter: $filter) { total items { ${VARIANT_FIELDS} latestStat { ${STAT_FIELDS} } } } }`;
+
+/** A registry row: the variant with the latest measurement of its post. */
+type Row = GVariant & { latestStat?: GPostStat | null };
 
 /** Registry presets: what «результат» means here (post-approval statuses). */
 const STATUS_PRESETS: Record<string, { label: string; status?: VariantStatus[]; needsHuman?: boolean }> = {
@@ -75,7 +79,7 @@ export default function PublishedPage(props: V2ServerProps) {
       ...(account ? { accountId: account } : {}),
     };
   }, [projectId, preset, account]);
-  const state = useGql<{ variants: { items: GVariant[]; total: number } }>(VARIANTS, { filter: { ...filter, limit: PAGE, offset } });
+  const state = useGql<{ variants: { items: Row[]; total: number } }>(VARIANTS, { filter: { ...filter, limit: PAGE, offset } });
 
   React.useEffect(() => syncQuery({ status: preset === "results" ? null : preset, account }), [preset, account]);
 
@@ -90,8 +94,8 @@ export default function PublishedPage(props: V2ServerProps) {
     setExporting(true);
     setExportError(null);
     try {
-      const r = await gql<{ variants: { items: GVariant[] } }>(VARIANTS, { filter: { ...filter, limit: 500, offset: 0 } });
-      const header = ["Публикация", "ID публикации", "Площадка", "Сеть", "Статус", "Дата и время", "Ссылка", "Скриншот", "Причина", "Требует помощи"];
+      const r = await gql<{ variants: { items: Row[] } }>(VARIANTS, { filter: { ...filter, limit: 500, offset: 0 } });
+      const header = ["Публикация", "ID публикации", "Площадка", "Сеть", "Статус", "Дата и время", "Ссылка", "Скриншот", "Причина", "Требует помощи", ...STAT_METRICS.map((m) => m.label), "Замер"];
       const origin = typeof window !== "undefined" ? window.location.origin : "";
       const rows = r.variants.items.map((v) => [
         v.publication.name,
@@ -104,6 +108,8 @@ export default function PublishedPage(props: V2ServerProps) {
         v.screenshotUrl ? origin + v.screenshotUrl : "",
         v.errorReason ?? "",
         v.needsHuman ? "да" : "",
+        ...STAT_METRICS.map((m) => v.latestStat?.[m.key] ?? ""),
+        v.latestStat ? formatShortDateTime(v.latestStat.measuredAt) : "",
       ]);
       const csv = "﻿" + [header, ...rows].map((row) => row.map(csvCell).join(";")).join("\r\n");
       const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -173,6 +179,7 @@ export default function PublishedPage(props: V2ServerProps) {
                   <TableHead>Статус</TableHead>
                   <TableHead>Дата и время</TableHead>
                   <TableHead>Ссылка</TableHead>
+                  <TableHead>Статистика</TableHead>
                   <TableHead>Скриншот</TableHead>
                   <TableHead>Причина</TableHead>
                   <TableHead>Действия</TableHead>
@@ -241,6 +248,19 @@ export default function PublishedPage(props: V2ServerProps) {
                           url={() => publicationShareUrl(window.location.origin, projectId, v.publicationId, v.id)}
                         />
                       </div>
+                    </TableCell>
+                    <TableCell className="min-w-44 text-sm">
+                      {v.latestStat ? (
+                        <a
+                          href={routes.publication(projectId, v.publicationId, v.id)}
+                          className="block tabular-nums hover:underline"
+                          title={`Замер ${formatShortDateTime(v.latestStat.measuredAt)} · ${STAT_SOURCE_LABELS[v.latestStat.source] ?? v.latestStat.source}${v.latestStat.note ? ` · ${v.latestStat.note}` : ""}`}
+                        >
+                          {statSummary(v.latestStat) || "цифр нет"}
+                        </a>
+                      ) : (
+                        "—"
+                      )}
                     </TableCell>
                     <TableCell>
                       {v.screenshotUrl ? (

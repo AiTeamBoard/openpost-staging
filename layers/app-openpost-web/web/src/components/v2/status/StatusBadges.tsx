@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  BarChart3,
   AlertTriangle,
   Ban,
   Check,
@@ -61,6 +62,7 @@ export const TASK_TYPE_ICONS: Record<TaskType, LucideIcon> = {
   unschedule: CalendarX2,
   check_feedback: MessagesSquare,
   manual: Hand,
+  collect_stats: BarChart3,
 };
 
 interface ToneBadgeProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, "children"> {

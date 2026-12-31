@@ -100,6 +100,7 @@ export const TASK_TYPES = [
   "unschedule",
   "check_feedback", // the agent reads new comments/reviews of one account; result = FeedbackReport
   "manual", // a human's reminder (publishMode=human accounts); agents never get it
+  "collect_stats", // the agent reads one published post's statistics
 ] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 

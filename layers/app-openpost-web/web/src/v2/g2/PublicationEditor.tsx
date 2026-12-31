@@ -48,6 +48,7 @@ import {
 import { ContentEditor, type DraftContent } from "./ContentEditor";
 import { G2Page, useReloadShell } from "./G2Page";
 import { HistoryPanel } from "./HistoryPanel";
+import { StatsPanel } from "./StatsPanel";
 import { DiscussionPanel, PublishResult, ScheduledBanner, SchedulePassedNote } from "./Panels";
 import { ErrorState, LoadingState, NativeSelect, Segmented, networkOf, previewAccount, previewMediaList } from "./ui";
 import { hasVideo, VideoReview } from "./video/VideoReview";
@@ -735,6 +736,11 @@ function VariantWorkspace({
 
           {variant.openTaskId != null && <AgentWorkBanner key={variant.openTaskId} taskId={variant.openTaskId} projectId={projectId} />}
           <PublishResult variant={variant} projectId={projectId} />
+          <StatsPanel
+            variant={variant}
+            projectId={projectId}
+            onCollect={() => void act(() => mutations.collectStats(variant.id), { success: `${name}: агент соберёт статистику` })}
+          />
           <ScheduledBanner
             variant={variant}
             onCancel={(comment) =>
