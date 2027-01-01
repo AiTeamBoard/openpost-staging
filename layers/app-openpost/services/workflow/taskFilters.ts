@@ -14,6 +14,9 @@ export function taskSource(task: Pick<TaskDTO, "planId" | "type" | "variantId">)
 
 export function taskListConditions(filter: TaskFilter, db: Sequelize, now: Date): WhereOptions[] {
   const conditions: WhereOptions[] = [];
+  if (filter.hideCompletedSystemTasks) {
+    conditions.push({ [Op.or]: [{ status: { [Op.ne]: "done" } }, { type: { [Op.ne]: "collect_stats" } }] });
+  }
   if (filter.source === "plan") conditions.push({ planId: { [Op.ne]: null } });
   if (filter.source === "auto") conditions.push({ planId: null, [Op.or]: [{ type: { [Op.in]: AUTO_TASK_TYPES } }, SCHEDULED_STATS] });
   if (filter.source === "human") {

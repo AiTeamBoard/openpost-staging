@@ -521,6 +521,7 @@ export interface TaskFilter {
   source?: (typeof TASK_SOURCES)[number];
   socialNetwork?: string;
   needsAttention?: boolean;
+  hideCompletedSystemTasks?: boolean;
   historyDays?: number;
   publishedDays?: number;
   from?: Date;

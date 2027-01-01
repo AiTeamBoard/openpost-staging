@@ -435,6 +435,28 @@ describe("post types", () => {
 });
 
 describe("tasks", () => {
+  it("hides successful service tasks before pagination only when requested", async () => {
+    const w = await world();
+    await AgentTaskModel.bulkCreate([
+      { title: "A completed stats", type: "collect_stats", status: "done" },
+      { title: "B pending stats", type: "collect_stats", status: "pending" },
+      { title: "C failed stats", type: "collect_stats", status: "failed" },
+      { title: "D completed publication", type: "publish", status: "done" },
+    ].map((task) => ({ ...task, projectId: w.projectId, runAt: new Date() })));
+    const list = async (filter: Record<string, unknown>) => (await ok(
+      w.userId,
+      `query($filter: TaskFilterInput!) { tasks(filter: $filter) { total items { title } } }`,
+      { filter: { projectId: w.projectId, sortBy: "title", ...filter } },
+    )).tasks;
+    expect(await list({ hideCompletedSystemTasks: true, limit: 1 })).toEqual({
+      total: 3, items: [{ title: "B pending stats" }],
+    });
+    expect((await list({ hideCompletedSystemTasks: true })).items.map((task: { title: string }) => task.title)).toEqual([
+      "B pending stats", "C failed stats", "D completed publication",
+    ]);
+    expect((await list({ type: ["collect_stats"], status: ["done"] })).items).toEqual([{ title: "A completed stats" }]);
+  });
+
   it("createTask, list, get, cancel", async () => {
     const w = await world();
     const created = await ok(

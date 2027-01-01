@@ -142,6 +142,7 @@ export const contentQueries: Record<string, Resolver> = {
       source: oneOf(f.source, TASK_SOURCES, "source"),
       socialNetwork: oneOf(f.socialNetwork, SOCIAL_NETWORKS, "socialNetwork"),
       needsAttention: f.needsAttention === true,
+      hideCompletedSystemTasks: f.hideCompletedSystemTasks === true,
       historyDays: (f.historyDays as number | null) ?? undefined,
       publishedDays: (f.publishedDays as number | null) ?? undefined,
       from,

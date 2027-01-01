@@ -125,6 +125,7 @@ function TasksContent({ projectId, query }: { projectId: string; query: V2Server
     source: filter.source || undefined,
     socialNetwork: filter.platform || undefined,
     needsAttention: filter.status === "stuck",
+    hideCompletedSystemTasks: filter.type !== "collect_stats",
     historyDays: filter.period === "recent" ? 3 : filter.period === "month" ? 30 : undefined,
     publishedDays: filter.period === "recent" ? 2 : undefined,
     from: customRange && filter.from ? parseISO(filter.from).toISOString() : undefined,
@@ -195,6 +196,7 @@ function TasksContent({ projectId, query }: { projectId: string; query: V2Server
             </div>
           )}
         </FilterBar>
+        {!filter.type && <p className="mt-2 text-xs text-muted-foreground">Выполненные служебные задания скрыты. Чтобы их увидеть, выберите тип «Служебные».</p>}
         {filter.period === "recent" && <p className="mt-2 text-xs text-muted-foreground">Готовые публикации видны за 2 дня, остальные закрытые задания — за 3 дня. Активные задания и ошибки видны за всё время.</p>}
         {filter.period === "month" && <p className="mt-2 text-xs text-muted-foreground">Период ограничивает историю закрытых заданий. Активные задания и ошибки видны за всё время.</p>}
         {customRange && <p className="mt-2 text-xs text-muted-foreground">По дате завершения или планового запуска открытого задания.</p>}

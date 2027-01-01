@@ -49,7 +49,7 @@ export const TASK_TYPE_META: Record<TaskType, TaskTypeMeta> = {
   unschedule: { label: "Снять с площадки", hint: "unschedule: удалить пост из отложенных на площадке", tone: "warning" },
   check_feedback: { label: "Отзывы", hint: "check_feedback: прочитать новые комментарии и отзывы и прислать сводку", tone: "info" },
   manual: { label: "Вручную", hint: "manual: напоминание человеку — опубликовать на площадке, где пишет только человек", tone: "warning" },
-  collect_stats: { label: "Системный сбор статистики", hint: "collect_stats: открыть вышедший пост и прислать его цифры", tone: "info" },
+  collect_stats: { label: "Служебные", hint: "collect_stats: открыть вышедший пост и прислать его цифры", tone: "info" },
 };
 
 export const WORKER_STATUS_META: Record<WorkerStatus, StatusMeta> = {

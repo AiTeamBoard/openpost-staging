@@ -697,6 +697,8 @@ input TaskFilterInput {
   source: String
   socialNetwork: String
   needsAttention: Boolean
+  "Hide successful service tasks from the task list."
+  hideCompletedSystemTasks: Boolean
   "Limit the age of done and cancelled tasks."
   historyDays: Int
   "Limit the age of successful publish tasks."
