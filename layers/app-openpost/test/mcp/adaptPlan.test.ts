@@ -94,6 +94,33 @@ describe("adding a platform: what is carried over", () => {
     expect(JSON.stringify(done.task)).toContain(String(greeting.id));
   });
 
+  it("flags a chunk whose version changed since the source variant was generated", async () => {
+    const chunk = await createChunk(projectId, { name: "Реклама сайта", kind: "prompt", text: "restoapp.org", auto: true }, user);
+    const pub = await workflow().createPublication(user, { projectId, name: "Видео", variants: [
+      { accountId: ids.tgRu, format: "short", revision: { content: "Текст", mediaIds: [ids.video] } },
+    ] } as never);
+    const tg = pub.variants[0];
+    const { AgentTaskModel } = await import("../../models/AgentTask.js");
+    await AgentTaskModel.create({
+      projectId, type: "revise", status: "done", title: "Сборка", publicationId: pub.id, variantId: tg.id, runAt: new Date(),
+      accountIds: [ids.tgRu], payload: { chunks: [{ chunkId: String(chunk.id), versionId: String(chunk.currentVersionId), source: "auto" }] },
+    } as never);
+
+    const before = await buildAdaptPlan({ publicationId: pub.id, accountId: ids.fbEn, format: "short" });
+    const itemBefore = before.items.find((i) => i.key === `chunk:${chunk.id}`)!;
+    expect(itemBefore.include).toBe(true);
+    expect(itemBefore.reason ?? "").not.toContain("обновилась версия");
+
+    await addChunkVersion(chunk, { text: "restoapp.org (маленький блок)" }, user);
+
+    const after = await buildAdaptPlan({ publicationId: pub.id, accountId: ids.fbEn, format: "short" });
+    const itemAfter = after.items.find((i) => i.key === `chunk:${chunk.id}`)!;
+    expect(itemAfter.include).toBe(true);
+    expect(itemAfter.reason).toContain("обновилась версия чанка");
+    expect(itemAfter.note).toContain("обновилась версия чанка");
+    expect(after.version).not.toBe(before.version);
+  });
+
   it("the base is the closest approved variant", () => {
     const v = (id: string, status: string, language: string, format: string) => ({ id, accountId: id, status, format, name: id, language });
     const all = [v("a", "draft", "ru", "short"), v("b", "approved", "ru", "post"), v("c", "published", "en", "short"), v("d", "scheduled", "ru", "short")];

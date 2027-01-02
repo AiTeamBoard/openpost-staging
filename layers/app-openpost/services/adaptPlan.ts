@@ -165,23 +165,33 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
     accounts: [{ id: idOf(target.id), socialNetwork: target.socialNetwork, audienceId: idOrNull(target.audienceId), format: format as VariantFormat }],
   };
 
-  // The publication's tasks: the post type, and the chunks pinned there.
+  // The publication's tasks: the post type, and the chunks pinned there (plus which versions the source used).
   const tasks = await AgentTaskModel.findAll({
     where: {
       [Op.or]: [{ publicationId: input.publicationId }, ...(publication.originTaskId ? [{ id: publication.originTaskId }] : [])],
     },
-    attributes: ["payload"],
+    attributes: ["variantId", "payload"],
     order: [["id", "ASC"]],
     transaction: t,
   });
   const pinned = new Set<string>();
+  const sourceChunkVersions = new Map<string, string>();
+  const publicationChunkVersions = new Map<string, string>();
   for (const t of tasks) {
     const payload = (t.payload ?? {}) as Record<string, unknown>;
     const pt = payload.postType as { id?: unknown } | undefined;
     if (chunkTarget.topicId == null) chunkTarget.topicId = idOrNull(payload.topicId as string) ?? (pt?.id != null ? idOrNull(pt.id as string) : null);
     if (chunkTarget.postTypeId == null && pt?.id != null) chunkTarget.postTypeId = idOrNull(pt.id as string);
-    for (const p of pinsOf(payload.chunks)) pinned.add(p.chunkId);
+    const taskVariantId = idOrNull(t.variantId);
+    for (const p of pinsOf(payload.chunks)) {
+      pinned.add(p.chunkId);
+      if (p.versionId) {
+        if (source && taskVariantId === source.id) sourceChunkVersions.set(p.chunkId, p.versionId);
+        if (taskVariantId == null) publicationChunkVersions.set(p.chunkId, p.versionId);
+      }
+    }
   }
+  const usedVersionOf = (chunkId: string) => sourceChunkVersions.get(chunkId) ?? publicationChunkVersions.get(chunkId) ?? null;
 
   const noteRows = variants.length
     ? await VideoNoteModel.findAll({
@@ -204,6 +214,11 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
     // A chunk named only by topic/post type that does not fit this publication is not worth listing.
     if (!hit && why === "не подходит по теме или типу поста") return null;
     const specific = b.audienceIds.length + b.accountIds.length + b.networks.length + b.formats.length > 0;
+    const prevVersionId = hit ? usedVersionOf(idOf(c.id)) : null;
+    const versionChanged = prevVersionId != null && idOrNull(c.currentVersionId) != null && prevVersionId !== idOf(c.currentVersionId);
+    const defaultReason = versionChanged
+      ? "обновилась версия чанка — нужен переформат"
+      : specific && !extra.detail ? "по умолчанию для этой площадки" : (extra.reason ?? null);
     return {
       key: `chunk:${idOf(c.id)}`,
       kind: "chunk",
@@ -213,10 +228,10 @@ export async function buildAdaptPlan(input: { publicationId: string; accountId: 
       fromLanguage: extra.fromLanguage ?? null,
       translate: false,
       include: hit != null,
-      reason: hit ? (specific && !extra.detail ? "по умолчанию для этой площадки" : (extra.reason ?? null)) : why,
+      reason: hit ? (versionChanged && extra.reason ? `${extra.reason}; обновилась версия чанка` : defaultReason) : why,
       chunkId: idOf(c.id),
       noteId: null,
-      note: extra.note ?? null,
+      note: versionChanged ? [extra.note, "обновилась версия чанка — примени актуальную"].filter(Boolean).join("; ") : (extra.note ?? null),
     };
   };
 

@@ -484,6 +484,7 @@ function PublicationEditor({ server, projectId, publicationId }: { server: V2Ser
         availableFormats={availableFormats}
         targets={formatPlan?.targets ?? []}
         sourceVariantId={variant && !["cancelled", "rejected"].includes(variant.status) ? variant.id : undefined}
+        hasAliveVariant={pub.variants.some((v) => !["cancelled", "rejected"].includes(v.status) && !!v.currentRevisionId)}
         sourceRevisionId={variant?.currentRevisionId}
         sourceDirty={!!variant && isDirty(drafts[variant.id])}
         initial={variant ? drafts[variant.id]?.value ?? baseOf(variant) : { title: "", content: "", mediaIds: [] }}
@@ -1147,6 +1148,7 @@ function AddVariantDialog({
   availableFormats,
   targets,
   sourceVariantId,
+  hasAliveVariant,
   initial,
   initialFormat,
   sourceRevisionId,
@@ -1163,6 +1165,8 @@ function AddVariantDialog({
   availableFormats: Record<string, VariantFormat[]>;
   targets: NonNullable<GPublication["formatPlan"]>["targets"];
   sourceVariantId?: string;
+  /** True when the publication has another active variant even if the open tab is cancelled/rejected. */
+  hasAliveVariant: boolean;
   initial: DraftContent;
   /** The open tab's format: kept when the new platform has it. */
   initialFormat: VariantFormat;
@@ -1219,8 +1223,9 @@ function AddVariantDialog({
   const [preview, setPlan] = React.useState<GAdaptPlan | null>(null);
   const [reload, setReload] = React.useState(0);
   const manual = account?.publishMode === "human";
-  const canAdapt = !manual && !!sourceVariantId;
-  const plan = preview && preview.accountId === accountId && preview.format === format && preview.source?.variantId === sourceVariantId
+  const canAdapt = !manual && (!!sourceVariantId || hasAliveVariant);
+  const plan = preview && preview.accountId === accountId && preview.format === format
+    && (!sourceVariantId || preview.source?.variantId === sourceVariantId)
     ? preview : null;
   const [planError, setPlanError] = React.useState<string | null>(null);
   const [picked, setPicked] = React.useState<Record<string, boolean>>({});
@@ -1237,8 +1242,10 @@ function AddVariantDialog({
       .adaptPlan(publicationId, accountId, format, sourceVariantId)
       .then((p) => {
         if (!live) return;
-        if (p.manual || !p.source || p.source.variantId !== sourceVariantId || p.source.revisionId !== sourceRevisionId
-            || p.accountId !== accountId || p.format !== format || p.language !== language) {
+        const sourceInvalid = sourceVariantId
+          ? !p.source || p.source.variantId !== sourceVariantId || p.source.revisionId !== sourceRevisionId
+          : !p.source;
+        if (p.manual || sourceInvalid || p.accountId !== accountId || p.format !== format || p.language !== language) {
           setPlanError("Основа или площадка изменилась. Обновите карточку и проверьте материал.");
           return;
         }
@@ -1252,9 +1259,10 @@ function AddVariantDialog({
   }, [open, accountId, format, publicationId, sourceVariantId, sourceRevisionId, canAdapt, language, reload]);
   const planItems = plan?.items ?? [];
   const onItems = planItems.filter((i) => picked[i.key]);
+  const sourceIsActiveTab = !!sourceVariantId && plan?.source?.variantId === sourceVariantId;
   const useAdaptFlow = canAdapt && (hasTask || onItems.length > 0);
   const blocked = busy || !account?.isActive || !format || (canAdapt && !plan)
-    || (useAdaptFlow && sourceDirty) || (!useAdaptFlow && submit && (!copy || (!initial.content.trim() && !hasMedia)));
+    || (useAdaptFlow && sourceIsActiveTab && sourceDirty) || (!useAdaptFlow && submit && (!copy || (!initial.content.trim() && !hasMedia)));
 
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
@@ -1420,7 +1428,7 @@ function AddVariantDialog({
                   Обновить предпросмотр
                 </Button>
               )}
-              {useAdaptFlow && sourceDirty && (
+              {useAdaptFlow && sourceIsActiveTab && sourceDirty && (
                 <p role="alert" className="text-xs text-amber-800 dark:text-amber-200">
                   Сначала сохраните правки на текущей вкладке. Агент получит сохранённую версию.
                 </p>
