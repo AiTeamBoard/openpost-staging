@@ -29,6 +29,7 @@ import { up as upV26, down as downV26 } from "./umzug/1767100000000_v26_post_sta
 import { up as upV27, down as downV27 } from "./umzug/1767200000000_v27_account_stats.js";
 import { down as downV28, up as upV28 } from "./umzug/1767300000000_v28_unify_topics_post_types.js";
 import { down as downAudienceRouting, up as upAudienceRouting } from "./umzug/1767400000000_audience_routing.js";
+import { down as downAccountIsOwn, up as upAccountIsOwn } from "./umzug/1767500000000_account_is_own.js";
 
 /**
  * The layer's schema. A model change needs a new migration here: ORM_ALTER=false, so nothing
@@ -64,4 +65,5 @@ export const migrations: Migration[] = [
   { name: "v27_account_stats", timestamp: 1767200000000, up: upV27, down: downV27 },
   { name: "v28_unify_topics_post_types", timestamp: 1767300000000, up: upV28, down: downV28 },
   { name: "audience_routing", timestamp: 1767400000000, up: upAudienceRouting, down: downAudienceRouting },
+  { name: "account_is_own", timestamp: 1767500000000, up: upAccountIsOwn, down: downAccountIsOwn },
 ];

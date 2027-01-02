@@ -140,7 +140,7 @@ type AccountPlan = { accountId: string; account: string; url: string | null; pos
 /** The posts and accounts of a project that are due now, by account. */
 async function dueByAccount(projectId: string, timezone: string, at: Date, schedule: StatsSchedule): Promise<AccountPlan[]> {
   const accounts = await AccountModel.findAll({
-    attributes: ["id", "name", "url", "category"],
+    attributes: ["id", "name", "url", "category", "isOwn"],
     where: { projectId, isActive: true },
     order: [["id", "ASC"]],
   });
@@ -215,7 +215,8 @@ async function dueByAccount(projectId: string, timezone: string, at: Date, sched
     const lastMeasured = lastAccountMeasured.get(accountId) ?? null;
     const accountStale = !lastMeasured || daysSince(lastMeasured, at, timezone) >= minGapDays;
     // Collect account metrics only for active accounts with a URL, avoiding placeholder/empty accounts.
-    const eligibleForAccount = schedule.includeAccounts && !!url && !busyAccounts.has(accountId) && accountStale;
+    // Someone else's community: only our posts there are measured, not the place itself.
+    const eligibleForAccount = schedule.includeAccounts && a.isOwn && !!url && !busyAccounts.has(accountId) && accountStale;
     const wantsStandalone = eligibleForAccount && (a.category === "social" || a.category === "blog" || lastMeasured !== null);
     const collectAccount = eligibleForAccount && (posts.length > 0 || wantsStandalone);
     if (posts.length || collectAccount) {

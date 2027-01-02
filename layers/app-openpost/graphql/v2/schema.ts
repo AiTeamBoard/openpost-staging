@@ -81,6 +81,8 @@ type Account {
   postingDescription: String
   cadence: String
   isActive: Boolean!
+  "Our own channel. false: someone else's community or feed we only post into — its subscribers are not counted."
+  isOwn: Boolean!
   "agent (the agent posts / queues it on the platform) | openpost (OpenPost posts itself via the platform API — Telegram bot) | human (only a person writes and posts; plans create a manual reminder)"
   publishMode: String!
   "publishMode=openpost: the sender's credentials (bot token + chat id) are stored. They are never returned."
@@ -125,6 +127,8 @@ input AccountInput {
   postingDescription: String
   cadence: String
   isActive: Boolean
+  "Our own channel (default: false for community, true otherwise)."
+  isOwn: Boolean
   "agent | openpost | human. openpost only for networks OpenPost can post to itself (telegram); else VALIDATION."
   publishMode: String
   "Audience of the same project; the account takes its language. null clears."

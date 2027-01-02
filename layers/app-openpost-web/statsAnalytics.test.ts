@@ -55,9 +55,9 @@ const baseFilter: StatsFilterState = {
 };
 
 const accounts: StatsAccountSummary[] = [
-  { id: "vk", name: "VK", socialNetwork: "vk", category: "social", url: "https://vk.ru/x", isActive: true, audienceId: "ru", audienceName: "RU", language: "ru", latestStat: null, statsTaskId: null },
-  { id: "tg", name: "TG EN", socialNetwork: "telegram", category: "social", url: "https://t.me/x", isActive: true, audienceId: "en", audienceName: "EN", language: "en", latestStat: null, statsTaskId: null },
-  { id: "dh", name: "Docker Hub", socialNetwork: "dockerhub", category: "listing", url: "https://hub.docker.com/x", isActive: true, audienceId: "dev", audienceName: "DEV", language: "en", latestStat: null, statsTaskId: null },
+  { id: "vk", name: "VK", socialNetwork: "vk", category: "social", url: "https://vk.ru/x", isActive: true, isOwn: true, audienceId: "ru", audienceName: "RU", language: "ru", latestStat: null, statsTaskId: null },
+  { id: "tg", name: "TG EN", socialNetwork: "telegram", category: "social", url: "https://t.me/x", isActive: true, isOwn: true, audienceId: "en", audienceName: "EN", language: "en", latestStat: null, statsTaskId: null },
+  { id: "dh", name: "Docker Hub", socialNetwork: "dockerhub", category: "listing", url: "https://hub.docker.com/x", isActive: true, isOwn: true, audienceId: "dev", audienceName: "DEV", language: "en", latestStat: null, statsTaskId: null },
 ];
 
 const accountStats: AccountStat[] = [
@@ -120,6 +120,30 @@ describe("statsAnalytics pure calculations", () => {
     expect(kpis.clicksTotal).toBe(2);
     expect(kpis.betterCount).toBe(1);
     expect(kpis.worseCount).toBe(1);
+  });
+
+  it("counts subscribers of our channels only; posts in someone else's community still count for reach", () => {
+    // tg becomes someone else's community that happens to have a huge audience
+    const mixed = accounts.map((a) => (a.id === "tg" ? { ...a, isOwn: false } : a));
+    const huge = accountStats.map((s) => (s.accountId === "tg" ? { ...s, subscribers: s.subscribers! + 985000 } : s));
+
+    const kpis = computeKpis(compared, [], mixed, huge, "now", allBounds);
+    expect(kpis.subscribersTotal).toBe(270);
+    expect(kpis.subscribersDelta).toBe(20);
+    expect(kpis.measuredAccounts).toBe(1);
+    expect(kpis.totalAccounts).toBe(2);
+    expect(kpis.totalReach).toBe(360);
+
+    const tg = summarizeChannels(mixed, compared, huge, "now", allBounds).find((c) => c.account.id === "tg")!;
+    expect(tg).toMatchObject({ subscribers: null, subscribersDelta: null, subscribersTrend: [], errPct: null, reachTotal: 10 });
+
+    const en = summarizeAudiences(mixed, compared, huge, "now", allBounds).find((a) => a.key === "en")!;
+    expect(en).toMatchObject({ subscribersTotal: null, subscribersDelta: null, reachTotal: 10 });
+
+    for (const mode of ["channels", "audiences", "total"] as const) {
+      const ys = subscribersTimeline(mixed, huge, mode, allBounds).flatMap((s) => s.points.map((p) => p.y ?? 0));
+      expect(Math.max(...ys)).toBe(270);
+    }
   });
 
   it("groups publications, channels, rubrics, formats, and audiences accurately", () => {

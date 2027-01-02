@@ -23,7 +23,7 @@ const COUNT_HELP: Record<StatCount, string> = {
 };
 
 const ACCOUNT_COUNT_HELP: Record<AccountStatCount, string> = {
-  subscribers: "Subscribers, followers, or members of the channel/community.",
+  subscribers: "Subscribers, followers, or members of our channel. Leave empty for an account with isOwn=false.",
   postsCount: "Total publications on the channel, if shown.",
   viewsTotal: "Cumulative channel views (e.g. YouTube), if shown.",
   reachPeriod: "Account reach over a period from cabinet analytics, if shown.",
@@ -101,6 +101,7 @@ function reportAccountTool(): IMcpTool {
     group: GROUP,
     description:
       "Record channel/account-level statistics (subscribers, postsCount, viewsTotal, reachPeriod, extra counters like pull_count). " +
+      "Only for our own channels: for an account with isOwn=false (someone else's community) report our posts with openpost.stats.report instead. " +
       "Idempotent on `(accountId, measuredAt)`. With `taskId` (a collect_stats task with payload.collectAccount=true), " +
       "completes the task when both the account report and any listed posts are submitted.",
     inputSchema: {

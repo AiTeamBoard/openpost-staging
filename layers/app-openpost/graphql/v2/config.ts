@@ -17,6 +17,7 @@ import {
   MEDIA_KINDS,
   SOCIAL_NETWORKS,
   WORKER_STATUSES,
+  ownByDefault,
   type AccountCategory,
   type SocialNetwork,
 } from "../../models/enums.js";
@@ -216,6 +217,7 @@ function accountFields(input: Record<string, unknown> = {}) {
     postingDescription: str(input.postingDescription, "postingDescription", { nullable: true }),
     cadence: str(input.cadence, "cadence", { max: 255, nullable: true }),
     isActive: isActive === null ? undefined : (isActive as boolean | undefined),
+    isOwn: typeof input.isOwn === "boolean" ? input.isOwn : undefined,
     publishMode: oneOf(input.publishMode, ACCOUNT_PUBLISH_MODES, "publishMode"),
     ...accountSettingsInput(input),
   });
@@ -478,10 +480,12 @@ export const configMutations: Record<string, Resolver> = {
     if (!fields.name) throw invalid("name is required", { field: "name" });
     if (!fields.socialNetwork) throw invalid("socialNetwork is required", { field: "socialNetwork" });
     assertPublishMode(fields.socialNetwork, fields.publishMode);
+    const category = fields.category ?? defaultCategory(fields.socialNetwork);
     const row = await AccountModel.create({
       isActive: true,
-      category: defaultCategory(fields.socialNetwork),
+      isOwn: ownByDefault(category),
       ...fields,
+      category,
       projectId,
       credentials: {},
     } as never);

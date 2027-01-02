@@ -54,9 +54,9 @@ export function StatsKpiRow({ kpis }: { kpis: StatsKpis }) {
 
       <KpiCard icon={Users} label="Подписчики каналов" value={fmtNum(kpis.subscribersTotal)} delta={kpis.subscribersDelta}>
         <p>
-          Замерено <strong className="font-medium text-foreground tabular-nums">{kpis.measuredAccounts}</strong> из {kpis.totalAccounts} активных каналов
+          Замерено <strong className="font-medium text-foreground tabular-nums">{kpis.measuredAccounts}</strong> из {kpis.totalAccounts} наших активных каналов
         </p>
-        <p className="text-[11px]">Не-подписчиковые счётчики (pull_count и др.) — отдельно</p>
+        <p className="text-[11px]">Чужие площадки не считаются; pull_count и др. — отдельно</p>
       </KpiCard>
 
       <KpiCard icon={Heart} label="Вовлечённость (реакции)" value={fmtNum(kpis.engagementTotal)}>

@@ -63,7 +63,7 @@ const OVERVIEW_QUERY = `query G3StatsOverview($projectId: ID!) {
       sparkline { day reach }
     }
     accounts {
-      id name socialNetwork category url isActive
+      id name socialNetwork category url isActive isOwn
       audienceId audienceName language
       statsTaskId
       latestStat ${ACCOUNT_STAT_FIELDS}

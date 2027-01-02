@@ -49,6 +49,7 @@ interface AccountDraft {
   postingDescription: string;
   cadence: string;
   isActive: boolean;
+  isOwn: boolean;
   audienceId: string | null;
   timezone: string;
   postTime: string;
@@ -71,6 +72,7 @@ function draftFrom(account: AccountRow | null, category?: AccountCategory): Acco
       postingDescription: account.postingDescription ?? "",
       cadence: account.cadence ?? "",
       isActive: account.isActive,
+      isOwn: account.isOwn,
       audienceId: account.audienceId ?? null,
       timezone: account.timezone ?? "",
       postTime: account.postTime ?? "",
@@ -78,14 +80,16 @@ function draftFrom(account: AccountRow | null, category?: AccountCategory): Acco
     };
   }
   const network = (SOCIAL_NETWORKS.find((n) => networkMeta(n).category === category) as string | undefined) ?? "telegram";
+  const initial = category ?? networkMeta(network).category;
   return {
     socialNetwork: network,
     name: "",
     url: "",
-    category: category ?? networkMeta(network).category,
+    category: initial,
     postingDescription: "",
     cadence: "",
     isActive: true,
+    isOwn: initial !== "community",
     audienceId: null,
     timezone: "",
     postTime: "",
@@ -111,6 +115,7 @@ function AccountDialog({
   const [draft, setDraft] = React.useState<AccountDraft>(() => draftFrom(account, initialCategory));
   const audiences = useAudiences(projectId);
   const [categoryTouched, setCategoryTouched] = React.useState(false);
+  const [ownTouched, setOwnTouched] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<unknown>(null);
 
@@ -118,6 +123,7 @@ function AccountDialog({
     if (!open) return;
     setDraft(draftFrom(account, initialCategory));
     setCategoryTouched(!!account || !!initialCategory);
+    setOwnTouched(!!account);
     setError(null);
     void audiences.reload();
     // By id: a live refetch hands in a new `account` object and must not wipe the open form.
@@ -128,8 +134,10 @@ function AccountDialog({
   const badField = error ? readError(error).field : null;
   const chosenLanguage = audiences.audiences.find((a) => a.id === draft.audienceId)?.language ?? null;
 
+  /** A community is someone else's place until the person says otherwise. */
+  const withCategory = (d: AccountDraft, category: string) => ({ ...d, category, isOwn: ownTouched ? d.isOwn : category !== "community" });
   const setNetwork = (network: string) =>
-    setDraft((d) => ({ ...d, socialNetwork: network, category: categoryTouched ? d.category : networkMeta(network).category }));
+    setDraft((d) => ({ ...withCategory(d, categoryTouched ? d.category : networkMeta(network).category), socialNetwork: network }));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,6 +151,7 @@ function AccountDialog({
       postingDescription: blankToNull(draft.postingDescription),
       cadence: blankToNull(draft.cadence),
       isActive: draft.isActive,
+      isOwn: draft.isOwn,
       audienceId: draft.audienceId,
       timezone: blankToNull(draft.timezone),
       postTime: blankToNull(draft.postTime),
@@ -210,7 +219,7 @@ function AccountDialog({
                 value={draft.category}
                 onValueChange={(v) => {
                   setCategoryTouched(true);
-                  set("category", v);
+                  setDraft((d) => withCategory(d, v));
                 }}
               >
                 <SelectTrigger id="acc-category">
@@ -239,6 +248,23 @@ function AccountDialog({
           <Field label="Ссылка" htmlFor="acc-url">
             <Input id="acc-url" type="url" inputMode="url" value={draft.url} onChange={(e) => set("url", e.target.value)} placeholder="https://" aria-invalid={badField === "url" || undefined} />
           </Field>
+          <div className="flex items-start gap-3">
+            <Switch
+              id="acc-own"
+              checked={draft.isOwn}
+              onCheckedChange={(v) => {
+                setOwnTouched(true);
+                set("isOwn", v);
+              }}
+            />
+            <div className="space-y-1">
+              <Label htmlFor="acc-own">Наш канал</Label>
+              <p className="text-xs text-muted-foreground">
+                Подписчиков считаем только по нашим каналам. Выключите для чужого сообщества, где выходят наши объявления: там считаются только
+                охват и реакции постов.
+              </p>
+            </div>
+          </div>
           <Field label="Что постится" htmlFor="acc-desc" hint="Агент читает это поле: о чём писать именно здесь, формат, длина.">
             <Textarea id="acc-desc" rows={3} value={draft.postingDescription} onChange={(e) => set("postingDescription", e.target.value)} placeholder="Анонсы акций и новых блюд, 1–3 фото, до 600 знаков" />
           </Field>
@@ -360,6 +386,11 @@ function AccountCard({
           </h3>
           <p className="text-xs text-muted-foreground">
             {meta.label}
+            {!account.isOwn && (
+              <span className="ml-1.5 rounded border border-dashed px-1 py-px" title="Подписчиков здесь не считаем — только охват наших постов">
+                чужая площадка
+              </span>
+            )}
             {account.audience ? (
               <span className="ml-1.5 rounded border px-1 py-px font-medium text-foreground" title={`Аудитория: ${audienceLabel(account.audience)}`}>
                 {audienceLabel(account.audience)}

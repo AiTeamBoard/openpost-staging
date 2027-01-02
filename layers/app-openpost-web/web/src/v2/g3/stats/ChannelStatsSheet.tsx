@@ -110,7 +110,7 @@ export function ChannelStatsSheet({
             </SheetHeader>
 
             <div className="flex flex-wrap items-center gap-2">
-              {taskId ? (
+              {!channel.account.isOwn ? null : taskId ? (
                 <a
                   href={routes.task(projectId, taskId)}
                   className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-sky-700 hover:underline dark:text-sky-300"
@@ -142,22 +142,32 @@ export function ChannelStatsSheet({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <div className="rounded-md bg-muted/50 px-3 py-2">
-                <div className="text-[11px] text-muted-foreground">Подписчики</div>
-                <div className="flex items-center gap-1.5 text-lg font-semibold tabular-nums">
-                  {fmtNum(channel.subscribers)}
-                  <DeltaBadge value={channel.subscribersDelta} />
+            {!channel.account.isOwn && (
+              <p className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+                Чужая площадка: подписчиков здесь не считаем, только охват и реакции наших постов.
+              </p>
+            )}
+
+            <div className={`grid grid-cols-2 gap-2 ${channel.account.isOwn ? "sm:grid-cols-4" : ""}`}>
+              {channel.account.isOwn && (
+                <div className="rounded-md bg-muted/50 px-3 py-2">
+                  <div className="text-[11px] text-muted-foreground">Подписчики</div>
+                  <div className="flex items-center gap-1.5 text-lg font-semibold tabular-nums">
+                    {fmtNum(channel.subscribers)}
+                    <DeltaBadge value={channel.subscribersDelta} />
+                  </div>
                 </div>
-              </div>
+              )}
               <div className="rounded-md bg-muted/50 px-3 py-2">
                 <div className="text-[11px] text-muted-foreground">Медиана поста</div>
                 <div className="text-lg font-semibold tabular-nums">{fmtNum(channel.medianReach)}</div>
               </div>
-              <div className="rounded-md bg-muted/50 px-3 py-2">
-                <div className="text-[11px] text-muted-foreground">ERR %</div>
-                <div className="text-lg font-semibold tabular-nums">{fmtPct(channel.errPct)}</div>
-              </div>
+              {channel.account.isOwn && (
+                <div className="rounded-md bg-muted/50 px-3 py-2">
+                  <div className="text-[11px] text-muted-foreground">ERR %</div>
+                  <div className="text-lg font-semibold tabular-nums">{fmtPct(channel.errPct)}</div>
+                </div>
+              )}
               <div className="rounded-md bg-muted/50 px-3 py-2">
                 <div className="text-[11px] text-muted-foreground">ER %</div>
                 <div className="text-lg font-semibold tabular-nums">{fmtPct(channel.erPct)}</div>
@@ -178,7 +188,7 @@ export function ChannelStatsSheet({
               </div>
             )}
 
-            <section className="space-y-2">
+            <section className="space-y-2" hidden={!channel.account.isOwn}>
               <div className="flex items-baseline justify-between gap-2">
                 <h4 className="text-sm font-semibold">Динамика подписчиков</h4>
                 {latest && (

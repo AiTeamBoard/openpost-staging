@@ -78,6 +78,9 @@ export function normalizePublishMode(value: unknown): AccountPublishMode {
 }
 
 /** What a resource is: a business listing card, a social network, a blog, a community or someone else's channel. */
+/** Default of `accounts.is_own`: a `community` is someone else's place, the rest is ours until said otherwise. */
+export const ownByDefault = (category: string): boolean => category !== "community";
+
 export const ACCOUNT_CATEGORIES = ["listing", "social", "blog", "community"] as const;
 export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number];
 

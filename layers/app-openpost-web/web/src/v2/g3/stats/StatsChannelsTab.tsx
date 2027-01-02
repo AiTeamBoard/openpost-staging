@@ -121,10 +121,14 @@ export function StatsChannelsTab({
                       {ch.account.language && <div className="text-[11px] text-muted-foreground">{ch.account.language}</div>}
                     </TableCell>
                     <TableCell className="text-right tabular-nums whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-1.5 font-semibold">
-                        <span>{fmtNum(ch.subscribers)}</span>
-                        <DeltaBadge value={ch.subscribersDelta} />
-                      </div>
+                      {ch.account.isOwn ? (
+                        <div className="flex items-center justify-end gap-1.5 font-semibold">
+                          <span>{fmtNum(ch.subscribers)}</span>
+                          <DeltaBadge value={ch.subscribersDelta} />
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-muted-foreground">чужая площадка</span>
+                      )}
                       {ch.subscribers === null && extraEntries.length > 0 && (
                         <div className="text-[11px] font-normal text-muted-foreground">
                           {extraEntries.map(([k, v]) => `${k}: ${typeof v === "number" ? fmtNum(v) : v}`).join(" · ")}

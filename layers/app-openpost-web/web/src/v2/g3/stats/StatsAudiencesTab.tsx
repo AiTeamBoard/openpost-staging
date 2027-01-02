@@ -153,7 +153,7 @@ export function StatsAudiencesTab({
                         </TableCell>
                         <TableCell />
                         <TableCell className="text-right text-xs tabular-nums">
-                          {fmtNum(ch.subscribers)}
+                          {ch.account.isOwn ? fmtNum(ch.subscribers) : <span className="text-muted-foreground">чужая</span>}
                           {ch.subscribersDelta !== null && <DeltaBadge value={ch.subscribersDelta} className="ml-1" />}
                         </TableCell>
                         <TableCell className="text-right text-xs tabular-nums">

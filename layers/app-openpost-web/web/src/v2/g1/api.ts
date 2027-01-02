@@ -160,6 +160,8 @@ export interface AccountRow {
   postingDescription: string | null;
   cadence: string | null;
   isActive: boolean;
+  /** Our own channel; false — someone else's community we only post into. */
+  isOwn: boolean;
   lastPublishedAt: string | null;
   failedCount: number;
   /** v3: "agent" | "openpost" (OpenPost's own sender); v4: "human" (only a person writes and posts). */
@@ -185,7 +187,7 @@ export interface AccountRow {
   formats?: string[];
 }
 
-export const ACCOUNT_FIELDS = `id projectId name socialNetwork category url postingDescription cadence isActive lastPublishedAt failedCount
+export const ACCOUNT_FIELDS = `id projectId name socialNetwork category url postingDescription cadence isActive isOwn lastPublishedAt failedCount
   publishMode senderConfigured storiesConfigured formats audienceId audience { id name language } language timezone postTime feedbackCheck feedbackNextAt feedbackLastAt`;
 
 export interface AccountGroupRow {

@@ -130,7 +130,7 @@ describe.each(["sqlite", "postgres"] as const)("migration v28_unify_topics_post_
       bindings: JSON.stringify({ topicIds: [], postTypeIds: [mixPtCollideId], audienceIds: [], accountIds: [], networks: [], formats: [] }),
     });
 
-    const tail = migrations.filter((m) => m.timestamp >= v28.timestamp);
+    const tail = migrations.filter((m) => m.timestamp >= v28.timestamp && m.timestamp <= 1767400000000);
     expect(tail.map((m) => m.name)).toEqual(["v28_unify_topics_post_types", "audience_routing"]);
     for (const m of tail) await m.up({ context: qi });
 

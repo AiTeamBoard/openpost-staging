@@ -64,6 +64,15 @@ export class AccountModel extends Model {
   @Column({ type: DataType.BOOLEAN, allowNull: false, field: "is_active" })
   declare isActive: boolean;
 
+  /**
+   * Our own channel, group or page. false — someone else's community or feed we only post into: its subscribers are
+   * not ours and are neither collected nor counted; the reach of our posts there is.
+   */
+  @AdminizerField({ title: "Own channel", type: "boolean", required: true })
+  @Default(true)
+  @Column({ type: DataType.BOOLEAN, allowNull: false, field: "is_own" })
+  declare isOwn: boolean;
+
   @AdminizerField({ title: "Category", type: "string", required: true })
   @Default("social")
   @Column({ type: DataType.STRING(16), allowNull: false })

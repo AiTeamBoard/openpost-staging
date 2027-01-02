@@ -156,6 +156,7 @@ type StatsAccountSummary {
   category: String!
   url: String
   isActive: Boolean!
+  isOwn: Boolean!
   audienceId: ID
   audienceName: String
   language: String
@@ -295,7 +296,7 @@ export const statsQueries: Record<string, Resolver> = {
     const [board, accounts, topics, audiences, plans, openTasks] = await Promise.all([
       statsBoardWithMeta(projectId, project.timezone || "UTC", { from, to }),
       AccountModel.findAll({
-        attributes: ["id", "name", "socialNetwork", "category", "url", "isActive", "audienceId", "language"],
+        attributes: ["id", "name", "socialNetwork", "category", "url", "isActive", "isOwn", "audienceId", "language"],
         where: { projectId },
         order: [["isActive", "DESC"], ["name", "ASC"]],
       }),
@@ -333,6 +334,7 @@ export const statsQueries: Record<string, Resolver> = {
           category: a.category,
           url: a.url ?? null,
           isActive: a.isActive !== false,
+          isOwn: a.isOwn !== false,
           audienceId: audience ? String(audience.id) : null,
           audienceName: audience?.name ?? null,
           language: a.language ?? audience?.language ?? null,

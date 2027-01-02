@@ -60,6 +60,7 @@ export function accountDTO(row: AccountModel) {
     postingDescription: row.postingDescription ?? null,
     cadence: row.cadence ?? null,
     isActive: Boolean(row.isActive),
+    isOwn: row.isOwn !== false,
     publishMode: normalizePublishMode(row.publishMode),
     audienceId: idOrNull(row.audienceId),
     language: row.language ?? null,

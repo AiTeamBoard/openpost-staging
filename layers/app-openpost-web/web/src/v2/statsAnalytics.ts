@@ -83,6 +83,8 @@ export interface StatsAccountSummary {
   category: string;
   url: string | null;
   isActive: boolean;
+  /** false: someone else's community — its subscribers are not ours, only the reach of our posts counts. */
+  isOwn: boolean;
   audienceId: string | null;
   audienceName: string | null;
   language: string | null;
@@ -346,7 +348,8 @@ export function computeKpis(
   let measuredAccounts = 0;
   let deltaSum = 0;
   let deltaCount = 0;
-  for (const acc of accounts) {
+  const ownAccounts = accounts.filter((a) => a.isOwn);
+  for (const acc of ownAccounts) {
     const stats = byAcc.get(acc.id) ?? (acc.latestStat ? [acc.latestStat] : []);
     const { latest, delta } = accountSubscriberDelta(stats, bounds);
     if (latest !== null) {
@@ -373,7 +376,7 @@ export function computeKpis(
     subscribersTotal: measuredAccounts > 0 ? subscribersTotal : null,
     subscribersDelta: deltaCount > 0 ? deltaSum : null,
     measuredAccounts,
-    totalAccounts: accounts.filter((a) => a.isActive).length,
+    totalAccounts: ownAccounts.filter((a) => a.isActive).length,
     engagementTotal: sumOptional(pts.map((p) => p.engagement)),
     medianErPct: median(erValues),
     likesTotal: pts.reduce((a, p) => a + (p.likes ?? 0), 0),
@@ -459,7 +462,7 @@ export function subscribersTimeline(
   mode: "channels" | "audiences" | "total",
   bounds: PeriodBounds,
 ): LineSeries[] {
-  const allowedIds = new Set(accounts.map((a) => a.id));
+  const allowedIds = new Set(accounts.filter((a) => a.isOwn).map((a) => a.id));
   const accMap = new Map(accounts.map((a) => [a.id, a]));
   const points = accountStats
     .filter((s) => allowedIds.has(s.accountId) && s.subscribers !== null)
@@ -641,8 +644,10 @@ export function summarizeChannels(
   return accounts
     .map((account) => {
       const stats = byAccStats.get(account.id) ?? (account.latestStat ? [account.latestStat] : []);
-      const { latest: subscribers, delta: subscribersDelta, lastAt } = accountSubscriberDelta(stats, bounds);
-      const subscribersTrend: StatsSparkPoint[] = stats
+      // Someone else's community: whatever was measured there, its audience is not our subscribers.
+      const ownStats = account.isOwn ? stats : [];
+      const { latest: subscribers, delta: subscribersDelta, lastAt } = accountSubscriberDelta(ownStats, bounds);
+      const subscribersTrend: StatsSparkPoint[] = ownStats
         .filter((s) => s.subscribers !== null)
         .map((s, idx) => ({ day: idx, reach: s.subscribers! }));
       const latestWithAny = stats.at(-1) ?? account.latestStat ?? null;
@@ -672,7 +677,7 @@ export function summarizeChannels(
         erPct: erSumReach > 0 ? (erSumEng / erSumReach) * 100 : null,
         clicksTotal: sumOptional(rows.map((r) => r[age]?.clicks)),
         followsTotal: sumOptional(rows.map((r) => r[age]?.follows)),
-        extraLatest: latestWithAny?.extra ?? null,
+        extraLatest: account.isOwn ? latestWithAny?.extra ?? null : null,
       };
     })
     .sort((a, b) => (b.reachTotal ?? -1) - (a.reachTotal ?? -1) || (b.subscribers ?? -1) - (a.subscribers ?? -1) || a.account.name.localeCompare(b.account.name));

@@ -193,6 +193,49 @@ describe("account stats, updatePublication, and statsOverview", () => {
     expect((await AgentTaskModel.findByPk(taskId))!.status).toBe("done");
   });
 
+  it("never collects the place itself for someone else's community, only our posts there", async () => {
+    const created = (await call(server, agent, "openpost.accounts.create", {
+      projectId,
+      name: "Чужое сообщество",
+      socialNetwork: "vc",
+      category: "blog",
+      url: "https://vc.ru/food",
+      isOwn: false,
+    })) as any;
+    expect(created.isOwn).toBe(false);
+    // A community is someone else's place unless told otherwise; the rest is ours.
+    const forum = (await call(server, agent, "openpost.accounts.create", { projectId, name: "Форум", socialNetwork: "reddit", category: "community" })) as any;
+    const own = (await ok(owner, `mutation A($projectId: ID!, $input: AccountInput!) { createAccount(projectId: $projectId, input: $input) { id isOwn } }`, {
+      projectId,
+      input: { name: "Наш Telegram", socialNetwork: "telegram" },
+    })).createAccount;
+    expect([forum.isOwn, own.isOwn]).toEqual([false, true]);
+
+    const pub = await PublicationModel.create({ projectId, name: "Объявление" } as never);
+    await PostVariantModel.create({
+      publicationId: pub.id,
+      accountId: created.id,
+      content: "hi",
+      status: "published",
+      externalUrl: "https://vc.ru/food/1",
+      publishedAt: day("22", "09:00"),
+    } as never);
+    await runStatsSchedule(workflow, day("23"), silent);
+    const theirs = (await AgentTaskModel.findAll({ where: { projectId, type: "collect_stats" } })).filter((t) =>
+      (t.accountIds as string[]).includes(created.id),
+    );
+    expect(theirs).toHaveLength(1);
+    expect((theirs[0].payload as any).posts).toHaveLength(1);
+    expect((theirs[0].payload as any).collectAccount).toBeUndefined();
+
+    const refused = await run(owner, `mutation C($accountId: ID!) { collectAccountStats(accountId: $accountId) { id } }`, { accountId: created.id });
+    expect(refused.errors?.[0]?.extensions?.code).toBe("VALIDATION");
+
+    // Turning it into our own channel brings the collection back.
+    expect((await call(server, agent, "openpost.accounts.update", { id: created.id, isOwn: true })) as any).toMatchObject({ isOwn: true });
+    await AccountModel.destroy({ where: { id: [created.id, forum.id, own.id] } });
+  });
+
   it("schedules account collection with posts and standalone, skips URL-less placeholders, respects weekly", async () => {
     const pub = await PublicationModel.create({ projectId, name: "Новость", rubricId: topicId } as never);
     const variant = await PostVariantModel.create({

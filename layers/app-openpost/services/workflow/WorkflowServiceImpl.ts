@@ -1769,6 +1769,9 @@ export function createWorkflowService(opts: WorkflowServiceOptions = {}): Workfl
       if (accountStatsHuman && targetAccount) {
         const account = await AccountModel.findOne({ where: { id: targetAccount.accountId, projectId } });
         if (!account) throw notFound("Account");
+        if (!account.isOwn) {
+          throw validation("This is not our channel: only the statistics of our posts there are collected", { field: "accountId" });
+        }
         accountStatsOf = { accountId: idOf(account.id), name: account.name, url: account.url?.trim() || null };
       }
 

@@ -2,7 +2,7 @@ import type { IMcpTool } from "@nodeknit/app-mcp";
 import { AccountModel } from "../../models/Account.js";
 import { ContentPlanModel } from "../../models/ContentPlan.js";
 import { ProjectModel } from "../../models/Project.js";
-import { ACCOUNT_CATEGORIES, ACCOUNT_PUBLISH_MODES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, normalizePublishMode } from "../../models/enums.js";
+import { ACCOUNT_CATEGORIES, ACCOUNT_PUBLISH_MODES, FEEDBACK_CHECKS, SOCIAL_NETWORKS, normalizePublishMode, ownByDefault } from "../../models/enums.js";
 import { updateAccountSettings } from "../../services/workflow/accountChanges.js";
 import { FEEDBACK_SCHEDULE_FIELDS, accountSettingsInput } from "../../services/accountSettings.js";
 import { accountAudienceInput, rejectAccountLanguage } from "../../services/audiences.js";
@@ -44,6 +44,8 @@ export function accountDTO(row: AccountModel) {
     postingDescription: row.postingDescription ?? null,
     cadence: row.cadence ?? null,
     isActive: Boolean(row.isActive),
+    /** false: someone else's community or feed — only the reach of our posts there counts, never its subscribers. */
+    isOwn: row.isOwn !== false,
     /**
      * `openpost`: OpenPost posts here itself (Telegram bot); `human`: only a person writes and posts here.
      * You never get publish tasks for either.
@@ -106,6 +108,12 @@ const fieldsSchema = {
   postingDescription: { type: ["string", "null"], description: "What is posted on this platform and how (format, length, rules)." },
   cadence: { type: ["string", "null"], maxLength: 255, description: "Free text, e.g. `daily`, `once, update on changes`, `per content plan`." },
   isActive: { type: "boolean", description: "Inactive accounts get no new content." },
+  isOwn: {
+    type: "boolean",
+    description:
+      "true — our own channel, group or page. false — someone else's community or feed we only post into: its subscribers " +
+      "are not counted, only the reach and reactions of our posts. Default: false for `community`, true otherwise.",
+  },
   publishMode: {
     type: "string",
     enum: [...ACCOUNT_PUBLISH_MODES],
@@ -138,6 +146,7 @@ function fieldsOf(p: Params) {
     postingDescription: str(p, "postingDescription", { nullable: true }),
     cadence: str(p, "cadence", { nullable: true, max: 255 }),
     isActive: bool(p, "isActive"),
+    isOwn: bool(p, "isOwn"),
     publishMode: oneOf(p, "publishMode", ACCOUNT_PUBLISH_MODES),
     ...accountSettingsInput(p),
   });
@@ -191,7 +200,8 @@ export const accountsTools: IMcpTool[] = [
       if (!fields.name) throw invalid("name is required");
       if (!fields.socialNetwork) throw invalid("socialNetwork is required");
       assertPublishMode(fields.socialNetwork, fields.publishMode);
-      const row = await AccountModel.create({ category: "social", ...fields, projectId, credentials: {} } as never);
+      const category = fields.category ?? "social";
+      const row = await AccountModel.create({ isOwn: ownByDefault(category), ...fields, category, projectId, credentials: {} } as never);
       if (row.feedbackCheck !== "off") {
         await service("scheduler").rescheduleFeedback(String(row.id));
         await row.reload({ attributes: SAFE_ATTRIBUTES });
